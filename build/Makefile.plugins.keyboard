@@ -40,6 +40,8 @@ clean:
 	$(RM) $(target) $(objects)
 	$(RM) $(srcdir)/*\~
 
+distclean:
+
 -include $(deps)
 
 .PHONY: all install uninstall clean distclean
