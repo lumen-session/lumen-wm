@@ -4,7 +4,7 @@
 #   tests/shelf/hostile.sh [PREFIX]
 #
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb, xterm,
-# xprop, xdotool and ImageMagick.
+# xprop, xdotool, python3 and ImageMagick.
 set -u
 PREFIX=$(cd "${1:-/usr/local}" && pwd)
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -76,6 +76,51 @@ menu 2
 until_ grep -q "desk" "$WORK/pins"; ok $? "and what to pin"
 kill $hostile
 kill -0 $wm 2>/dev/null; ok $? "and it is still running"
+rm "$WORK/pins"; "$PREFIX/bin/lumen-wm" --reconfigure; sleep 1.5
+
+# icons cairo can't hold: a very wide one beside a good one, and one whose
+# size is 1 pixel once it overflows 32 bits
+xterm -name wide -class Wide -geometry 20x4+50+50 -e sleep 999 &
+wide=$!
+sleep 1.5
+magenta() {
+    import -window root -crop 1000x60+0+626 +repage "$WORK/shot.png"
+    [ "$(convert "$WORK/shot.png" -fill black +opaque '#ff00ff' \
+         -format '%[fx:int(mean*w*h)]' info:)" -gt 50 ]
+}
+# sets _NET_WM_ICON to "width height pixel*count"...: more than xprop can
+icon() {
+    python3 - "$(win wide)" "$@" <<'X'
+import ctypes, ctypes.util, sys
+x = ctypes.CDLL(ctypes.util.find_library('X11'))
+x.XOpenDisplay.restype = ctypes.c_void_p
+x.XInternAtom.restype = ctypes.c_ulong
+x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x.XChangeProperty.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong,
+                              ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                              ctypes.c_void_p, ctypes.c_int]
+x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+d = x.XOpenDisplay(None)
+data = []
+for icon in sys.argv[2:]:
+    w, h, pixels = icon.split()
+    pixel, count = pixels.split('*')
+    data += [int(w), int(h)] + [int(pixel, 0)] * int(count)
+x.XChangeProperty(d, int(sys.argv[1]),
+                  x.XInternAtom(d, b'_NET_WM_ICON', 0), 6,  # CARDINAL
+                  32, 0, (ctypes.c_ulong * len(data))(*data), len(data))
+x.XCloseDisplay(d)
+X
+    sleep 1
+}
+icon "32 32 0xffff00ff*1024" "32768 1 0*32768"
+kill -0 $wm 2>/dev/null; ok $? "an icon 32768 wide doesn't bring it down"
+until_ magenta; ok $? "and the good one beside it is shown"
+icon "641 6700417 0*1"
+xdotool mousemove "$(tile)" 656 click 3; sleep 0.5
+xdotool key Escape; xdotool mousemove 5 5; sleep 0.5
+kill -0 $wm 2>/dev/null; ok $? "nor one too large to count in 32 bits"
+kill $wide
 
 echo "1..$n"
 if [ $fails != 0 ]; then

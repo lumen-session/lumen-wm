@@ -561,6 +561,10 @@ RsvgLoader* LoadWithRsvg(gchar *path,
 
     loader->surface = cairo_image_surface_create(
         CAIRO_FORMAT_ARGB32, *width, *height);
+    if (cairo_surface_status(loader->surface) != CAIRO_STATUS_SUCCESS) {
+        DestroyRsvgLoader(loader);
+        return NULL;
+    }
 
     cairo_t* context = cairo_create(loader->surface);
     gboolean success = rsvg_handle_render_cairo(loader->handle, context);

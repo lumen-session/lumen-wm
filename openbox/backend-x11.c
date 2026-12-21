@@ -1230,9 +1230,11 @@ static void get_icons(Window win, ObSurfaceInfo *info)
         while (i + 2 < num) { /* +2 is to make sure there is a w and h */
             w = data[i++];
             h = data[i++];
-            /* watch for the data being too small for the specified size,
-               or for zero sized icons. */
-            if (i + w*h > num || w == 0 || h == 0) {
+            /* the client says any size: in 64 bits, or it wraps around.
+               Nothing can be found after one the data is too small for */
+            if ((guint64)w * h > num - i) break;
+            /* skip zero sized and absurdly large icons */
+            if (w == 0 || h == 0 || w > OB_ICON_MAX || h > OB_ICON_MAX) {
                 i += w*h;
                 continue;
             }

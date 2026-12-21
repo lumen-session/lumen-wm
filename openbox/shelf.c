@@ -785,7 +785,7 @@ static RrImagePic *icon_pic(RrImage *image, gint size)
     return best && best->width > 0 && best->height > 0 ? best : NULL;
 }
 
-/* The same as a premultiplied cairo surface */
+/* The same as a premultiplied cairo surface; NULL when cairo can't hold it */
 static cairo_surface_t *icon_surface(RrImage *image, gint size)
 {
     RrImagePic *best = icon_pic(image, size);
@@ -796,6 +796,10 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
     if (!best) return NULL;
     s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                    best->width, best->height);
+    if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(s);
+        return NULL;
+    }
     dst = (guint32*)cairo_image_surface_get_data(s);
     n = best->width * best->height;
     cairo_surface_flush(s);
@@ -844,7 +848,10 @@ static cairo_surface_t *icon_scaled(RrImage *image, gint size, gint from,
     if (g_hash_table_size(S.icons) >= ICONS_KEPT)
         g_hash_table_remove_all(S.icons);
 
-    src = icon_surface(image, from);
+    if (!(src = icon_surface(image, from))) {
+        g_free(key);
+        return NULL;
+    }
     kx = (gdouble)size / pic->width;
     ky = (gdouble)size / pic->height;
     if (!stretch) kx = ky = MIN(kx, ky);

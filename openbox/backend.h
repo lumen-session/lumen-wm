@@ -258,6 +258,9 @@ typedef enum {
     OB_SURFACE_INFO_ALL      = (1 << 19) - 1
 } ObSurfaceInfoFields;
 
+/*! The largest side of an icon taken from a client. */
+#define OB_ICON_MAX 4096
+
 /*! One size of a client's icon. */
 typedef struct _ObIcon {
     gint width, height;
