@@ -152,10 +152,6 @@ msgstr "Zawsze pod _spodem"
 msgid "_Send to desktop"
 msgstr "Wyślij na p_ulpit"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menu klienta"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "P_rzywróć"
@@ -197,12 +193,6 @@ msgstr "Nieprawidłowy kontekst \"%s\" w skrócie myszy"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Nieprawidłowy klawisz \"%s\" określony w pliku konfiguracyjnym"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -371,10 +361,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Uruchamia w trybie synchronicznym\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Wyświetla informacje o debugowaniu\n"
@@ -383,10 +369,6 @@ msgstr "  --debug             Wyświetla informacje o debugowaniu\n"
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr ""
 "  --debug-focus       Wyświetla wyjście debugowania obsługi aktywacji\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"
@@ -400,11 +382,6 @@ msgid ""
 msgstr ""
 "\n"
 "Proszę zgłaszać błędy (w języku angielskim) pod adresem %s\n"
-
-#: openbox/openbox.c:636 openbox/openbox.c:670
-#, c-format
-msgid "%s requires an argument\n"
-msgstr ""
 
 #: openbox/openbox.c:713
 #, c-format
@@ -482,25 +459,3 @@ msgstr "Żądany klawisz \"%s\" nie istnieje na ekranie"
 #: openbox/prompt.c:154
 msgid "OK"
 msgstr "OK"
-
-#~ msgid "Unable to save the session to \"%s\": %s"
-#~ msgstr "Nie można zapisać sesji do \"%s\": %s"
-
-#~ msgid "Error while saving the session to \"%s\": %s"
-#~ msgstr "Wystąpił błąd podczas zapisywania sesji do \"%s\": %s"
-
-#~ msgid "Not connected to a session manager"
-#~ msgstr "Nie podłączono do menedżera sesji"
-
-#~ msgid "X Error: %s"
-#~ msgstr "Błąd X: %s"
-
-#~ msgid ""
-#~ "The SessionLogout action is not available since Openbox was built without "
-#~ "session management support"
-#~ msgstr ""
-#~ "SessionLogout jest niedostępne, ponieważ Openbox został stworzony bez "
-#~ "wsparcia dla zarządzania sesją"
-
-#~ msgid "Failed to execute \"%s\": %s"
-#~ msgstr "Wykonanie \"%s\" nie powiodło się: %s"

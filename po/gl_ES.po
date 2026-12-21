@@ -148,10 +148,6 @@ msgstr "Sempre em_baixo"
 msgid "_Send to desktop"
 msgstr "_Enviar ó escritorio"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menú do cliente"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "Re_staurar"
@@ -193,12 +189,6 @@ msgstr "Contexto non válido \"%s\" en atallo de rato"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Botón \"%s\" non válido especificado en arquivo de configuración"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -364,10 +354,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Executar en modo síncrono\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Amosa-la saída de depuración\n"
@@ -375,10 +361,6 @@ msgstr "  --debug             Amosa-la saída de depuración\n"
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr "  --debug-focus       Amosa-la saída de depuración manualmente\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"
@@ -420,21 +402,6 @@ msgstr "Non se pode adquirir selección de xestor de fiestras na pantalla %d"
 msgid "The WM on screen %d is not exiting"
 msgstr "O WM na pantalla %d non está a sair."
 
-#. TRANSLATORS: If you need to specify a different order of the
-#. arguments, you can use %1$d for the first one and %2$d for the
-#. second one. For example,
-#. "The current session has %2$d desktops, but Openbox is configured for %1$d ..."
-#: openbox/screen.c:421
-#, c-format
-msgid ""
-"Openbox is configured for %d desktop, but the current session has %d.  "
-"Overriding the Openbox configuration."
-msgid_plural ""
-"Openbox is configured for %d desktops, but the current session has %d.  "
-"Overriding the Openbox configuration."
-msgstr[0] ""
-msgstr[1] ""
-
 #: openbox/screen.c:1204
 #, c-format
 msgid "desktop %i"
@@ -468,22 +435,3 @@ msgstr "A tecla \"%s\" solicitada non existe na visualización"
 #: openbox/prompt.c:154
 msgid "OK"
 msgstr "Feito"
-
-#~ msgid ""
-#~ "The SessionLogout action is not available since Openbox was built without "
-#~ "session management support"
-#~ msgstr ""
-#~ "A acción de Abandono de Sesión non está dispoñible xa que Openbox foi "
-#~ "construido sen soporte para o manexo de sesión"
-
-#~ msgid "Unable to save the session to \"%s\": %s"
-#~ msgstr "Imposible garda-la sesión a \"%s\": %s"
-
-#~ msgid "Error while saving the session to \"%s\": %s"
-#~ msgstr "Erro mentras se gardaba a sesión a \"%s\": %s"
-
-#~ msgid "Not connected to a session manager"
-#~ msgstr "Non conectado a un xestor de sesións"
-
-#~ msgid "X Error: %s"
-#~ msgstr "Erro de X: %s"

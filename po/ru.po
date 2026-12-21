@@ -17,8 +17,8 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n"
-"%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 "Language: ru\n"
 "X-Generator: Poedit 2.0.9\n"
 
@@ -59,16 +59,6 @@ msgstr "Вы действительно хотите выйти из Openbox?"
 #: openbox/actions/exit.c:57
 msgid "Exit Openbox"
 msgstr "Выйти из Openbox"
-
-#. TRANSLATORS: Don't translate the word "SessionLogout" as it's the
-#. name of the action you write in rc.xml
-#: openbox/actions/session.c:43
-msgid ""
-"The SessionLogout action is not available since Openbox was built without "
-"session management support"
-msgstr ""
-"Действие 'SessionLogout' недоступно так как Openbox был собран без поддержки "
-"управления сессиями"
 
 #: openbox/actions/session.c:65 openbox/actions/session.c:70
 msgid "Log Out"
@@ -161,10 +151,6 @@ msgstr "Всегда внизу(_B)"
 #: openbox/client_menu.c:379
 msgid "_Send to desktop"
 msgstr "Отправить на рабочий стол(_S)"
-
-#: openbox/client_menu.c:383
-msgid "Client menu"
-msgstr "Клиентское меню"
 
 #: openbox/client_menu.c:393
 msgid "R_estore"
@@ -388,10 +374,6 @@ msgstr ""
 "\n"
 "Пожалуйста, сообщайте об ошибках на %s\n"
 
-#: openbox/openbox.c:617
-msgid "--config-file requires an argument\n"
-msgstr "--config-file требует указания аргумента\n"
-
 #: openbox/openbox.c:660
 #, c-format
 msgid "Invalid command line argument \"%s\"\n"
@@ -491,6 +473,3 @@ msgstr "Ошибка X: %s"
 #: openbox/prompt.c:200
 msgid "OK"
 msgstr "OK"
-
-#~ msgid "Failed to execute \"%s\": %s"
-#~ msgstr "Не удалось запустить \"%s\": %s"

@@ -153,10 +153,6 @@ msgstr "Altijd _onderop"
 msgid "_Send to desktop"
 msgstr "Verplaats _naar bureaublad"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Venstermenu"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Herstellen"
@@ -198,17 +194,6 @@ msgstr "Ongeldige context '%s' in muisbinding"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Ongeldige knop '%s' opgegeven in het instellingenbestand"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
-
-#: openbox/debug.c:57
-#, c-format
-msgid "Unable to make directory '%s': %s"
-msgstr ""
 
 #: openbox/debug.c:195 openbox/openbox.c:377
 msgid "Close"
@@ -371,10 +356,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              In synchrone modus starten\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Toon foutopsporingsuitvoer\n"
@@ -384,10 +365,6 @@ msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr ""
 "  --debug-focus       Toon foutopsporingsuitvoer voor afhandeling van "
 "scherpstelling\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

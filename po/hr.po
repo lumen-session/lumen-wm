@@ -146,10 +146,6 @@ msgstr "Uvijek na _dnu"
 msgid "_Send to desktop"
 msgstr "Pošalji na _radnu površinu"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Izbornik klijenta"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "O_bnovi"
@@ -191,12 +187,6 @@ msgstr "Nevažeći kontekst \"%s\" u povezivanju miša"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Nevažeće dugme \"%s\" specificirano u konfiguracijskoj datoteci"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -364,10 +354,6 @@ msgstr ""
 #: openbox/openbox.c:547
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Pokretanje u sinkronizacijskom modu\n"
-
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
 
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"

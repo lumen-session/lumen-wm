@@ -149,10 +149,6 @@ msgstr "Alltid _nederst"
 msgid "_Send to desktop"
 msgstr "_Send til"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Klient-meny"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "Tilbak_estill"

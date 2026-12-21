@@ -148,10 +148,6 @@ msgstr "常に最下層にする(_B)"
 msgid "_Send to desktop"
 msgstr "デスクトップに送る(_S)"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "クライアントメニュー"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "復元(_E)"
@@ -193,12 +189,6 @@ msgstr "マウス割り当てに於いて不正なコンテクスト \"%s\""
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "不正なボタン\"%s\"が設定ファイルで指定されています。"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -361,10 +351,6 @@ msgstr ""
 #: openbox/openbox.c:547
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              同期モードで実行します\n"
-
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
 
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"

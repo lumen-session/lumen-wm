@@ -141,7 +141,7 @@ xi = dependency('xi')
 defs = [
   '-DPACKAGE_NAME="@0@"'.format(meson.project_name()),
   '-DPACKAGE_VERSION="@0@"'.format(meson.project_version()),
-  '-DPACKAGE_BUGREPORT="https://github.com/madkoding/lumen-wm/issues"',
+  '-DPACKAGE_BUGREPORT="https://github.com/lumen-session/lumen-wm/issues"',
   '-DPACKAGE="@0@"'.format(meson.project_name()),
   '-DVERSION="@0@"'.format(meson.project_version()),
   '-fno-strict-aliasing',
@@ -399,30 +399,6 @@ executable('gnome-panel-control',
 executable('obxprop', 'tools/obxprop/obxprop.c',
            dependencies: [glib, x11], install: true)
 
-# The pointer, steadied: it takes the mice (evdev) and gives the session a
-# virtual one (uinput), so it is a system service.
-smoothmouse_opt = get_option('smoothmouse').require(
-  host_machine.system() == 'linux' and cc.has_header('linux/uinput.h'),
-  error_message: 'lumen-smoothmouse needs Linux (evdev and uinput)')
-if smoothmouse_opt.allowed()
-  executable('lumen-smoothmouse', 'tools/lumen-smoothmouse/lumen-smoothmouse.c',
-             dependencies: cc.find_library('m'), install: true)
-  systemd = dependency('systemd', required: false)
-  unitdir = systemd.found() and prefix == '/usr' ? \
-    systemd.get_variable('systemdsystemunitdir') : prefix / 'lib' / 'systemd' / 'system'
-  configure_file(input: 'data/lumen-smoothmouse.service.in',
-                 output: 'lumen-smoothmouse.service',
-                 configuration: {'bindir': prefix / bindir},
-                 install_dir: unitdir)
-endif
-
-# The compositor: picom with Lumen's changes (subprojects/picom/LUMEN.md),
-# installed as lumen-compositor beside any picom package
-subproject('picom', required: get_option('compositor'),
-           default_options: ['exe_name=lumen-compositor', 'install_extras=false',
-                             'compton=false', 'ndebug=true', 'warning_level=1',
-                             'c_std=c11'])
-
 ## tests ##
 
 # an application with a status icon, for tests/tray/run.sh
@@ -563,7 +539,7 @@ install_data('data/gnome-wm-properties/openbox.desktop',
 install_data('data/gnome-session/openbox-gnome.session',
              'data/gnome-session/openbox-gnome-fallback.session',
              install_dir: get_option('datadir') / 'gnome-session' / 'sessions')
-install_data('COMPLIANCE', 'README', 'README.md', 'AUTHORS', 'CHANGELOG',
+install_data('COMPLIANCE', 'README', 'AUTHORS', 'CHANGELOG',
              'COPYING', 'data/rc.xsd', 'data/menu.xsd',
              'doc/rc-mouse-focus.xml', install_dir: docdir)
 install_subdir('data/xbm', install_dir: docdir)
@@ -575,55 +551,9 @@ foreach m : ['openbox', 'openbox-session', 'openbox-gnome-session',
                  install_dir: get_option('mandir') / 'man1')
 endforeach
 
-# the programs that make a desktop of it; each says what it needs when run
-tools = configuration_data()
-tools.set('domain', meson.project_name())
-tools.set('localedir', localedir)
-tools.set('themedir', themedir.startswith('/') ? themedir : prefix / themedir)
-pkgdatadir = get_option('datadir') / meson.project_name()
-tools.set('pkgdatadir', prefix / pkgdatadir)
-tools.set('bindir', prefix / bindir)
-tools.set('sysconfdir', prefix / get_option('sysconfdir'))
-foreach m : ['lumen_theme', 'lumen_tray', 'lumen_markup', 'lumen_config', 'lumen_system', 'lumen_ui',
-             'lumen_pages', 'lumen_pages_look', 'lumen_pages_wm', 'lumen_pages_keys', 'lumen_pages_system', 'lumen_pages_screens', 'lumen_previews',
-             'lumen_work', 'lumen_pages_work', 'lumen_kitty', 'lumen_pages_kitty',
-             'lumen_files_model',
-             'lumen_files_list', 'lumen_files_layout', 'lumen_files_view',
-             'lumen_files_window', 'lumen_files_side', 'lumen_files_thumbs',
-             'lumen_files_preview', 'lumen_files_ops', 'lumen_files_dialogs',
-             'lumen_files_search', 'lumen_files_dbus',
-             'lumen_files_icons', 'lumen_files_dust',
-             'lumen_files_apps', 'lumen_files_archive', 'lumen_files_install', 'lumen_store', 'lumen_procs', 'lumen_textio',
-             'lumen_distro', 'lumen_link', 'lumen_md', 'lumen_aur']
-  configure_file(input: 'desktop' / m + '.py.in', output: m + '.py',
-                 configuration: tools, install_dir: pkgdatadir)
-endforeach
-install_data('data/lumen-settings.desktop',
-             install_dir: get_option('datadir') / 'applications')
-foreach t : ['lumen-start', 'lumen-wallpaper', 'lumen-notify', 'lumen-settings', 'lumen-setup', 'lumen-files', 'lumen-settingsd', 'lumen-terminal',
-          'lumen-power', 'lumen-shot', 'lumen-tasks', 'lumen-edit', 'lumen-notes', 'lumen-thumbd']
-  configure_file(input: 'desktop' / t + '.py.in', output: t,
-                 configuration: tools, install_dir: bindir,
-                 install_mode: 'rwxr-xr-x')
-endforeach
-install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
-             install_dir: pkgdatadir / 'setup')
-install_data('data/lumen-files.desktop', 'data/lumen-terminal.desktop', 'data/lumen-tasks.desktop',
-             'data/lumen-shot.desktop', 'data/lumen-edit.desktop', 'data/lumen-notes.desktop',
-             install_dir: get_option('datadir') / 'applications')
-configure_file(input: 'data/org.freedesktop.thumbnails.Thumbnailer1.service.in',
-               output: 'org.freedesktop.thumbnails.Thumbnailer1.service',
-               configuration: {'bindir': get_option('prefix') / bindir},
-               install_dir: docdir / 'examples')
+# the shelf's player
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
-install_data('desktop/examples/autostart', 'desktop/examples/picom.conf',
-             'desktop/examples/uca.xml',
-             'desktop/examples/org.freedesktop.Notifications.service', install_dir: docdir / 'examples')
-
-install_subdir('themes', install_dir: themedir, strip_directory: true,
-               exclude_files: 'Makefile')
-
 if nls
   subdir('po')
 endif

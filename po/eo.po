@@ -149,10 +149,6 @@ msgstr "Ĉiam ĉe _malsupro"
 msgid "_Send to desktop"
 msgstr "Sendi al _labortablo"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Klienta menuo"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "R_estarigi"
@@ -479,20 +475,6 @@ msgstr "Petita klavo \"%s\" ne ekzistas ĉe la ekranprezento"
 msgid "OK"
 msgstr "OK"
 
-#. TRANSLATORS: Don't translate the word "SessionLogout" as it's the
-#. name of the action you write in rc.xml
-#: openbox/actions/session.c:43
-msgid ""
-"The SessionLogout action is not available since Openbox was built without "
-"session management support"
-msgstr ""
-"La ago SessionLogout ne estas disponebla, ĉar Openbox estis muntita sen "
-"seancadministrado"
-
-#: openbox/openbox.c:617
-msgid "--config-file requires an argument\n"
-msgstr "--config-file postulas argumenton\n"
-
 #: openbox/session.c:104
 #, c-format
 msgid "Unable to make directory \"%s\": %s"
@@ -516,6 +498,3 @@ msgstr "Ne konektiĝinta al seancadministrilo"
 #, c-format
 msgid "X Error: %s"
 msgstr "X-eraro: %s"
-
-msgid "ĉe"
-msgstr "at"

@@ -6,7 +6,7 @@
 #   tools/shelf-themes.sh [PREFIX [OUTPUT.png]]
 #
 # PREFIX is where Openbox is installed (default /usr/local); OUTPUT defaults to
-# docs/screenshots/shelf-themes.png; the menus (a tile's with its window submenu,
+# shelf-themes.png; the menus (a tile's with its window submenu,
 # the network's, the volume's and the power's) go to the same name ending in -menus.png. ONLY=Onyx limits it to
 # one theme, COMPOSITOR=1 runs picom (the menus are then drawn with cairo:
 # anti-aliased corners and highlight; needs picom and hsetroot), RADIUS and PADDING set <menuRadius> and <menuPadding>.
@@ -15,7 +15,9 @@
 set -u
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-OUT=${2:-$ROOT/docs/screenshots/shelf-themes.png}
+OUT=${2:-$ROOT/shelf-themes.png}
+# the themes are lumen-themes', installed beside Lumen
+THEMES=${THEMES:-${1:-/usr/local}/share/themes}
 WORK=$(mktemp -d)
 # JOBS themes are shot at once (default: the number of CPUs), each on a
 # display of its own from :97 up.
@@ -41,7 +43,7 @@ X
 chmod +x "$WORK/media" "$WORK/weather" "$WORK/wifi" "$WORK/level"
 
 themes=()
-for dir in "$ROOT"/themes/${ONLY:-*}/; do
+for dir in "$THEMES"/${ONLY:-*}/; do
     [ -d "$dir/openbox-3" ] && themes+=("$(basename "$dir")")
 done
 # the compositor paints the wallpaper from _XROOTPMAP_ID
@@ -55,7 +57,7 @@ shoot() {
     DISP=:$((97 + $2))
     home=$WORK/home-$t
     mkdir -p "$home/.config/openbox" "$home/.themes"
-    cp -r "$ROOT"/themes/* "$home/.themes/"
+    cp -r "$THEMES"/* "$home/.themes/"
     python3 - "$ROOT/data/rc.xml" "$home/.config/openbox/rc.xml" "$t" \
               "$WORK" "${RADIUS:-12}" "${PADDING:-8}" <<'PY'
 import re, sys

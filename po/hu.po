@@ -147,10 +147,6 @@ msgstr "Mindig _alul"
 msgid "_Send to desktop"
 msgstr "Munkaasztalra _küldés"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Kliens menü"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Visszaállítás"

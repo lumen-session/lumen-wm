@@ -156,10 +156,6 @@ msgstr "Immer im _Hintergrund"
 msgid "_Send to desktop"
 msgstr "_Verschieben nach"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Fenstermenü"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "Wi_ederherstellen"

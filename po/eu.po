@@ -149,10 +149,6 @@ msgstr "Beti _azpian"
 msgid "_Send to desktop"
 msgstr "_Bidali idazmahaira"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Bezero menua"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "Berr_ezarri"
@@ -194,12 +190,6 @@ msgstr "Baliogabeko \"%s\" testuingurua sagu elkarketan"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Konfigurazio fitxategian zehaztutako \"%s\" botoia baliogabea"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -367,10 +357,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Modu sinkronoan exekutatu\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Arazketa irteera erakutsi\n"
@@ -378,10 +364,6 @@ msgstr "  --debug             Arazketa irteera erakutsi\n"
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr "  --debug-focus       Erakutsi arazketa irteera foku maneiurako\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

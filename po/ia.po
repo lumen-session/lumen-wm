@@ -150,10 +150,6 @@ msgstr "Semper in_fra"
 msgid "_Send to desktop"
 msgstr "_Inviar al scriptorio"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menu de cliente"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "R_estituer"

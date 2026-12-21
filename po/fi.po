@@ -152,10 +152,6 @@ msgstr "Aina _alimmaisena"
 msgid "_Send to desktop"
 msgstr "_Lähetä työtilaan"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Ikkunan valikko"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Palauta"
@@ -197,12 +193,6 @@ msgstr "Virheellinen asiayhteys \"%s\" hiirisidonnoissa"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Asetustiedostossa määritelty painike \"%s\" on virheellinen"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -369,10 +359,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Aja synkronointi-tilassa\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Näytä vianjäljitystuloste\n"
@@ -380,10 +366,6 @@ msgstr "  --debug             Näytä vianjäljitystuloste\n"
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr "  --debug-focus       Näytä vianjäljitystuloste ikkunavalitsimelle\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

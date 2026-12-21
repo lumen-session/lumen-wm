@@ -79,7 +79,9 @@ msgstr "Neodpovedá"
 
 #: openbox/client.c:3654
 #, c-format
-msgid "The window \"%s\" does not seem to be responding.  Do you want to force it to exit by sending the %s signal?"
+msgid ""
+"The window \"%s\" does not seem to be responding.  Do you want to force it "
+"to exit by sending the %s signal?"
 msgstr "Zdá sa, že okno \"%s\" neodpovedá. Chcete ho ukončiť signálom %s?"
 
 #: openbox/client.c:3656
@@ -88,7 +90,9 @@ msgstr "Ukončiť proces"
 
 #: openbox/client.c:3660
 #, c-format
-msgid "The window \"%s\" does not seem to be responding.  Do you want to disconnect it from the X server?"
+msgid ""
+"The window \"%s\" does not seem to be responding.  Do you want to disconnect "
+"it from the X server?"
 msgstr "Zdá sa, že okno \"%s\" neodpovedá. Chcete ho odpojiť od X servera?"
 
 #: openbox/client.c:3662
@@ -143,10 +147,6 @@ msgstr "Vždy _dole"
 msgid "_Send to desktop"
 msgstr "_Poslať na plochu"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Ponuka klienta"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Obnoviť"
@@ -190,8 +190,12 @@ msgid "Invalid button \"%s\" specified in config file"
 msgstr "Neplatné tlačidlo \"%s\" uvedené v konfiguračnom súbore"
 
 #: openbox/config.c:956
-msgid "Openbox was compiled without image loading support. Icons in menus will not be loaded."
-msgstr "Openbox bol skompilovaný bez podpory načítania obrázkov. Ikony v ponukách nebudú načítané."
+msgid ""
+"Openbox was compiled without image loading support. Icons in menus will not "
+"be loaded."
+msgstr ""
+"Openbox bol skompilovaný bez podpory načítania obrázkov. Ikony v ponukách "
+"nebudú načítané."
 
 #: openbox/debug.c:57
 #, c-format
@@ -258,15 +262,20 @@ msgstr "Nemôžem nastaviť modifikátory lokalizácie pre X server."
 
 #: openbox/openbox.c:254
 msgid "Unable to find a valid config file, using some simple defaults"
-msgstr "Nepodarilo sa nájsť platný konfiguračný súbor, použijem jednoduché predvolené nastavenia"
+msgstr ""
+"Nepodarilo sa nájsť platný konfiguračný súbor, použijem jednoduché "
+"predvolené nastavenia"
 
 #: openbox/openbox.c:270
 #, c-format
 msgid ""
-"One or more XML syntax errors were found while parsing the Openbox configuration files.  See stdout for more information.  The last error seen was in "
-"file \"%s\" line %d, with message: %s"
+"One or more XML syntax errors were found while parsing the Openbox "
+"configuration files.  See stdout for more information.  The last error seen "
+"was in file \"%s\" line %d, with message: %s"
 msgstr ""
-"Pri čítaní konfiguračných súborov Openboxu sa vyskytla jedna alebo viacero chýb. Posledná zaznamenaná chyba je v súbore \"%s\" na riadku %d so správou: %s"
+"Pri čítaní konfiguračných súborov Openboxu sa vyskytla jedna alebo viacero "
+"chýb. Posledná zaznamenaná chyba je v súbore \"%s\" na riadku %d so správou: "
+"%s"
 
 #: openbox/openbox.c:295
 msgid "Unable to load a theme."
@@ -412,11 +421,21 @@ msgstr "Správca okien na obrazovke %d sa odmieta ukončiť"
 #. "The current session has %2$d desktops, but Openbox is configured for %1$d ..."
 #: openbox/screen.c:421
 #, c-format
-msgid "Openbox is configured for %d desktop, but the current session has %d.  Overriding the Openbox configuration."
-msgid_plural "Openbox is configured for %d desktops, but the current session has %d.  Overriding the Openbox configuration."
-msgstr[0] "Openbox je nakonfigurovaný pre %d plôch, ale aktuálne sedenia ich má %d. Konfigurácia Openboxu bude zmenená."
-msgstr[1] "Openbox je nakonfigurovaný pre %d plochu, ale aktuálne sedenia ich má %d. Konfigurácia Openboxu bude zmenená."
-msgstr[2] "Openbox je nakonfigurovaný pre %d plochy, ale aktuálne sedenia ich má %d. Konfigurácia Openboxu bude zmenená."
+msgid ""
+"Openbox is configured for %d desktop, but the current session has %d.  "
+"Overriding the Openbox configuration."
+msgid_plural ""
+"Openbox is configured for %d desktops, but the current session has %d.  "
+"Overriding the Openbox configuration."
+msgstr[0] ""
+"Openbox je nakonfigurovaný pre %d plôch, ale aktuálne sedenia ich má %d. "
+"Konfigurácia Openboxu bude zmenená."
+msgstr[1] ""
+"Openbox je nakonfigurovaný pre %d plochu, ale aktuálne sedenia ich má %d. "
+"Konfigurácia Openboxu bude zmenená."
+msgstr[2] ""
+"Openbox je nakonfigurovaný pre %d plochy, ale aktuálne sedenia ich má %d. "
+"Konfigurácia Openboxu bude zmenená."
 
 #: openbox/screen.c:1204
 #, c-format

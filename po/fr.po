@@ -5,7 +5,7 @@
 # tioui <leonptitlouis@wanadoo.fr>, 2004.
 # Cyrille Bagard <nocbos@gmail.com>, 2007-2008.
 # Jacques BON <jbon@cafcom.net>, 2007.
-# Éric Lassauge <lassauge@users.sf.net>, 2008
+# Ã‰ric Lassauge <lassauge@users.sf.net>, 2008
 #
 msgid ""
 msgstr ""
@@ -14,17 +14,17 @@ msgstr ""
 "POT-Creation-Date: 2014-11-05 16:51+0100\n"
 "PO-Revision-Date: 2008-03-02 02:06+0100\n"
 "Last-Translator: Cyrille Bagard <nocbos@gmail.com>\n"
-"Language-Team: français <fr@li.org>\n"
+"Language-Team: franÃ§ais <fr@li.org>\n"
 "Language: fr\n"
 "MIME-Version: 1.0\n"
-"Content-Type: text/plain; charset=ISO-8859-1\n"
+"Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 #: openbox/actions.c:234
 #, c-format
 msgid "Invalid action \"%s\" requested. No such action exists."
-msgstr "Action demandée invalide \"%s\". Une telle action n'existe pas."
+msgstr "Action demandÃ©e invalide \"%s\". Une telle action n'existe pas."
 
 #: openbox/actions/execute.c:245
 msgid "No"
@@ -36,12 +36,12 @@ msgstr "Oui"
 
 #: openbox/actions/execute.c:250
 msgid "Execute"
-msgstr "Exécuter"
+msgstr "ExÃ©cuter"
 
 #: openbox/actions/execute.c:259
 #, c-format
 msgid "Failed to convert the path \"%s\" from utf8"
-msgstr "Échec de la conversion du chemin « %s » depuis l'UTF-8"
+msgstr "Ã‰chec de la conversion du chemin Â«Â %sÂ Â» depuis l'UTF-8"
 
 #: openbox/actions/exit.c:69 openbox/client.c:3665
 msgid "Cancel"
@@ -53,15 +53,15 @@ msgstr "Quitter"
 
 #: openbox/actions/exit.c:74
 msgid "Are you sure you want to log out?"
-msgstr "Êtes-vous certain de vouloir vous déconnecter ?"
+msgstr "ÃŠtes-vous certain de vouloir vous dÃ©connecter ?"
 
 #: openbox/actions/exit.c:75
 msgid "Log Out"
-msgstr "Déconnexion"
+msgstr "DÃ©connexion"
 
 #: openbox/actions/exit.c:78
 msgid "Are you sure you want to exit Openbox?"
-msgstr "Êtes-vous certain de vouloir quitter Openbox ?"
+msgstr "ÃŠtes-vous certain de vouloir quitter Openbox ?"
 
 #: openbox/actions/exit.c:79
 msgid "Exit Openbox"
@@ -69,7 +69,7 @@ msgstr "Quitter Openbox"
 
 #: openbox/client.c:2115
 msgid "Unnamed Window"
-msgstr "Fenêtre sans nom"
+msgstr "FenÃªtre sans nom"
 
 #: openbox/client.c:2129 openbox/client.c:2160
 msgid "Killing..."
@@ -77,7 +77,7 @@ msgstr "Tue..."
 
 #: openbox/client.c:2131 openbox/client.c:2162
 msgid "Not Responding"
-msgstr "Ne répond pas"
+msgstr "Ne rÃ©pond pas"
 
 #: openbox/client.c:3654
 #, c-format
@@ -85,7 +85,7 @@ msgid ""
 "The window \"%s\" does not seem to be responding.  Do you want to force it "
 "to exit by sending the %s signal?"
 msgstr ""
-"La fenêtre \"%s\" semble ne pas répondre. Voulez-vous la forcer à se "
+"La fenÃªtre \"%s\" semble ne pas rÃ©pondre. Voulez-vous la forcer Ã  se "
 "terminer en envoyant un signal %s ?"
 
 #: openbox/client.c:3656
@@ -98,20 +98,20 @@ msgid ""
 "The window \"%s\" does not seem to be responding.  Do you want to disconnect "
 "it from the X server?"
 msgstr ""
-"La fenêtre \"%s\" semble ne pas répondre. Voulez-vous la déconnecter du "
+"La fenÃªtre \"%s\" semble ne pas rÃ©pondre. Voulez-vous la dÃ©connecter du "
 "serveur X ?"
 
 #: openbox/client.c:3662
 msgid "Disconnect"
-msgstr "Déconnexion"
+msgstr "DÃ©connexion"
 
 #: openbox/client_list_combined_menu.c:93 openbox/client_list_menu.c:90
 msgid "Go there..."
-msgstr "Aller là..."
+msgstr "Aller lÃ ..."
 
 #: openbox/client_list_combined_menu.c:100
 msgid "Manage desktops"
-msgstr "Gérer les bureaux"
+msgstr "GÃ©rer les bureaux"
 
 #: openbox/client_list_combined_menu.c:101 openbox/client_list_menu.c:166
 msgid "_Add new desktop"
@@ -123,7 +123,7 @@ msgstr "_Supprimer le dernier bureau"
 
 #: openbox/client_list_combined_menu.c:157
 msgid "Windows"
-msgstr "Fenêtres"
+msgstr "FenÃªtres"
 
 #: openbox/client_list_menu.c:214
 msgid "Desktops"
@@ -147,15 +147,11 @@ msgstr "_Normal"
 
 #: openbox/client_menu.c:378
 msgid "Always on _bottom"
-msgstr "Toujours en _arrière plan"
+msgstr "Toujours en _arriÃ¨re plan"
 
 #: openbox/client_menu.c:380
 msgid "_Send to desktop"
 msgstr "En_voyer vers le bureau"
-
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menu de la fenêtre"
 
 #: openbox/client_menu.c:394
 msgid "R_estore"
@@ -163,7 +159,7 @@ msgstr "R_estaurer"
 
 #: openbox/client_menu.c:398
 msgid "_Move"
-msgstr "Dé_placer"
+msgstr "DÃ©_placer"
 
 #: openbox/client_menu.c:400
 msgid "Resi_ze"
@@ -179,11 +175,11 @@ msgstr "Ma_ximiser"
 
 #: openbox/client_menu.c:410
 msgid "_Roll up/down"
-msgstr "En/Dé_rouler"
+msgstr "En/DÃ©_rouler"
 
 #: openbox/client_menu.c:414
 msgid "Un/_Decorate"
-msgstr "Ne pas/Dé_corer"
+msgstr "Ne pas/DÃ©_corer"
 
 #: openbox/client_menu.c:418
 msgid "_Close"
@@ -192,23 +188,17 @@ msgstr "_Fermer"
 #: openbox/config.c:563
 #, c-format
 msgid "Invalid context \"%s\" in mouse binding"
-msgstr "Contexte « %s » invalide dans le paramétrage de la souris"
+msgstr "Contexte Â«Â %sÂ Â» invalide dans le paramÃ©trage de la souris"
 
 #: openbox/config.c:931
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
-msgstr "Bouton « %s » indiqué dans le fichier de configuration invalide"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
+msgstr "Bouton Â«Â %sÂ Â» indiquÃ© dans le fichier de configuration invalide"
 
 #: openbox/debug.c:57
 #, c-format
 msgid "Unable to make directory '%s': %s"
-msgstr "Impossible de créer le répertoire « %s » : %s"
+msgstr "Impossible de crÃ©er le rÃ©pertoire Â«Â %sÂ Â»Â : %s"
 
 #: openbox/debug.c:195 openbox/openbox.c:377
 msgid "Close"
@@ -221,22 +211,22 @@ msgstr "Conflit entre les raccourcis clavier dans le fichier de configuration"
 #: openbox/menu.c:103 openbox/menu.c:115
 #, c-format
 msgid "Unable to find a valid menu file \"%s\""
-msgstr "Impossible de trouver un fichier de menus valide  « %s »"
+msgstr "Impossible de trouver un fichier de menus valide  Â«Â %sÂ Â»"
 
 #: openbox/menu.c:168
 #, c-format
 msgid "Failed to execute command for pipe-menu \"%s\": %s"
-msgstr "Échec lors de l'exécution de la commande pour un pipe-menu « %s » : %s"
+msgstr "Ã‰chec lors de l'exÃ©cution de la commande pour un pipe-menu Â«Â %sÂ Â»Â : %s"
 
 #: openbox/menu.c:182
 #, c-format
 msgid "Invalid output from pipe-menu \"%s\""
-msgstr "Sortie du pipe-menu invalide « %s »"
+msgstr "Sortie du pipe-menu invalide Â«Â %sÂ Â»"
 
 #: openbox/menu.c:195
 #, c-format
 msgid "Attempted to access menu \"%s\" but it does not exist"
-msgstr "Tentative d'accès au menu « %s » qui n'existe pas"
+msgstr "Tentative d'accÃ¨s au menu Â«Â %sÂ Â» qui n'existe pas"
 
 #: openbox/menu.c:411 openbox/menu.c:412
 msgid "More..."
@@ -245,22 +235,22 @@ msgstr "Plus..."
 #: openbox/mouse.c:382
 #, c-format
 msgid "Invalid button \"%s\" in mouse binding"
-msgstr "Bouton « %s » invalide dans le paramétrage de la souris"
+msgstr "Bouton Â«Â %sÂ Â» invalide dans le paramÃ©trage de la souris"
 
 #: openbox/openbox.c:137
 #, c-format
 msgid "Unable to change to home directory \"%s\": %s"
-msgstr "Impossible de changer vers le répertoire de l'utilisateur « %s » : %s"
+msgstr "Impossible de changer vers le rÃ©pertoire de l'utilisateur Â«Â %sÂ Â»Â : %s"
 
 #: openbox/openbox.c:152
 msgid "Failed to open the display from the DISPLAY environment variable."
 msgstr ""
-"Échec de l'ouverture de l'affichage depuis la variable d'environnement "
+"Ã‰chec de l'ouverture de l'affichage depuis la variable d'environnement "
 "DISPLAY."
 
 #: openbox/openbox.c:182
 msgid "Failed to initialize the obrender library."
-msgstr "Échec de l'initialisation de la bibliothèque obrender."
+msgstr "Ã‰chec de l'initialisation de la bibliothÃ¨que obrender."
 
 #: openbox/openbox.c:193
 msgid "X server does not support locale."
@@ -275,7 +265,7 @@ msgstr ""
 msgid "Unable to find a valid config file, using some simple defaults"
 msgstr ""
 "Impossible de trouver un fichier de configuration valide, utilisation de "
-"défauts simples"
+"dÃ©fauts simples"
 
 #: openbox/openbox.c:270
 #, c-format
@@ -284,14 +274,14 @@ msgid ""
 "configuration files.  See stdout for more information.  The last error seen "
 "was in file \"%s\" line %d, with message: %s"
 msgstr ""
-"Une ou plusieurs erreurs de syntaxe XML ont été trouvées lors de l'analyse "
+"Une ou plusieurs erreurs de syntaxe XML ont Ã©tÃ© trouvÃ©es lors de l'analyse "
 "des fichiers de configuration d'Openbox.  Voir stdout pour plus "
-"d'information.  La dernière erreur vue était dans le fichier \"%s\", ligne "
+"d'information.  La derniÃ¨re erreur vue Ã©tait dans le fichier \"%s\", ligne "
 "%d, avec le message : %s"
 
 #: openbox/openbox.c:295
 msgid "Unable to load a theme."
-msgstr "Impossible de charger un thème."
+msgstr "Impossible de charger un thÃ¨me."
 
 #: openbox/openbox.c:376
 msgid "Openbox Syntax Error"
@@ -301,7 +291,7 @@ msgstr "Erreur de syntaxe Openbox"
 #, c-format
 msgid "Restart failed to execute new executable \"%s\": %s"
 msgstr ""
-"Le redémarrage n'a pas réussi à exécuter le nouvel exécutable « %s » : %s"
+"Le redÃ©marrage n'a pas rÃ©ussi Ã  exÃ©cuter le nouvel exÃ©cutable Â«Â %sÂ Â»Â : %s"
 
 #: openbox/openbox.c:521 openbox/openbox.c:523
 msgid "Copyright (c)"
@@ -309,7 +299,7 @@ msgstr "Copyright (c)"
 
 #: openbox/openbox.c:532
 msgid "Syntax: openbox [options]\n"
-msgstr "Syntaxe : openbox [options]\n"
+msgstr "SyntaxeÂ : openbox [options]\n"
 
 #: openbox/openbox.c:533
 msgid ""
@@ -317,7 +307,7 @@ msgid ""
 "Options:\n"
 msgstr ""
 "\n"
-"Options :\n"
+"OptionsÂ :\n"
 
 #: openbox/openbox.c:534
 msgid "  --help              Display this help and exit\n"
@@ -330,7 +320,7 @@ msgstr "  --version           Affiche la version et quitte\n"
 #: openbox/openbox.c:536
 msgid "  --replace           Replace the currently running window manager\n"
 msgstr ""
-"  --replace           Remplace le gestionnaire de fenêtres actuellement en "
+"  --replace           Remplace le gestionnaire de fenÃªtres actuellement en "
 "usage\n"
 
 #. TRANSLATORS: if you translate "FILE" here, make sure to keep the "Specify..."
@@ -339,13 +329,13 @@ msgstr ""
 #: openbox/openbox.c:540
 msgid "  --config-file FILE  Specify the path to the config file to use\n"
 msgstr ""
-"  --config-file FILE  Spécifie le chemin du fichier de configuration à "
+"  --config-file FILE  SpÃ©cifie le chemin du fichier de configuration Ã  "
 "utiliser\n"
 
 #: openbox/openbox.c:541
 msgid "  --sm-disable        Disable connection to the session manager\n"
 msgstr ""
-"  --sm-disable        Désactive la connexion au gestionnaire de sessions\n"
+"  --sm-disable        DÃ©sactive la connexion au gestionnaire de sessions\n"
 
 #: openbox/openbox.c:542
 msgid ""
@@ -353,7 +343,7 @@ msgid ""
 "Passing messages to a running Openbox instance:\n"
 msgstr ""
 "\n"
-"Passage de messages à l'instance d'Openbox en cours :\n"
+"Passage de messages Ã  l'instance d'Openbox en coursÂ :\n"
 
 #: openbox/openbox.c:543
 msgid "  --reconfigure       Reload Openbox's configuration\n"
@@ -361,7 +351,7 @@ msgstr "  --reconfigure       Recharge la configuration d'Openbox\n"
 
 #: openbox/openbox.c:544
 msgid "  --restart           Restart Openbox\n"
-msgstr "  --restart           Redémarre Openbox\n"
+msgstr "  --restart           RedÃ©marre Openbox\n"
 
 #: openbox/openbox.c:545
 msgid "  --exit              Exit Openbox\n"
@@ -373,36 +363,32 @@ msgid ""
 "Debugging options:\n"
 msgstr ""
 "\n"
-"Options de déboguage :\n"
+"Options de dÃ©boguageÂ :\n"
 
 #: openbox/openbox.c:547
 msgid "  --sync              Run in synchronous mode\n"
-msgstr "  --sync              Exécute en mode synchrone\n"
-
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
+msgstr "  --sync              ExÃ©cute en mode synchrone\n"
 
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
-msgstr "  --debug             Affiche la sortie de déboguage\n"
+msgstr "  --debug             Affiche la sortie de dÃ©boguage\n"
 
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr ""
-"  --debug-focus       Affiche la sortie de déboguage pour la gestion du "
+"  --debug-focus       Affiche la sortie de dÃ©boguage pour la gestion du "
 "focus\n"
 
 #: openbox/openbox.c:551
 msgid "  --debug-session     Display debugging output for session management\n"
 msgstr ""
-"  --debug-session     Affiche la sortie de déboguage pour la gestion du "
+"  --debug-session     Affiche la sortie de dÃ©boguage pour la gestion du "
 "session\n"
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"
 msgstr ""
-"  --debug-xinerama    Découpe l'affichage en écrans xinerama factices\n"
+"  --debug-xinerama    DÃ©coupe l'affichage en Ã©crans xinerama factices\n"
 
 #: openbox/openbox.c:553
 #, c-format
@@ -411,7 +397,7 @@ msgid ""
 "Please report bugs at %s\n"
 msgstr ""
 "\n"
-"Veuillez soumettre les rapports de bogues à %s\n"
+"Veuillez soumettre les rapports de bogues Ã  %s\n"
 
 #: openbox/openbox.c:636 openbox/openbox.c:670
 #, c-format
@@ -421,25 +407,25 @@ msgstr "%s requiert un argument\n"
 #: openbox/openbox.c:713
 #, c-format
 msgid "Invalid command line argument \"%s\"\n"
-msgstr "Argument de la ligne de commande invalide « %s »\n"
+msgstr "Argument de la ligne de commande invalide Â«Â %sÂ Â»\n"
 
 #: openbox/screen.c:106 openbox/screen.c:191
 #, c-format
 msgid "A window manager is already running on screen %d"
-msgstr "Un gestionnaire de fenêtres est déjà lancé sur l'écran %d"
+msgstr "Un gestionnaire de fenÃªtres est dÃ©jÃ  lancÃ© sur l'Ã©cran %d"
 
 #: openbox/screen.c:127
 #, c-format
 msgid "Could not acquire window manager selection on screen %d"
 msgstr ""
-"Impossible d'acquérir la sélection du gestionnaire de fenêtres pour l'écran "
+"Impossible d'acquÃ©rir la sÃ©lection du gestionnaire de fenÃªtres pour l'Ã©cran "
 "%d"
 
 #: openbox/screen.c:150
 #, c-format
 msgid "The WM on screen %d is not exiting"
 msgstr ""
-"Le gestionnaire de fenêtres sur l'écran %d n'est pas en train de se terminer"
+"Le gestionnaire de fenÃªtres sur l'Ã©cran %d n'est pas en train de se terminer"
 
 #. TRANSLATORS: If you need to specify a different order of the
 #. arguments, you can use %1$d for the first one and %2$d for the
@@ -454,10 +440,10 @@ msgid_plural ""
 "Openbox is configured for %d desktops, but the current session has %d.  "
 "Overriding the Openbox configuration."
 msgstr[0] ""
-"Openbox est configuré pour %d bureau, mais la session en a %d.  Ceci "
+"Openbox est configurÃ© pour %d bureau, mais la session en a %d.  Ceci "
 "supplante la configuration d'Openbox."
 msgstr[1] ""
-"Openbox est configuré pour %d bureaux, mais la session en a %d.  Ceci "
+"Openbox est configurÃ© pour %d bureaux, mais la session en a %d.  Ceci "
 "supplante la configuration d'Openbox."
 
 #: openbox/screen.c:1204
@@ -468,29 +454,29 @@ msgstr "bureau %i"
 #: openbox/startupnotify.c:241
 #, c-format
 msgid "Running %s"
-msgstr "Exécution de %s"
+msgstr "ExÃ©cution de %s"
 
 #: openbox/translate.c:59
 #, c-format
 msgid "Invalid modifier key \"%s\" in key/mouse binding"
 msgstr ""
-"Touche de modification « %s » invalide dans le paramétrage du clavier / de "
+"Touche de modification Â«Â %sÂ Â» invalide dans le paramÃ©trage du clavier / de "
 "la souris"
 
 #: openbox/translate.c:138
 #, c-format
 msgid "Invalid key code \"%s\" in key binding"
-msgstr "Code de touche « %s » invalide dans le raccourci clavier"
+msgstr "Code de touche Â«Â %sÂ Â» invalide dans le raccourci clavier"
 
 #: openbox/translate.c:145
 #, c-format
 msgid "Invalid key name \"%s\" in key binding"
-msgstr "Nom de touche « %s » invalide dans le raccourci clavier"
+msgstr "Nom de touche Â«Â %sÂ Â» invalide dans le raccourci clavier"
 
 #: openbox/translate.c:151
 #, c-format
 msgid "Requested key \"%s\" does not exist on the display"
-msgstr "La touche demandée « %s » n'existe pas pour l'affichage"
+msgstr "La touche demandÃ©e Â«Â %sÂ Â» n'existe pas pour l'affichage"
 
 #: openbox/prompt.c:154
 msgid "OK"

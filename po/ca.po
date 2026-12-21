@@ -150,10 +150,6 @@ msgstr "Sempre a so_ta"
 msgid "_Send to desktop"
 msgstr "_Envia a"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menú de la finestra"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Restaura"

@@ -152,10 +152,6 @@ msgstr "Sempre por _trás"
 msgid "_Send to desktop"
 msgstr "Enviar para a área de _trabalho"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menu cliente"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "R_estaurar"

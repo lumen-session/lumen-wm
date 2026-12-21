@@ -149,10 +149,6 @@ msgstr "Sempre no _fundo"
 msgid "_Send to desktop"
 msgstr "Enviar para área de _trabalho"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Menu do cliente"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "R_estaurar"

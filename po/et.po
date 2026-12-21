@@ -151,10 +151,6 @@ msgstr "Aken teiste _all"
 msgid "_Send to desktop"
 msgstr "_Saada töölauale"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Kliendi menüü"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Taasta"
@@ -196,12 +192,6 @@ msgstr "Vigane kontekst \"%s\" hiire kiirklahvides"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Vigane nupp \"%s\" määratud seadistuste failis"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -367,10 +357,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Sünkroonselt jooksutamine\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Silumisväljundi kuvamine\n"
@@ -378,10 +364,6 @@ msgstr "  --debug             Silumisväljundi kuvamine\n"
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr "  --debug-focus       Fookusekäsitluse siluriväljundi kuvamine\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

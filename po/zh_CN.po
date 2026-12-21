@@ -147,10 +147,6 @@ msgstr "总在最底层(_B)"
 msgid "_Send to desktop"
 msgstr "发送到桌面(_S)"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "客户端菜单"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "还原(_E)"
@@ -192,12 +188,6 @@ msgstr "鼠标绑定中无效的上下文 \"%s\""
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "配置文件中指定的按钮 \"%s\" 无效"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
 
 #: openbox/debug.c:57
 #, c-format
@@ -360,10 +350,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              在同步模式中运行\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug            显示调试输出\n"
@@ -371,10 +357,6 @@ msgstr "  --debug            显示调试输出\n"
 #: openbox/openbox.c:550
 msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr "  --debug-focus       显示焦点处理的调试输出\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

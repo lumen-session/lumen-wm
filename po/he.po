@@ -151,10 +151,6 @@ msgstr "תמיד תחתון (_B)"
 msgid "_Send to desktop"
 msgstr "שלח אל מרחב (_S)"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "תפריט לקוח"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "שחזר (_E)"
@@ -253,10 +249,6 @@ msgstr "לחצן שגוי ‫\"%s\" בכריכת עכבר"
 msgid "Unable to change to home directory \"%s\": %s"
 msgstr "לא ניתן לשנות מדור בית ‫\"%s\": ‫%s"
 
-#: openbox/openbox.c:152
-msgid "Failed to open the display from the DISPLAY environment variable."
-msgstr ""
-
 #: openbox/openbox.c:182
 msgid "Failed to initialize the obrender library."
 msgstr "כשל באתחול הספרייה ‫obrender."
@@ -280,8 +272,8 @@ msgid ""
 "configuration files.  See stdout for more information.  The last error seen "
 "was in file \"%s\" line %d, with message: %s"
 msgstr ""
-"שגיאות תחביר ‫XML אחת או יותר נמצאו בשעת ניתוח קובצי התצורה של Openbox.  ראה ‫"
-"stdout עבור מידע נוסף.  השגיאה האחרונה שנראתה הייתה בקובץ ‫\"%s\" שורה %d, עם "
+"שגיאות תחביר ‫XML אחת או יותר נמצאו בשעת ניתוח קובצי התצורה של Openbox.  ראה "
+"‫stdout עבור מידע נוסף.  השגיאה האחרונה שנראתה הייתה בקובץ ‫\"%s\" שורה %d, עם "
 "הודעה: %s"
 
 #: openbox/openbox.c:295
@@ -291,123 +283,6 @@ msgstr "לא ניתן להטעין מוטיב."
 #: openbox/openbox.c:376
 msgid "Openbox Syntax Error"
 msgstr "שגיאת תחביר ‫Openbox"
-
-#: openbox/openbox.c:442
-#, c-format
-msgid "Restart failed to execute new executable \"%s\": %s"
-msgstr ""
-
-#: openbox/openbox.c:521 openbox/openbox.c:523
-msgid "Copyright (c)"
-msgstr ""
-
-#: openbox/openbox.c:532
-msgid "Syntax: openbox [options]\n"
-msgstr ""
-
-#: openbox/openbox.c:533
-msgid ""
-"\n"
-"Options:\n"
-msgstr ""
-
-#: openbox/openbox.c:534
-msgid "  --help              Display this help and exit\n"
-msgstr ""
-
-#: openbox/openbox.c:535
-msgid "  --version           Display the version and exit\n"
-msgstr ""
-
-#: openbox/openbox.c:536
-msgid "  --replace           Replace the currently running window manager\n"
-msgstr ""
-
-#. TRANSLATORS: if you translate "FILE" here, make sure to keep the "Specify..."
-#. aligned still, if you have to, make a new line with \n and 22 spaces. It's
-#. fine to leave it as FILE though.
-#: openbox/openbox.c:540
-msgid "  --config-file FILE  Specify the path to the config file to use\n"
-msgstr ""
-
-#: openbox/openbox.c:541
-msgid "  --sm-disable        Disable connection to the session manager\n"
-msgstr ""
-
-#: openbox/openbox.c:542
-msgid ""
-"\n"
-"Passing messages to a running Openbox instance:\n"
-msgstr ""
-
-#: openbox/openbox.c:543
-msgid "  --reconfigure       Reload Openbox's configuration\n"
-msgstr ""
-
-#: openbox/openbox.c:544
-msgid "  --restart           Restart Openbox\n"
-msgstr ""
-
-#: openbox/openbox.c:545
-msgid "  --exit              Exit Openbox\n"
-msgstr ""
-
-#: openbox/openbox.c:546
-msgid ""
-"\n"
-"Debugging options:\n"
-msgstr ""
-
-#: openbox/openbox.c:547
-msgid "  --sync              Run in synchronous mode\n"
-msgstr ""
-
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
-#: openbox/openbox.c:549
-msgid "  --debug             Display debugging output\n"
-msgstr ""
-
-#: openbox/openbox.c:550
-msgid "  --debug-focus       Display debugging output for focus handling\n"
-msgstr ""
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
-
-#: openbox/openbox.c:552
-msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"
-msgstr ""
-
-#: openbox/openbox.c:553
-#, c-format
-msgid ""
-"\n"
-"Please report bugs at %s\n"
-msgstr ""
-
-#: openbox/openbox.c:636 openbox/openbox.c:670
-#, c-format
-msgid "%s requires an argument\n"
-msgstr ""
-
-#: openbox/openbox.c:713
-#, c-format
-msgid "Invalid command line argument \"%s\"\n"
-msgstr ""
-
-#: openbox/screen.c:106 openbox/screen.c:191
-#, c-format
-msgid "A window manager is already running on screen %d"
-msgstr ""
-
-#: openbox/screen.c:127
-#, c-format
-msgid "Could not acquire window manager selection on screen %d"
-msgstr ""
 
 #: openbox/screen.c:150
 #, c-format

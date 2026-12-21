@@ -151,10 +151,6 @@ msgstr "_Her zaman altta"
 msgid "_Send to desktop"
 msgstr "_Masaüstüne gönder"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "İstemci menüsü"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "_Eski durumuna getir"

@@ -1,0 +1,26 @@
+#!/bin/bash
+# All of this repository's tests: tests/run.sh PREFIX (where it and what it
+# needs are installed; see lumen-session/test.sh).
+set -u
+PREFIX=$(cd "${1:?usage: tests/run.sh PREFIX}" && pwd)
+HERE=$(cd "$(dirname "$0")" && pwd)
+export LUMEN_PREFIX=$PREFIX
+cd "$HERE/.."
+fail=0
+t() { echo "== $*"; timeout 900 "$@" || { echo "FAILED: $*"; fail=1; }; }
+export BUILD=${BUILD:-$PWD/build}
+export ITEM=$BUILD/tray-item CONTRACT=$BUILD/contract-x11
+[ -d "$BUILD" ] && t meson test -C "$BUILD" --print-errorlogs
+t tests/contract/run.sh "$PREFIX"
+t tests/tray/run.sh "$PREFIX"
+t tests/shelf/run.sh "$PREFIX"
+t tests/shelf/attention.sh "$PREFIX"
+t tests/shelf/preview.sh "$PREFIX"
+t tests/shelf/weather.sh "$PREFIX"
+t tests/shelf/monitors.sh "$PREFIX"
+t tests/shelf/kitty.sh "$PREFIX"
+t tests/snap/run.sh "$PREFIX"
+t tests/mark/run.sh "$PREFIX"
+t tests/mark/island.sh "$PREFIX"
+t tests/media/run.sh "$PREFIX"
+exit $fail

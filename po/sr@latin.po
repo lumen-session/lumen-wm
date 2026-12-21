@@ -16,8 +16,8 @@ msgstr ""
 "MIME-Version: 1.0\n"
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
-"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n"
-"%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && "
+"n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
 
 #: openbox/actions.c:234
 #, c-format
@@ -151,10 +151,6 @@ msgstr "Uvek na dnu"
 msgid "_Send to desktop"
 msgstr "Premesti na radnu površ"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Korisnički meni"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "Vrati"
@@ -196,17 +192,6 @@ msgstr "Pogrešan sadržaj „%s“ u spajanju miša"
 #, c-format
 msgid "Invalid button \"%s\" specified in config file"
 msgstr "Pogrešno dugme „%s“ navedeno u datoteci za podešavanje"
-
-#: openbox/config.c:956
-msgid ""
-"Openbox was compiled without image loading support. Icons in menus will not "
-"be loaded."
-msgstr ""
-
-#: openbox/debug.c:57
-#, c-format
-msgid "Unable to make directory '%s': %s"
-msgstr ""
 
 #: openbox/debug.c:195 openbox/openbox.c:377
 msgid "Close"
@@ -368,10 +353,6 @@ msgstr ""
 msgid "  --sync              Run in synchronous mode\n"
 msgstr "  --sync              Izvrši u istovremenom režimu\n"
 
-#: openbox/openbox.c:548
-msgid "  --startup CMD       Run CMD after starting\n"
-msgstr ""
-
 #: openbox/openbox.c:549
 msgid "  --debug             Display debugging output\n"
 msgstr "  --debug             Prikaži izlaz kod otklanjanja grešaka\n"
@@ -381,10 +362,6 @@ msgid "  --debug-focus       Display debugging output for focus handling\n"
 msgstr ""
 "  --debug-focus       Prikaži izlaz kod otklanjanja grešaka za rukovanje "
 "fokusom\n"
-
-#: openbox/openbox.c:551
-msgid "  --debug-session     Display debugging output for session management\n"
-msgstr ""
 
 #: openbox/openbox.c:552
 msgid "  --debug-xinerama    Split the display into fake xinerama screens\n"

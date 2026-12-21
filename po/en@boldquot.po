@@ -174,10 +174,6 @@ msgstr "Always on _bottom"
 msgid "_Send to desktop"
 msgstr "_Send to desktop"
 
-#: openbox/client_menu.c:384
-msgid "Client menu"
-msgstr "Client menu"
-
 #: openbox/client_menu.c:394
 msgid "R_estore"
 msgstr "R_estore"

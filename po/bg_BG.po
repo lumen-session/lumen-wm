@@ -59,16 +59,6 @@ msgstr "Наистина ли искате да излезете от Openbox?"
 msgid "Exit Openbox"
 msgstr "Изход от Openbox"
 
-#. TRANSLATORS: Don't translate the word "SessionLogout" as it's the
-#. name of the action you write in rc.xml
-#: openbox/actions/session.c:43
-msgid ""
-"The SessionLogout action is not available since Openbox was built without "
-"session management support"
-msgstr ""
-"Действието SessionLogout не е налично, тъй като Openbox е изграден без "
-"поддръжка на управление на сесии"
-
 #: openbox/actions/session.c:65 openbox/actions/session.c:70
 msgid "Log Out"
 msgstr "Напускане"
@@ -160,10 +150,6 @@ msgstr "Винаги отдолу(_B)"
 #: openbox/client_menu.c:379
 msgid "_Send to desktop"
 msgstr "Преместване в работен плот(_S)"
-
-#: openbox/client_menu.c:383
-msgid "Client menu"
-msgstr "Потребителско меню"
 
 #: openbox/client_menu.c:393
 msgid "R_estore"
@@ -392,10 +378,6 @@ msgid ""
 msgstr ""
 "\n"
 "Моля, съобщавайте за грешки на %s\n"
-
-#: openbox/openbox.c:617
-msgid "--config-file requires an argument\n"
-msgstr "--config-file изисква аргумент\n"
 
 #: openbox/openbox.c:660
 #, c-format
