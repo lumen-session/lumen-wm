@@ -436,6 +436,8 @@ typedef struct _ObInputEvent {
     guint mods;
     guint keycode;          /*!< keys: xkb's (X11: the server's) */
     guint32 keysym;         /*!< keys: what it types, an xkb keysym */
+    guint32 typed;          /*!< key presses during a grab: the same with the
+                                 modifiers that are held */
     /*! keys: the modifier mask the key itself is (Alt for an Alt key), 0
       for any other key */
     guint key_mod;

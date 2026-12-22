@@ -232,8 +232,8 @@
     </pin>
     -->
   </pins>
-  <!-- wifi, volume and battery show their levels by default (nmcli, wpctl,
-       /sys/class/power_supply); <network>, <volume> and <battery>no</battery>
+  <!-- wifi, volume and battery show their levels by default (NetworkManager,
+       the sound server, /sys/class/power_supply); <network>, <volume> and <battery>no</battery>
        replace them, see docs/configuration.md. <bluetooth>no</bluetooth> hides
        Bluetooth, which only shows with an adapter. -->
   <!-- Kitty's island (needs the kitty program; docs/configuration.md) -->

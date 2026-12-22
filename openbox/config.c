@@ -1136,7 +1136,6 @@ static gchar *shelf_string(xmlNodePtr node, const gchar *name)
 }
 
 /* the levels the shelf shows when rc.xml leaves them out */
-#define SHELF_NETWORK_LIST "nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID dev wifi"
 /* PipeWire's wpctl when it is there, else PulseAudio's pactl (a container, an older desktop) */
 #define SHELF_HAS_WPCTL "command -v wpctl >/dev/null 2>&1"
 #define SHELF_VOLUME_STEP(wp, pa) \
@@ -1170,8 +1169,6 @@ static void parse_shelf_system(xmlNodePtr node)
         /* with the shelf on, wifi, volume and battery show their levels
            unless the config says otherwise; a missing tool shows none */
         ObShelfNetwork *w = g_slice_new0(ObShelfNetwork);
-        w->list = g_strdup(SHELF_NETWORK_LIST);
-        w->connect = g_strdup("nmcli dev wifi connect %s");
         w->fallback = TRUE;
         config_shelf_network = w;
     }

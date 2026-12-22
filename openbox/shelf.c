@@ -21,6 +21,10 @@
 #include "volume-panel.h"
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
+#include "network.h"
+#include "network-panel.h"
+#include "compose.h"
+#include "panel-common.h"
 #include "event.h"
 #include "grab.h"
 #include "openbox.h"
@@ -46,11 +50,18 @@
 #include <math.h>
 #include <signal.h>
 #include <unistd.h>
+#include <errno.h>
 #include <string.h>
 #include <stdio.h>
 #include <glib/gstdio.h>
 #include <time.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
+#ifdef __linux__
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
+#include <sys/socket.h>
+#include <glib-unix.h>
+#endif
 
 /* The measurements of the "Studio" desktop: 40px tiles 8px apart in islands
    of 16px radius, held 16px off the edge of the screen. */
@@ -476,7 +487,15 @@ static struct {
     guint64          lan_rx, lan_tx;      /* its counters at lan_at */
     gint64           lan_at;
     gchar           *lan_down, *lan_up;   /* the rates, as shown */
+    gdouble          lan_x;      /* the middle of its glyph and rates */
+    gint             links_fd;   /* the kernel tells of the links here, or -1 */
+    guint            links_id, links_later;
     gboolean         show_net;   /* the wifi glyph has something to tell */
+    gdouble          net_x;      /* the middle of its column */
+    gchar           *net_key;    /* what it is connected to, or NULL */
+    gboolean         net_known;  /* net_key is from before */
+    gint64           net_zoom;   /* when that changed, or 0 */
+    gint             net_dir;
     GArray          *tiles;      /* Tile, the dock's app tiles */
     GHashTable      *pin_icons;  /* ObShelfPin* -> RrImage* (or NULL) */
     gint             hover;      /* -1 nothing, 0 the apps tile, n the nth app */
@@ -699,18 +718,45 @@ static void glyph_begin(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
     set_rgb(cr, ink, 1);
 }
 
-static void glyph_wifi(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
+/* A line across a glyph, with some air at its side: it is off */
+static void glyph_slash(cairo_t *cr)
 {
-    glyph_begin(cr, x, y, ink);
-    cairo_arc(cr, 12, 20, 0.01, 0, 2 * G_PI);
-    cairo_stroke(cr);
-    cairo_new_path(cr); cairo_arc(cr, 12, 19, 8.5, G_PI * 1.2, G_PI * 1.8);
-    cairo_stroke(cr);
-    cairo_new_path(cr); cairo_arc(cr, 12, 18.5, 4.8, G_PI * 1.2, G_PI * 1.8);
-    cairo_stroke(cr);
-    cairo_new_path(cr); cairo_arc(cr, 12, 18.5, 13, G_PI * 1.2, G_PI * 1.8);
+    cairo_new_path(cr);
+    cairo_move_to(cr, 4, 2.5); cairo_line_to(cr, 22, 20.5);
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+    cairo_set_line_width(cr, 3);
     cairo_stroke(cr);
     cairo_restore(cr);
+    cairo_move_to(cr, 2.5, 3); cairo_line_to(cr, 21, 21.5);
+    cairo_stroke(cr);
+}
+
+/* waves: how many of the three are lit; -1 when it is off */
+static void glyph_wifi(cairo_t *cr, gdouble x, gdouble y, Rgb ink, gint waves)
+{
+    static const gdouble radius[] = { 4.8, 8.5, 13 };
+    static const gdouble middle[] = { 18.5, 19, 18.5 };
+    gint i;
+
+    cairo_push_group(cr);
+    glyph_begin(cr, x, y, ink);
+    cairo_arc(cr, 12, 20, 0.01, 0, 2 * G_PI);
+    set_rgb(cr, ink, waves ? 1 : 0.35);
+    cairo_stroke(cr);
+    for (i = 0; i < 3; ++i) {
+        cairo_new_path(cr);
+        cairo_arc(cr, 12, middle[i], radius[i], G_PI * 1.2, G_PI * 1.8);
+        set_rgb(cr, ink, waves < 0 || i < waves ? 1 : 0.35);
+        cairo_stroke(cr);
+    }
+    if (waves < 0) {
+        set_rgb(cr, ink, 1);
+        glyph_slash(cr);
+    }
+    cairo_restore(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, waves < 0 ? 0.5 : 1);
 }
 
 static void glyph_lan(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
@@ -743,20 +789,6 @@ static void glyph_arrow(cairo_t *cr, gdouble x, gdouble y, gboolean up,
     cairo_line_to(cr, x + 2.5, y + d);
     cairo_stroke(cr);
     cairo_restore(cr);
-}
-
-/* A line across a glyph, with some air at its side: it is off */
-static void glyph_slash(cairo_t *cr)
-{
-    cairo_new_path(cr);
-    cairo_move_to(cr, 4, 2.5); cairo_line_to(cr, 22, 20.5);
-    cairo_save(cr);
-    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-    cairo_set_line_width(cr, 3);
-    cairo_stroke(cr);
-    cairo_restore(cr);
-    cairo_move_to(cr, 2.5, 3); cairo_line_to(cr, 21, 21.5);
-    cairo_stroke(cr);
 }
 
 /* A wave less when it is low, none at 0; a level of -1 is not known */
@@ -1384,7 +1416,11 @@ static void lan_poll(void)
     guint64 rx, tx;
     GDir *dir;
 
-    if (!config_shelf_lan || (S.lan_at && secs < LAN_SECS)) return;
+    if (!config_shelf_lan) return;
+    /* the kernel tells when a cable goes (links_changed()); until then, only
+       so often */
+    if (S.lan_at && secs < LAN_SECS && !(S.lan && !lan_connected(S.lan)))
+        return;
 
     /* stay with the one shown while it is connected */
     if (S.lan && lan_connected(S.lan))
@@ -1466,29 +1502,31 @@ static gint lan_w(void)
     return S.lan ? LAN_W : 0;
 }
 
-/* Whether the machine has a wireless card. Where the kernel doesn't tell
-   (no sysfs), assume it does. */
+/* Whether the machine has a wireless card, NetworkManager's or not */
 static gboolean have_wifi(void)
 {
-    GDir *dir = g_dir_open("/sys/class/net", 0, NULL);
+    GDir *dir = g_dir_open(lan_root(), 0, NULL);
     const gchar *name;
     gboolean found = FALSE;
 
-    if (!dir) return TRUE;
-    while (!found && (name = g_dir_read_name(dir))) {
-        gchar *p = g_build_filename("/sys/class/net", name, "wireless", NULL);
-        found = g_file_test(p, G_FILE_TEST_IS_DIR);
-        g_free(p);
-    }
+    if (!dir) return FALSE;
+    while (!found && (name = g_dir_read_name(dir)))
+        found = lan_has(name, "wireless");
     g_dir_close(dir);
     return found;
 }
 
-/* A network list from rc.xml always shows; the default one needs a card */
+/* The networks are NetworkManager's, and not what a command of rc.xml says */
+static gboolean own_network(void)
+{
+    return config_shelf_network && config_shelf_network->fallback;
+}
+
+/* A network list from rc.xml always shows; without one it needs a card */
 static void net_poll(void)
 {
-    S.show_net = config_shelf_network && config_shelf_network->list &&
-        (!config_shelf_network->fallback || have_wifi());
+    S.show_net = config_shelf_network &&
+        (!own_network() || network_present() || have_wifi());
 }
 
 /* A column of the status island: the glyph, and under it a value when the
@@ -1506,12 +1544,17 @@ static gint battery_w(void)
     return S.batt_pct >= 0 ? col_w() : 0;
 }
 
-/* The active network's signal, from the "in-use:signal:name" lines */
+/* The active network's signal: from the "in-use:signal:name" lines when a
+   command tells them */
 static gchar *net_text(void)
 {
     gchar **lines, *res = NULL;
     gint i;
 
+    if (own_network()) {
+        const ObNetwork *n = network_connected();
+        return n ? g_strdup_printf("%u%%", n->strength) : NULL;
+    }
     if (!S.net.out) return NULL;
     lines = g_strsplit(S.net.out, "\n", -1);
     for (i = 0; lines[i] && !res; ++i) {
@@ -2355,6 +2398,64 @@ static void bt_follow(void)
     S.bt_known = S.show_bt;
 }
 
+/* The network is another one since the last time */
+static void net_follow(void)
+{
+    const ObNetwork *n = own_network() ? network_connected() : NULL;
+    const gchar *key = n ? n->key : NULL;
+
+    if (S.show_net && S.net_known && g_strcmp0(key, S.net_key)) {
+        S.net_zoom = g_get_monotonic_time();
+        S.net_dir = key ? 1 : -1;
+    }
+    if (g_strcmp0(key, S.net_key)) {
+        g_free(S.net_key);
+        S.net_key = g_strdup(key);
+    }
+    /* what there was before this started is no news */
+    S.net_known = S.show_net && own_network() && network_present();
+}
+
+static void draw_net(cairo_t *cr)
+{
+    const ObNetwork *n = own_network() ? network_connected() : NULL;
+    gchar *t = net_text();
+
+    glyph_wifi(cr, S.net_x - GLYPH / 2.0,
+               t ? S.island_y + 13 : S.island_y + (ISLAND_H - GLYPH) / 2.0,
+               S.m->ink, !own_network() || !network_present() ? 3 :
+               !network_powered() ? -1 : n ? net_waves(n->strength) : 0);
+    if (t)
+        centred_text(cr, t, 10, PANGO_WEIGHT_MEDIUM, S.net_x, S.island_y + 38,
+                     S.m->ink, 0.7);
+    g_free(t);
+}
+
+/* The Wi-Fi, and a copy that grows or shrinks when it connects or
+   disconnects. FALSE when nothing of it moves. */
+static gboolean draw_net_frame(cairo_t *cr, gint64 now)
+{
+    const gdouble cy = S.island_y + ISLAND_H / 2.0;
+    gdouble scale, alpha;
+
+    if (!S.show_net) return FALSE;
+    draw_net(cr);
+    if (!S.net_zoom ||
+        !volume_zoom(now - S.net_zoom, S.net_dir, &scale, &alpha))
+    {
+        S.net_zoom = 0;
+        return FALSE;
+    }
+    cairo_push_group(cr);
+    cairo_translate(cr, S.net_x, cy);
+    cairo_scale(cr, scale, scale);
+    cairo_translate(cr, -S.net_x, -cy);
+    draw_net(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, alpha);
+    return TRUE;
+}
+
 static gboolean bt_waits(void);
 
 static void draw_bt(cairo_t *cr)
@@ -2449,6 +2550,7 @@ static void paint_frame(void)
         else if (!next) next = PULSE_MS;
     }
     if (draw_volume_frame(cr, now)) next = ZOOM_MS;
+    if (draw_net_frame(cr, now)) next = ZOOM_MS;
     bt = draw_bt_frame(cr, now);
     if (bt && (!next || bt < next)) next = bt;
     cairo_destroy(cr);
@@ -2484,6 +2586,7 @@ static void paint(void)
     update_art();
     volume_follow();
     bt_follow();
+    net_follow();
 
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
     cr = cairo_create(img);
@@ -2572,7 +2675,6 @@ static void paint(void)
         gdouble gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         gchar *bt = S.batt_pct >= 0 ?
                     g_strdup_printf("%d%%", S.batt_pct) : NULL;
-        gchar *nt = net_text();
         gdouble gy_text = y + 13, gy_bare = y + (ISLAND_H - GLYPH) / 2.0;
 
         cairo_rectangle(cr, dx, y + (ISLAND_H - DIVIDER_H) / 2.0, 1, DIVIDER_H);
@@ -2595,6 +2697,7 @@ static void paint(void)
             gdouble tx = gx + 5 + GLYPH + 9, cy = y + ISLAND_H / 2.0;
             gint i;
             glyph_lan(cr, gx + 5, gy_bare, m->ink);
+            S.lan_x = gx + lan_w() / 2.0;
             for (i = 0; i < 2; ++i) {
                 PangoLayout *l = text(cr, i ? S.lan_up : S.lan_down, 10,
                                       PANGO_WEIGHT_MEDIUM);
@@ -2609,20 +2712,13 @@ static void paint(void)
             }
             gx += lan_w();
         }
-        if (S.show_net) {
-            glyph_wifi(cr, gx + (cw - GLYPH) / 2.0, nt ? gy_text : gy_bare,
-                       m->ink);
-            if (nt)
-                centred_text(cr, nt, 10, PANGO_WEIGHT_MEDIUM, gx + cw / 2.0,
-                             y + 38, m->ink, 0.7);
-            gx += cw;
-        }
-        /* paint_frame() draws both */
+        /* paint_frame() draws the three */
+        if (S.show_net) { S.net_x = gx + cw / 2.0; gx += cw; }
         if (S.show_bt) { S.bt_x = gx + cw / 2.0; gx += cw; }
         S.volume_x = gx + cw / 2.0;
         gx += cw;
         glyph_power(cr, gx + (cw - GLYPH) / 2.0, gy_bare, m->ink);
-        g_free(bt); g_free(nt);
+        g_free(bt);
     }
     cairo_destroy(cr);
 
@@ -2763,6 +2859,11 @@ static gchar *signature(void)
     if (config_shelf_bluetooth && bluetooth_present())
         g_string_append_printf(g, "|B:%d:%u:%d", bluetooth_powered(),
                                bluetooth_connected(), !!bluetooth_question());
+    if (own_network() && network_present()) {
+        const ObNetwork *n = network_connected();
+        g_string_append_printf(g, "|N:%d:%s:%u", network_powered(),
+                               n ? n->key : "", n ? n->strength : 0);
+    }
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
                                shelf_kitty_sprite());
@@ -3057,6 +3158,71 @@ static void bt_changed(void)
     bt_panel_update();
 }
 
+static void net_panel_update(void);
+
+static void net_changed(void)
+{
+    if (!S.win) return;
+    tick(NULL);
+    net_panel_update();
+}
+
+#ifdef __linux__
+static gboolean links_changed(gpointer data)
+{
+    S.links_later = 0;
+    net_changed();
+    return FALSE;
+}
+
+/* A link or an address is not what it was. What the messages say is read from
+   where the rest is; many come together. */
+static gboolean links_told(gint fd, GIOCondition cond, gpointer data)
+{
+    gchar buf[8192];
+    gssize n;
+
+    while ((n = recv(fd, buf, sizeof buf, MSG_DONTWAIT)) > 0);
+    /* too many to keep is a change too */
+    if (n < 0 && errno != EAGAIN && errno != EINTR && errno != ENOBUFS) {
+        S.links_id = 0;
+        close(fd);
+        S.links_fd = -1;
+        return FALSE;
+    }
+    if (!S.links_later) S.links_later = g_timeout_add(100, links_changed, NULL);
+    return TRUE;
+}
+
+static void links_start(void)
+{
+    struct sockaddr_nl to = { .nl_family = AF_NETLINK, .nl_groups =
+        RTMGRP_LINK | RTMGRP_IPV4_IFADDR | RTMGRP_IPV6_IFADDR };
+
+    S.links_fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK,
+                        NETLINK_ROUTE);
+    if (S.links_fd < 0) return;
+    if (bind(S.links_fd, (struct sockaddr*)&to, sizeof to)) {
+        close(S.links_fd);
+        S.links_fd = -1;
+        return;
+    }
+    S.links_id = g_unix_fd_add(S.links_fd, G_IO_IN | G_IO_ERR | G_IO_HUP,
+                               links_told, NULL);
+}
+
+static void links_stop(void)
+{
+    if (S.links_later) g_source_remove(S.links_later);
+    if (!S.links_id) return;
+    g_source_remove(S.links_id);
+    close(S.links_fd);
+}
+#else
+static void links_start(void) {}
+static void links_stop(void) {}
+#endif
+
 /* the command, while no sound server answers */
 static gboolean volume_timer(gpointer data)
 {
@@ -3075,6 +3241,9 @@ static void start_feeds(void)
         S.media.timer = g_timeout_add_seconds(S.media.interval, feed_timer,
                                               &S.media);
     }
+    if (own_network()) network_startup(net_changed);
+    else network_shutdown();
+    if (config_shelf_lan || own_network()) links_start();
     if (config_shelf_network && config_shelf_network->list) {
         S.net.command = config_shelf_network->list;
         S.net.interval = 10;
@@ -3102,18 +3271,21 @@ static void start_feeds(void)
 }
 
 /* Bluetooth stays when only the configuration is read again: BlueZ would take
-   the agent for a new one, that goes before any other program's */
+   the agent for a new one, that goes before any other program's. So does the
+   network: a connection may be under way. */
 static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
     audio_shutdown();
-    if (!reconfig) bluetooth_shutdown();
+    if (!reconfig) { bluetooth_shutdown(); network_shutdown(); }
+    links_stop();
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
     if (S.net.timer) g_source_remove(S.net.timer);
     if (S.vol.timer) g_source_remove(S.vol.timer);
     g_free(S.lan); g_free(S.lan_down); g_free(S.lan_up);
+    g_free(S.net_key);
     g_free(S.net.out);
     g_free(S.vol.out);
     g_free(S.media.out);
@@ -3778,6 +3950,7 @@ static void panel_follow(void)
     const Rect was = PN.area;
 
     if (!PN.win) return;
+    if (!PN.kind->available()) { panel_close(); return; }
     panel_place();
     if (!RECT_EQUAL(was, PN.area)) panel_paint();
 }
@@ -4068,18 +4241,69 @@ static const PanelKind volume_panel = {
     NULL, volume_closed
 };
 
-/* ---- the Bluetooth panel -------------------------------------------------- */
+/* ---- what the panels of devices and networks draw -------------------------- */
 
-#define ANSWER_US   600000  /* a click sooner than this is for what was there */
 #define SWITCH_W    36
 #define SWITCH_H    20
 
-typedef struct {
-    BtRowType  type;
-    gint       y;
-    gchar     *name;
-    gint64     since;
-} BtSpot;
+/* A switch that ends at right */
+static void panel_switch(cairo_t *cr, const Material *m, gdouble right,
+                         gdouble cy, gboolean on)
+{
+    const gdouble x = right - SWITCH_W, r = SWITCH_H / 2.0;
+
+    rrect(cr, x, cy - r, SWITCH_W, SWITCH_H, r);
+    set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.25);
+    cairo_fill(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, on ? x + SWITCH_W - r : x + r, cy, r - 3, 0, 2 * G_PI);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+}
+
+/* A smaller line of text, that says why something failed */
+static void panel_small(cairo_t *cr, const gchar *str, const Material *m,
+                        gdouble x, gdouble cy, gdouble w)
+{
+    PangoLayout *l = text(cr, str, 11, PANGO_WEIGHT_NORMAL);
+    PangoRectangle r;
+
+    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_set_width(l, (gint)(w * PANGO_SCALE));
+    pango_layout_get_pixel_extents(l, NULL, &r);
+    set_rgb(cr, m->ink, 0.62);
+    cairo_move_to(cr, x, cy - r.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    g_object_unref(l);
+}
+
+/* The one that says yes stands out, once it can be said */
+static void panel_button(cairo_t *cr, const Material *m, const gchar *label,
+                         gdouble x, gdouble y, gdouble w, gdouble h,
+                         gboolean yes, gboolean ready, gboolean hover)
+{
+    rrect(cr, x, y, w, h, 8);
+    if (yes) set_rgb(cr, m->accent, ready ? 1 : 0.35);
+    else set_rgb(cr, m->ink, 0.12);
+    cairo_fill_preserve(cr);
+    if (hover) {
+        set_rgb(cr, m->hover, m->hover_a);
+        cairo_fill_preserve(cr);
+    }
+    cairo_new_path(cr);
+    menu_text(cr, label, ob_rr_theme->menu_font, RR_JUSTIFY_CENTER, x, y, w, h,
+              yes ? m->body : m->ink, 1);
+}
+
+static void panel_rule(cairo_t *cr, const Material *m, gdouble x, gdouble cy,
+                       gdouble w)
+{
+    cairo_rectangle(cr, x, floor(cy), w, 1);
+    set_rgb(cr, m->divider, m->divider_a);
+    cairo_fill(cr);
+}
+
+/* ---- the Bluetooth panel -------------------------------------------------- */
 
 static struct {
     BtRow      rows[BT_ROWS_MAX];
@@ -4088,7 +4312,7 @@ static struct {
     gint       button;      /* the answer under the pointer: 0, 1 or -1 */
     GString   *typed;
     guint      serial;      /* the question that shows, or 0 */
-    BtSpot     spots[BT_ROWS_MAX];
+    PanelSpot  spots[BT_ROWS_MAX];
 } T = { .button = -1 };
 
 /* What a click on a row is for: NULL for no more than the row's type */
@@ -4102,27 +4326,17 @@ static gchar *bt_spot_name(const BtRow *r)
     return NULL;
 }
 
-/* Remember since when each thing is where it is. The panel hangs from its
-   bottom, so that is what the places are counted from. */
 static void bt_mark_spots(gint old_n, gint height)
 {
-    BtSpot now[BT_ROWS_MAX];
-    const gint64 time = g_get_monotonic_time();
-    gint i, j;
+    PanelSpot now[BT_ROWS_MAX];
+    gint i;
 
     for (i = 0; i < T.n; ++i) {
-        BtSpot *s = &now[i];
-        s->type = T.rows[i].type;
-        s->y = T.rows[i].y - height;
-        s->name = bt_spot_name(&T.rows[i]);
-        s->since = old_n ? time : 0;    /* nothing was there before */
-        for (j = 0; j < old_n; ++j)
-            if (T.spots[j].type == s->type && T.spots[j].y == s->y &&
-                !g_strcmp0(T.spots[j].name, s->name))
-                s->since = T.spots[j].since;
+        now[i].type = T.rows[i].type;
+        now[i].y = T.rows[i].y - height;
+        now[i].name = bt_spot_name(&T.rows[i]);
     }
-    for (j = 0; j < old_n; ++j) g_free(T.spots[j].name);
-    memcpy(T.spots, now, T.n * sizeof *now);
+    panel_spots(T.spots, old_n, now, T.n);
 }
 
 static gboolean bt_types(const ObBtQuestion *q)
@@ -4135,37 +4349,6 @@ static gint bt_button_at(gint x)
 {
     return bluetooth_question()->kind == OB_BT_ASK_SHOW ? 0 :
         x >= BT_PANEL_W / 2;
-}
-
-static void bt_draw_switch(cairo_t *cr, const Material *m, gdouble cy)
-{
-    const gboolean on = bluetooth_powered() != bluetooth_switching();
-    const gdouble x = BT_PANEL_W - BT_PANEL_PAD - 8 - SWITCH_W;
-    const gdouble r = SWITCH_H / 2.0;
-
-    rrect(cr, x, cy - r, SWITCH_W, SWITCH_H, r);
-    set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.25);
-    cairo_fill(cr);
-    cairo_new_path(cr);
-    cairo_arc(cr, on ? x + SWITCH_W - r : x + r, cy, r - 3, 0, 2 * G_PI);
-    set_rgb(cr, m->body, 1);
-    cairo_fill(cr);
-}
-
-/* A smaller line of text, that says why something failed */
-static void bt_draw_small(cairo_t *cr, const gchar *str, const Material *m,
-                          gdouble x, gdouble cy, gdouble w)
-{
-    PangoLayout *l = text(cr, str, 11, PANGO_WEIGHT_NORMAL);
-    PangoRectangle r;
-
-    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
-    pango_layout_set_width(l, (gint)(w * PANGO_SCALE));
-    pango_layout_get_pixel_extents(l, NULL, &r);
-    set_rgb(cr, m->ink, 0.62);
-    cairo_move_to(cr, x, cy - r.height / 2.0);
-    pango_cairo_show_layout(cr, l);
-    g_object_unref(l);
 }
 
 static void bt_draw_device(cairo_t *cr, const BtRow *r, gboolean hover,
@@ -4197,7 +4380,7 @@ static void bt_draw_device(cairo_t *cr, const BtRow *r, gboolean hover,
     }
     if (d->error) {
         name_h = 20;
-        bt_draw_small(cr, _(d->error), m, x, r->y + 25, right - x - state_w);
+        panel_small(cr, _(d->error), m, x, r->y + 25, right - x - state_w);
     }
     menu_text(cr, d->label, font, RR_JUSTIFY_LEFT, x, r->y, w, name_h, m->ink,
               1);
@@ -4253,19 +4436,9 @@ static void bt_draw_buttons(cairo_t *cr, const BtRow *r,
         const gdouble x = BT_PANEL_PAD + 8 + i * (bw + gap);
         const gboolean ready = !i || !bt_types(q) ||
             bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS);
-        rrect(cr, x, r->y + 6, bw, r->h - 12, 8);
-        if (i) set_rgb(cr, m->accent, ready ? 1 : 0.35);
-        else set_rgb(cr, m->ink, 0.12);
-        cairo_fill_preserve(cr);
-        if (T.button == i) {
-            set_rgb(cr, m->hover, m->hover_a);
-            cairo_fill_preserve(cr);
-        }
-        cairo_new_path(cr);
-        menu_text(cr, !i ? _("Cancel") :
-                  q->kind == OB_BT_ASK_SERVICE ? _("Allow") : _("Pair"), ob_rr_theme->menu_font,
-                  RR_JUSTIFY_CENTER, x, r->y + 6, bw, r->h - 12,
-                  i ? m->body : m->ink, 1);
+        panel_button(cr, m, !i ? _("Cancel") :
+                     q->kind == OB_BT_ASK_SERVICE ? _("Allow") : _("Pair"), x,
+                     r->y + 6, bw, r->h - 12, i, ready, T.button == i);
     }
 }
 
@@ -4291,9 +4464,11 @@ static void bt_draw(cairo_t *cr, const Material *m)
             menu_text(cr, "Bluetooth", font, RR_JUSTIFY_LEFT, x + 8, r->y,
                       90, r->h, m->ink, 1);
             if (bluetooth_error())
-                bt_draw_small(cr, _(bluetooth_error()), m, x + 98,
+                panel_small(cr, _(bluetooth_error()), m, x + 98,
                               r->y + r->h / 2.0, w - 106 - SWITCH_W - 8);
-            bt_draw_switch(cr, m, r->y + r->h / 2.0);
+            panel_switch(cr, m, BT_PANEL_W - BT_PANEL_PAD - 8,
+                         r->y + r->h / 2.0,
+                         bluetooth_powered() != bluetooth_switching());
             break;
         case BT_ROW_DEVICE:
             bt_draw_device(cr, r, hover, m);
@@ -4303,9 +4478,7 @@ static void bt_draw(cairo_t *cr, const Material *m)
                       w - 16, r->h, m->ink, 0.62);
             break;
         case BT_ROW_RULE:
-            cairo_rectangle(cr, x + 8, floor(r->y + r->h / 2.0), w - 16, 1);
-            set_rgb(cr, m->divider, m->divider_a);
-            cairo_fill(cr);
+            panel_rule(cr, m, x + 8, r->y + r->h / 2.0, w - 16);
             break;
         case BT_ROW_SEARCH:
             menu_text(cr, bluetooth_searching() ? _("Looking for devices...") :
@@ -4420,7 +4593,7 @@ static void bt_press(const ObInputEvent *e, gint row)
     const BtRow *r = &T.rows[row];
 
     /* it came up under a click that was for something else */
-    if (g_get_monotonic_time() - T.spots[row].since < ANSWER_US) return;
+    if (!panel_settled(&T.spots[row])) return;
     switch (r->type) {
     case BT_ROW_POWER:
         if (e->root_x - PN.area.x >= BT_PANEL_W - BT_PANEL_PAD - 16 - SWITCH_W)
@@ -4429,6 +4602,8 @@ static void bt_press(const ObInputEvent *e, gint row)
     case BT_ROW_DEVICE:
         /* not by its place: the list may be another one already */
         if (T.spots[row].name) bluetooth_use(T.spots[row].name);
+        /* the second of a double click doesn't undo it */
+        T.spots[row].since = g_get_monotonic_time();
         break;
     case BT_ROW_SEARCH:
         bluetooth_search();
@@ -4481,9 +4656,7 @@ static gboolean bt_key(const ObInputEvent *e)
 
 static void bt_closed(void)
 {
-    gint i;
-
-    for (i = 0; i < T.n; ++i) g_free(T.spots[i].name);
+    panel_spots_clear(T.spots, T.n);
     T.n = 0;
     if (bluetooth_question()) bluetooth_answer(NULL);
     bluetooth_search_end();
@@ -4505,6 +4678,588 @@ static void bt_panel_update(void)
 static gboolean bt_waits(void)
 {
     return bluetooth_question() && !(PN.win && PN.kind == &bt_panel);
+}
+
+/* ---- the network's panel --------------------------------------------------- */
+
+/* An interface that is connected */
+typedef struct {
+    gchar    *name;
+    gboolean  wireless;
+    guint64   mbit;         /* 0 when it doesn't say */
+    gchar    *address;      /* or NULL */
+} Link;
+
+static struct {
+    NetRow     rows[NET_ROWS_MAX];
+    gint       n;
+    guint      first;       /* the network at the top of those that show */
+    gboolean   from_lan;    /* the cable's glyph opened it */
+    gboolean   settings;    /* there is a program for them */
+    Link       links[NET_LINKS_MAX];
+    gint       links_n;
+    PanelSpot  spots[NET_ROWS_MAX];
+    /* the password */
+    gchar     *asking;      /* the network's key, or NULL */
+    gchar     *label;
+    GString   *typed;
+    gboolean   shows;       /* as it is, not as dots */
+    gboolean   lost;        /* the network went meanwhile */
+    gint       button;      /* the answer under the pointer: 0, 1 or -1 */
+} E = { .button = -1 };
+
+static gint link_compare(gconstpointer a, gconstpointer b)
+{
+    const Link *x = a, *y = b;
+
+    if (x->wireless != y->wireless) return x->wireless ? 1 : -1;
+    return strcmp(x->name, y->name);
+}
+
+static void links_clear(void)
+{
+    gint i;
+
+    for (i = 0; i < E.links_n; ++i) {
+        g_free(E.links[i].name);
+        g_free(E.links[i].address);
+    }
+    E.links_n = 0;
+}
+
+/* An address of the interface: the IPv4 one, else one of IPv6 that is good
+   outside of its cable */
+static gchar *link_address(const struct ifaddrs *all, const gchar *name)
+{
+    const struct ifaddrs *it;
+    gchar ip[INET6_ADDRSTRLEN], *six = NULL;
+
+    for (it = all; it; it = it->ifa_next) {
+        if (!it->ifa_addr || strcmp(it->ifa_name, name)) continue;
+        if (it->ifa_addr->sa_family == AF_INET &&
+            inet_ntop(AF_INET, &((struct sockaddr_in*)it->ifa_addr)->sin_addr,
+                      ip, sizeof ip)) {
+            g_free(six);
+            return g_strdup(ip);
+        }
+        if (it->ifa_addr->sa_family == AF_INET6 && !six) {
+            const struct in6_addr *a =
+                &((struct sockaddr_in6*)it->ifa_addr)->sin6_addr;
+            if (!IN6_IS_ADDR_LINKLOCAL(a) &&
+                inet_ntop(AF_INET6, a, ip, sizeof ip)) six = g_strdup(ip);
+        }
+    }
+    return six;
+}
+
+/* The cards that are connected; not what is only software: bridges, VPN */
+static void links_read(void)
+{
+    GDir *dir = g_dir_open(lan_root(), 0, NULL);
+    struct ifaddrs *all = NULL;
+    const gchar *name;
+    gint i;
+
+    links_clear();
+    while (dir && E.links_n < NET_LINKS_MAX && (name = g_dir_read_name(dir))) {
+        Link *l = &E.links[E.links_n];
+        const gboolean wireless = lan_has(name, "wireless");
+        gchar *state = wireless ? lan_read(name, "operstate") : NULL;
+        const gboolean on = wireless ? !g_strcmp0(state, "up") &&
+            lan_has(name, "device") : lan_connected(name);
+        g_free(state);
+        if (!on) continue;
+        l->name = g_strdup(name);
+        l->wireless = wireless;
+        l->mbit = wireless ? 0 : lan_count(name, "speed");
+        if (l->mbit >= 10000000) l->mbit = 0;   /* it says -1 */
+        l->address = NULL;
+        ++E.links_n;
+    }
+    if (dir) g_dir_close(dir);
+    if (!getifaddrs(&all)) {
+        for (i = 0; i < E.links_n; ++i)
+            E.links[i].address = link_address(all, E.links[i].name);
+        freeifaddrs(all);
+    }
+    qsort(E.links, E.links_n, sizeof *E.links, link_compare);
+}
+
+/* What a click on a row is for: NULL for no more than the row's type */
+static gchar *net_spot_name(const NetRow *r)
+{
+    const ObNetwork *n;
+
+    if (r->type == NET_ROW_NETWORK && (n = network_nth(r->n)))
+        return g_strdup(n->key);
+    return NULL;
+}
+
+static void net_ask_end(void)
+{
+    if (E.typed) {
+        net_password_wipe(E.typed->str, E.typed->allocated_len);
+        g_string_free(E.typed, TRUE);
+    }
+    E.typed = NULL;
+    g_clear_pointer(&E.asking, g_free);
+    g_clear_pointer(&E.label, g_free);
+    E.shows = E.lost = FALSE;
+    E.button = -1;
+    compose_reset();
+}
+
+static void net_ask(const ObNetwork *n)
+{
+    net_ask_end();
+    E.asking = g_strdup(n->key);
+    E.label = g_strdup(n->label);
+    /* never moved to a larger piece of memory, with a copy left behind */
+    E.typed = g_string_sized_new(80);
+}
+
+/* What the network that asks wants, also when it isn't there any more */
+static NetSecurity net_ask_kind(void)
+{
+    return g_str_has_suffix(E.asking, ":1") ? NET_WEP : NET_PASSWORD;
+}
+
+/* What is there can be sent: nothing at all tries the saved one again */
+static gboolean net_ask_ready(void)
+{
+    const ObNetwork *n = network_find(E.asking);
+
+    return net_password_ready(E.typed, net_ask_kind()) ||
+        (!E.typed->len && n && n->saved);
+}
+
+static void net_draw_lock(cairo_t *cr, gdouble right, gdouble cy,
+                          const Material *m)
+{
+    const gdouble x = right - 9;
+
+    cairo_new_path(cr);
+    rrect(cr, x, cy - 1, 9, 6.5, 1.5);
+    set_rgb(cr, m->ink, 0.62);
+    cairo_fill(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, x + 4.5, cy - 1.5, 2.8, G_PI, 2 * G_PI);
+    cairo_set_line_width(cr, 1.4);
+    cairo_stroke(cr);
+}
+
+static void net_draw_network(cairo_t *cr, const NetRow *r, gboolean hover,
+                             const Material *m)
+{
+    const ObNetwork *n = network_nth(r->n);
+    const RrFont *font = ob_rr_theme->menu_font;
+    const gint left = NET_PANEL_PAD + 8, x = left + GLYPH + 10;
+    const gint right = NET_PANEL_W - NET_PANEL_PAD - 8, state_w = 104;
+    const gdouble cy = r->y + r->h / 2.0;
+    const gchar *state;
+    gdouble name_h = r->h;
+    gint w = right - x;
+
+    if (!n) return;
+    state = n->busy == OB_NET_CONNECTING ? hover ? _("Cancel") :
+            _("Connecting...") :
+        n->busy == OB_NET_DISCONNECTING ? _("Disconnecting...") :
+        n->connected ? hover ? _("Disconnect") : _("Connected") :
+        !hover ? NULL :
+        n->security == NET_SETUP && !n->saved ?
+        E.settings ? _("Set up...") : _("Not from here") : _("Connect");
+    glyph_wifi(cr, left, cy - GLYPH / 2.0, m->ink, net_waves(n->strength));
+    if (state) {
+        menu_text(cr, state, font, RR_JUSTIFY_RIGHT, right - state_w, r->y,
+                  state_w, r->h, n->connected && !n->busy ? m->accent : m->ink,
+                  n->connected || hover ? 1 : 0.62);
+        w -= state_w + 8;
+    } else if (n->security != NET_OPEN) {
+        net_draw_lock(cr, right, cy, m);
+        w -= 17;
+    }
+    if (n->error) {
+        name_h = 20;
+        panel_small(cr, _(n->error), m, x, r->y + 25, w);
+    }
+    menu_text(cr, n->label, font, RR_JUSTIFY_LEFT, x, r->y, w, name_h, m->ink,
+              1);
+}
+
+/* Where the networks that show are among all of them */
+static void net_draw_bar(cairo_t *cr, const Material *m)
+{
+    const gdouble x = NET_PANEL_W - NET_PANEL_PAD + 2;
+    const NetRow *top = NULL, *end = NULL;
+    const guint all = network_count();
+    gdouble y, h, room;
+    gint i;
+
+    for (i = 0; i < E.n; ++i)
+        if (E.rows[i].type == NET_ROW_NETWORK) {
+            if (!top) top = &E.rows[i];
+            end = &E.rows[i];
+        }
+    if (!top || (guint)(end - top) + 1 >= all) return;
+    room = end->y + end->h - top->y - 8;
+    h = MAX(12, room * (end - top + 1) / all);
+    y = top->y + 4 + (room - h) * top->n / (all - (end - top + 1));
+    rrect(cr, x, y, 3, h, 1.5);
+    set_rgb(cr, m->ink, 0.35);
+    cairo_fill(cr);
+}
+
+/* The password: what doesn't fit goes out at the left */
+static void net_draw_code(cairo_t *cr, const NetRow *r, const Material *m)
+{
+    const gint x = NET_PANEL_PAD + 8, w = NET_PANEL_W - 2 * x;
+    const gint show_w = 58, in = x + 10, in_w = w - 20 - show_w;
+    const gdouble cy = r->y + r->h / 2.0;
+    GString *dots = g_string_new(NULL);
+    PangoLayout *l;
+    PangoRectangle p;
+    gdouble at;
+    glong i;
+
+    if (!E.shows)
+        for (i = g_utf8_strlen(E.typed->str, -1); i > 0; --i)
+            g_string_append(dots, "\342\200\242");
+    rrect(cr, x + 0.5, r->y + 6.5, w - 1, r->h - 13, 8);
+    cairo_set_line_width(cr, 1);
+    set_rgb(cr, m->accent, 1);
+    cairo_stroke(cr);
+
+    l = text(cr, E.shows ? E.typed->str : dots->str, 15, PANGO_WEIGHT_MEDIUM);
+    pango_layout_set_single_paragraph_mode(l, TRUE);
+    pango_layout_get_pixel_extents(l, NULL, &p);
+    at = in + MIN(0, in_w - p.width);
+    cairo_save(cr);
+    cairo_rectangle(cr, in, r->y + 7, in_w + 2, r->h - 14);
+    cairo_clip(cr);
+    set_rgb(cr, m->ink, 1);
+    cairo_move_to(cr, at, cy - p.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
+    cairo_fill(cr);
+    cairo_restore(cr);
+    g_object_unref(l);
+    g_string_free(dots, TRUE);
+    if (!E.typed->len && net_ask_ready())
+        menu_text(cr, _("The saved one"), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_LEFT, in + 6, r->y, in_w - 6, r->h, m->ink, 0.45);
+    menu_text(cr, E.shows ? _("Hide") : _("Show"), ob_rr_theme->menu_font,
+              RR_JUSTIFY_RIGHT, x + w - 8 - show_w, r->y, show_w, r->h, m->ink,
+              0.62);
+}
+
+static void net_draw_buttons(cairo_t *cr, const NetRow *r, const Material *m)
+{
+    const gdouble gap = 8, w = NET_PANEL_W - 2 * NET_PANEL_PAD - 16;
+    const gdouble bw = (w - gap) / 2, x = NET_PANEL_PAD + 8;
+
+    panel_button(cr, m, _("Cancel"), x, r->y + 6, bw, r->h - 12, FALSE, TRUE,
+                 E.button == 0);
+    panel_button(cr, m, _("Connect"), x + bw + gap, r->y + 6, bw, r->h - 12,
+                 TRUE, net_ask_ready(),
+                 E.button == 1);
+}
+
+static void net_draw(cairo_t *cr, const Material *m)
+{
+    const gint x = NET_PANEL_PAD, w = NET_PANEL_W - 2 * NET_PANEL_PAD;
+    const RrFont *font = ob_rr_theme->menu_font;
+    const ObNetwork *n;
+    gint i;
+
+    for (i = 0; i < E.n; ++i) {
+        const NetRow *r = &E.rows[i];
+        const gboolean hover = PN.hover == i;
+        const Link *l = r->type == NET_ROW_LINK || r->type == NET_ROW_ADDRESS ?
+            &E.links[r->n] : NULL;
+
+        if (hover && (r->type == NET_ROW_NETWORK ||
+                      r->type == NET_ROW_SETTINGS)) {
+            rrect(cr, x, r->y, w, r->h, 8);
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill(cr);
+        }
+        switch (r->type) {
+        case NET_ROW_WIFI:
+            menu_text(cr, "Wi-Fi", font, RR_JUSTIFY_LEFT, x + 8, r->y, 60,
+                      r->h, m->ink, 1);
+            if (network_error())
+                panel_small(cr, _(network_error()), m, x + 60,
+                            r->y + r->h / 2.0, w - 68 - SWITCH_W - 8);
+            panel_switch(cr, m, x + w - 8, r->y + r->h / 2.0,
+                         network_powered() != network_switching());
+            break;
+        case NET_ROW_NETWORK:
+            net_draw_network(cr, r, hover, m);
+            break;
+        case NET_ROW_NONE:
+            menu_text(cr, network_searching() ? _("Looking for networks...") :
+                      _("No networks"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 16, r->h, m->ink, 0.62);
+            break;
+        case NET_ROW_RULE:
+            panel_rule(cr, m, x + 8, r->y + r->h / 2.0, w - 16);
+            break;
+        case NET_ROW_LINK: {
+            gchar *t = g_strdup_printf(l->wireless ? "Wi-Fi (%s)" :
+                                       _("Cable (%s)"), l->name);
+            gchar *v = l->mbit ?
+                g_strdup_printf("%" G_GUINT64_FORMAT " Mb/s", l->mbit) :
+                g_strdup(_("Connected"));
+            menu_text(cr, t, font, RR_JUSTIFY_LEFT, x + 8, r->y, w - 116,
+                      r->h, m->ink, 1);
+            menu_text(cr, v, font, RR_JUSTIFY_RIGHT, x + w - 108, r->y, 100,
+                      r->h, m->ink, 0.62);
+            g_free(t);
+            g_free(v);
+            break;
+        }
+        case NET_ROW_ADDRESS:
+            menu_text(cr, _("Address"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      70, r->h, m->ink, 0.62);
+            menu_text(cr, l->address ? l->address : _("None yet"), font,
+                      RR_JUSTIFY_RIGHT, x + 78, r->y, w - 86, r->h, m->ink,
+                      l->address ? 1 : 0.62);
+            break;
+        case NET_ROW_OFFLINE:
+            menu_text(cr, _("Not connected"), font, RR_JUSTIFY_LEFT, x + 8,
+                      r->y, w - 16, r->h, m->ink, 0.62);
+            break;
+        case NET_ROW_SETTINGS:
+            menu_text(cr, _("Network settings..."), font, RR_JUSTIFY_LEFT,
+                      x + 8, r->y, w - 16, r->h, m->ink, 1);
+            break;
+        case NET_ROW_NAME:
+            menu_text(cr, E.label, font, RR_JUSTIFY_CENTER, x + 8, r->y,
+                      w - 16, r->h, m->ink, 1);
+            break;
+        case NET_ROW_ASK:
+            n = network_find(E.asking);
+            menu_text(cr, E.lost ? _("It is out of reach") :
+                      n && n->error ? _(n->error) : _("Type its password"),
+                      font, RR_JUSTIFY_CENTER, x + 4, r->y, w - 8, r->h,
+                      m->ink, 0.62);
+            break;
+        case NET_ROW_CODE:
+            net_draw_code(cr, r, m);
+            break;
+        case NET_ROW_BUTTONS:
+            net_draw_buttons(cr, r, m);
+            break;
+        }
+    }
+    net_draw_bar(cr, m);
+}
+
+static gboolean net_available(void)
+{
+    return S.lan || (S.show_net && own_network());
+}
+
+static gdouble net_anchor(void)
+{
+    return S.lan && (E.from_lan || !S.show_net || !own_network()) ? S.lan_x :
+        S.net_x;
+}
+
+static void net_opening(void)
+{
+    gchar *settings = network_here() ?
+        g_find_program_in_path("nm-connection-editor") : NULL;
+
+    E.settings = !!settings;
+    g_free(settings);
+    E.first = 0;
+    E.n = 0;
+    if (own_network()) network_search(TRUE);
+}
+
+static void net_layout(gint max_h, gint *w, gint *h)
+{
+    PanelSpot now[NET_ROWS_MAX];
+    const gint old_n = E.n;
+    NetView v = { own_network() && network_present(), network_powered(),
+                  E.settings, !!E.asking, network_count(), E.first, 0 };
+    gint i;
+
+    links_read();
+    v.links = E.links_n;
+    E.n = net_rows(E.rows, &v, max_h, h);
+    for (i = 0; i < E.n; ++i) {
+        if (E.rows[i].type == NET_ROW_NETWORK &&
+            (!i || E.rows[i - 1].type != NET_ROW_NETWORK))
+            E.first = E.rows[i].n;
+        now[i].type = E.rows[i].type;
+        now[i].y = E.rows[i].y - *h;
+        now[i].name = net_spot_name(&E.rows[i]);
+    }
+    panel_spots(E.spots, old_n, now, E.n);
+    *w = NET_PANEL_W;
+    if (PN.hover >= E.n) PN.hover = -1;
+}
+
+static gint net_at(gint y)
+{
+    const NetRow *r = net_row_at(E.rows, E.n, y);
+
+    return r ? r - E.rows : -1;
+}
+
+static void net_wheel(const ObInputEvent *e, gint row, gint dir)
+{
+    const guint was = E.first;
+    gint i;
+
+    if (E.asking || row < 0 || (dir > 0 && !E.first)) return;
+    E.first -= dir;
+    panel_place();
+    if (E.first == was) return;
+    /* they moved because it was wanted: a click is for what is there now */
+    for (i = 0; i < E.n; ++i) E.spots[i].since = 0;
+    panel_paint();
+}
+
+static void net_yes(void)
+{
+    if (!net_ask_ready()) return;
+    if (network_use(E.asking, E.typed->str)) net_ask_end();
+    else E.lost = TRUE;
+    panel_place();
+    panel_paint();
+}
+
+static void net_no(void)
+{
+    net_ask_end();
+    panel_place();
+    panel_paint();
+}
+
+static void net_settings(void)
+{
+    if (!E.settings) return;
+    panel_close();
+    launch("nm-connection-editor");
+}
+
+static void net_press(const ObInputEvent *e, gint row)
+{
+    const NetRow *r = &E.rows[row];
+    const ObNetwork *n;
+
+    /* it came up under a click that was for something else */
+    if (!panel_settled(&E.spots[row])) return;
+    switch (r->type) {
+    case NET_ROW_WIFI:
+        if (e->root_x - PN.area.x >=
+            NET_PANEL_W - NET_PANEL_PAD - 16 - SWITCH_W)
+            network_set_powered(!network_powered());
+        break;
+    case NET_ROW_NETWORK:
+        /* not by its place: the list may be another one already */
+        n = E.spots[row].name ? network_find(E.spots[row].name) : NULL;
+        if (!n) break;
+        if (n->busy == OB_NET_IDLE && !n->connected) {
+            if (n->security == NET_SETUP && !n->saved) {
+                net_settings();
+                break;
+            }
+            if (n->asks) {
+                net_ask(n);
+                panel_place();
+                panel_paint();
+                break;
+            }
+        }
+        network_use(n->key, NULL);
+        /* the second of a double click doesn't undo it */
+        E.spots[row].since = g_get_monotonic_time();
+        break;
+    case NET_ROW_SETTINGS:
+        net_settings();
+        break;
+    case NET_ROW_CODE:
+        E.shows = !E.shows;
+        panel_paint();
+        break;
+    case NET_ROW_BUTTONS:
+        if (e->root_x - PN.area.x >= NET_PANEL_W / 2) net_yes();
+        else net_no();
+        break;
+    default:
+        break;
+    }
+}
+
+static gboolean net_motion(const ObInputEvent *e)
+{
+    const gint row = RECT_CONTAINS(PN.area, e->root_x, e->root_y) ?
+        net_at(e->root_y - PN.area.y) : -1;
+    const gint button = row >= 0 && E.rows[row].type == NET_ROW_BUTTONS ?
+        e->root_x - PN.area.x >= NET_PANEL_W / 2 : -1;
+
+    if (button == E.button) return FALSE;
+    E.button = button;
+    PN.hover = row;
+    panel_paint();
+    return TRUE;
+}
+
+/* FALSE when what was typed is the same */
+static gboolean net_type(const ObInputEvent *e)
+{
+    const guint combined = OB_MOD_CONTROL |
+        ob_backend->modkey_mask(OB_MODKEY_SUPER) |
+        ob_backend->modkey_mask(OB_MODKEY_ALT);
+    const gchar *made;
+    gboolean any = FALSE;
+
+    if (e->keysym == XKB_KEY_BackSpace) {
+        compose_reset();
+        return net_key(E.typed, 0, TRUE);
+    }
+    if (e->mods & combined) return FALSE;       /* a shortcut, not a letter */
+    if (!(made = compose_feed(e->typed))) return net_key(E.typed, e->text,
+                                                         FALSE);
+    for (; *made; made = g_utf8_next_char(made))
+        any |= net_key(E.typed, g_utf8_get_char(made), FALSE);
+    return any;
+}
+
+static gboolean net_key_pressed(const ObInputEvent *e)
+{
+    if (!E.asking || sound_key(e->keysym)) return FALSE;
+    if (e->keysym == XKB_KEY_Escape) net_no();
+    else if (e->keysym == XKB_KEY_Return || e->keysym == XKB_KEY_KP_Enter)
+        net_yes();
+    else if (net_type(e)) {
+        E.lost = FALSE;
+        panel_paint();
+    }
+    return TRUE;
+}
+
+static void net_closed(void)
+{
+    net_ask_end();
+    panel_spots_clear(E.spots, E.n);
+    E.n = 0;
+    links_clear();
+    if (own_network()) network_search(FALSE);
+}
+
+static const PanelKind net_panel = {
+    net_available, net_anchor, net_opening, net_layout, net_at, net_draw,
+    net_wheel, net_press, net_motion, NULL, net_key_pressed, net_closed
+};
+
+static void net_panel_update(void)
+{
+    panel_update(&net_panel);
 }
 
 static void volume_panel_update(void)
@@ -4546,6 +5301,7 @@ void shelf_startup(gboolean reconfig)
         tray_shutdown();
         notify_shutdown();
         bluetooth_shutdown();
+        network_shutdown();
         return;
     }
 
@@ -5313,32 +6069,6 @@ static void volume_menu(void)
     if (v->toggle) sys_menu_add("Mute / unmute", v->toggle, TRUE);
 }
 
-static void lan_menu(void)
-{
-    guint64 mbit = lan_count(S.lan, "speed");
-    struct ifaddrs *all = NULL, *it;
-    gchar *l;
-
-    /* a card that doesn't know its speed says -1 */
-    if (mbit && mbit < 1000000)
-        l = g_strdup_printf("%s, %" G_GUINT64_FORMAT " Mb/s", S.lan, mbit);
-    else
-        l = g_strdup(S.lan);
-    sys_menu_info(l);
-    g_free(l);
-    if (getifaddrs(&all)) return;
-    for (it = all; it; it = it->ifa_next) {
-        gchar ip[INET_ADDRSTRLEN];
-        if (it->ifa_addr && it->ifa_addr->sa_family == AF_INET &&
-            !strcmp(it->ifa_name, S.lan) &&
-            inet_ntop(AF_INET,
-                      &((struct sockaddr_in*)it->ifa_addr)->sin_addr,
-                      ip, sizeof ip))
-            sys_menu_info(ip);
-    }
-    freeifaddrs(all);
-}
-
 static void show_status_menu(gint h, gint rx, gint ry)
 {
     GSList *it;
@@ -5356,9 +6086,6 @@ static void show_status_menu(gint h, gint rx, gint ry)
             ObShelfPower *p = it->data;
             sys_menu_add(p->name, p->command, TRUE);
         }
-    } else if (h == HIT_LAN && S.lan) {
-        sys_menu_begin();
-        lan_menu();
     } else if (h == HIT_BATT && S.batt_pct >= 0) {
         gchar *l;
         sys_menu_begin();
@@ -5519,6 +6246,11 @@ gboolean shelf_input(const ObInputEvent *e)
                       S.wy + S.island_y - MENU_GAP, NULL);
         } else if (h == HIT_BT) {
             if (e->button == 1 || e->button == 3) panel_open(&bt_panel);
+        } else if (h == HIT_LAN || (h == HIT_NET && own_network())) {
+            if (e->button == 1 || e->button == 3) {
+                E.from_lan = h == HIT_LAN;
+                panel_open(&net_panel);
+            }
         } else if (h <= HIT_NET && h >= HIT_LAN) {
             guint b = e->button;
             if (h == HIT_VOL && config_shelf_volume) {

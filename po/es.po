@@ -771,6 +771,95 @@ msgstr "Error"
 msgid "Kill"
 msgstr "Matar"
 
+#: openbox/shelf.c
+msgid "Set up..."
+msgstr "Configurar..."
+
+#: openbox/shelf.c
+msgid "Not from here"
+msgstr "Desde aquí no"
+
+#: openbox/shelf.c
+msgid "Show"
+msgstr "Mostrar"
+
+#: openbox/shelf.c
+msgid "Hide"
+msgstr "Ocultar"
+
+#: openbox/shelf.c
+msgid "Looking for networks..."
+msgstr "Buscando redes..."
+
+#: openbox/shelf.c
+msgid "No networks"
+msgstr "No hay redes"
+
+#: openbox/shelf.c
+#, c-format
+msgid "Cable (%s)"
+msgstr "Cable (%s)"
+
+#: openbox/shelf.c
+msgid "Address"
+msgstr "Dirección"
+
+#: openbox/shelf.c
+msgid "None yet"
+msgstr "Todavía ninguna"
+
+#: openbox/shelf.c
+msgid "Not connected"
+msgstr "Sin conexión"
+
+#: openbox/shelf.c
+msgid "Network settings..."
+msgstr "Ajustes de red..."
+
+#: openbox/shelf.c
+msgid "Type its password"
+msgstr "Escribe su contraseña"
+
+#: openbox/network-panel.c
+msgid "It is out of reach"
+msgstr "Está fuera de alcance"
+
+#: openbox/network-panel.c
+msgid "Wrong password, or a weak signal"
+msgstr "Contraseña incorrecta o poca señal"
+
+#: openbox/network-panel.c
+msgid "That can't be its password"
+msgstr "Esa no puede ser su contraseña"
+
+#: openbox/shelf.c
+msgid "The saved one"
+msgstr "La guardada"
+
+#: openbox/network-panel.c
+msgid "It did not let this computer in"
+msgstr "No dejó entrar a este equipo"
+
+#: openbox/network-panel.c
+msgid "It did not answer"
+msgstr "No respondió"
+
+#: openbox/network-panel.c
+msgid "It gave no address"
+msgstr "No dio una dirección"
+
+#: openbox/network-panel.c
+msgid "The card needs its firmware"
+msgstr "A la tarjeta le falta su firmware"
+
+#: openbox/network-panel.c
+msgid "Not allowed to change the network"
+msgstr "Sin permiso para cambiar la red"
+
+#: openbox/network-panel.c
+msgid "It needs the network settings"
+msgstr "Necesita los ajustes de red"
+
 #: desktop/lumen_pages_kitty.py.in
 msgid "Control"
 msgstr "Control"

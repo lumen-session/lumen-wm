@@ -218,7 +218,8 @@ typedef struct _ObShelfNetwork {
                        then prints "in-use:signal:security:name", and %p is the
                        password that <password> printed */
     gchar *password; /*!< asks for it: prints the answer, e.g. zenity --password */
-    gboolean fallback; /*!< not from rc.xml: shown only where there is wifi */
+    gboolean fallback; /*!< not from rc.xml: there are no commands, and the
+                            networks are NetworkManager's (network.h) */
 } ObShelfNetwork;
 extern ObShelfNetwork *config_shelf_network;
 typedef struct _ObShelfVolume {

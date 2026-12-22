@@ -353,6 +353,11 @@ executable('lumen-wm',
   'openbox/volume-panel.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
+  'openbox/compose.c',
+  'openbox/network.c',
+  'openbox/network-panel.c',
+  'openbox/panel-common.c',
+  'openbox/sysbus.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -427,9 +432,17 @@ executable('obxprop', 'tools/obxprop/obxprop.c',
 # an application with a status icon, for tests/tray/run.sh
 executable('tray-item', 'tests/tray/item.c', dependencies: gio)
 executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
-           'openbox/bluetooth-panel.c',
+           'openbox/sysbus.c',
+           'openbox/bluetooth-panel.c', 'openbox/panel-common.c',
            include_directories: include_directories('.', 'openbox'),
            c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests
+           dependencies: gio)
+
+executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
+           'openbox/sysbus.c',
+           'openbox/network-panel.c', 'openbox/panel-common.c',
+           include_directories: include_directories('.', 'openbox'),
+           c_args: ['-DRECONNECT_SECS=1', '-DSWITCH_SECS=2'],  # for its tests
            dependencies: gio)
 
 rendertest = executable('rendertest', 'obrender/test.c',
@@ -455,6 +468,13 @@ test('volume-panel', executable('volume-panel',
 
 test('bluetooth-panel', executable('bluetooth-panel',
   'tests/shelf/bluetooth-panel.c', 'openbox/bluetooth-panel.c',
+  'openbox/panel-common.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
+test('network-panel', executable('network-panel',
+  'tests/shelf/network-panel.c', 'openbox/network-panel.c',
+  'openbox/panel-common.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 

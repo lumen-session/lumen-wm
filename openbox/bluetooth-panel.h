@@ -14,7 +14,6 @@
 #define BT_PANEL_W    300
 #define BT_PANEL_PAD  10
 #define BT_ROWS_MAX   64
-#define BT_NAME_MAX   48        /* characters of a device's name */
 
 typedef enum {
     BT_ROW_POWER,       /* the title and the switch */
@@ -50,10 +49,6 @@ gint bt_rows(BtRow *rows, const BtView *view, gint max_h, gint *height);
 
 /* The row at y, or NULL */
 const BtRow *bt_row_at(const BtRow *rows, gint n, gint y);
-
-/* A device's name as it can be shown, whatever it says: one line of plain
-   text, not too long; without one, the address */
-gchar *bt_label(const gchar *name, const gchar *address);
 
 /* The order they show in: the paired ones first, then by name. It doesn't
    change as they connect, so that no row moves from under the pointer. */

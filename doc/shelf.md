@@ -10,8 +10,9 @@ better.
   40 px tile per window. Left click activates or minimises, right click opens
   the client menu. A bar under the tile marks the focused window.
 - **Status island**: time, date, and wifi, Bluetooth, volume and power glyphs. Wifi, volume
-  and battery show a percentage by default (`nmcli`, `wpctl`, sysfs). Without a
-  wireless card the wifi glyph is left out, unless `<network>` has a `<list>`.
+  and battery show a percentage by default (NetworkManager, the sound server,
+  sysfs). Without a wireless card the wifi glyph is left out, unless `<network>`
+  has a `<list>`.
   Before them, the applications' status icons (StatusNotifierItem).
   With a network cable connected, its download and upload rates.
 
@@ -33,6 +34,21 @@ better.
   its own the glyph beats, and a click shows what it asks. Forgetting a device is
   in `lumen-settings bluetooth`; sending files is not done.
   `<bluetooth>no</bluetooth>` hides it all.
+
+  The network comes from NetworkManager, over the system bus. The wifi glyph has
+  as many waves as the signal, is crossed out when it is off, and zooms when it
+  connects or disconnects. A click on it, or on the cable's, opens a panel with
+  the switch, the networks around, and the speed and the address of what is
+  connected. A click on a network connects or disconnects it; the password of a
+  new one is typed right there, and goes to NetworkManager without passing by a
+  command line. While it connects, another click gives up; when it fails the row
+  says why, and nothing of a new network is kept. A saved one that failed asks for
+  its password, and with nothing typed tries the one it has; a new one replaces it
+  only if it connects. Those that need more than a
+  password, hidden ones, and forgetting one are for `nm-connection-editor`, which
+  the panel opens when it is installed. Without NetworkManager the panel only
+  informs, and touches nothing. A `<network>` section in `rc.xml` replaces all of
+  the wifi with its commands and a plain menu.
 
 Enable it in `rc.xml`:
 
