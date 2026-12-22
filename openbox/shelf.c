@@ -457,6 +457,7 @@ static struct {
     gint             marked_x, marked_w;
     gdouble          volume_x;   /* the middle of the volume's column */
     Volume           volume;     /* as last painted */
+    gboolean         volume_own; /* it was the sound server's */
     gint64           zoom;       /* when it last went up or down, or 0 */
     gint             zoom_dir;
     gint             clock_w;
@@ -2328,6 +2329,7 @@ static gboolean stale(void)
 
 static void paint(void);
 static void paint_frame(void);
+static void panel_follow(void);
 
 static gboolean anim_cb(gpointer data)
 {
@@ -2538,6 +2540,7 @@ static void paint(void)
     if (S.base) cairo_surface_destroy(S.base);
     S.base = img;
     paint_frame();
+    panel_follow();
 }
 
 /* ---- window --------------------------------------------------------------- */
@@ -2939,7 +2942,16 @@ static void panel_update(void);
 
 static void volume_changed(void)
 {
+    const gboolean own = own_volume();
+
     if (!S.win) return;
+    if (own != S.volume_own) {
+        /* what the command said is from before the server */
+        g_free(S.vol.out);
+        S.vol.out = NULL;
+        S.volume_own = own;
+        if (!own) refresh_feed(&S.vol);
+    }
     tick(NULL);
     panel_update();
 }
@@ -3502,6 +3514,7 @@ static struct {
     gint       n;
     gint       hover;      /* a row, or -1 */
     gint       drag;       /* the kind whose slider is held, or -1 */
+    gchar     *drag_name;  /* and its device */
     gboolean   settings;   /* there is a program for them */
     guint      grab_id;
     cairo_surface_t *back; /* the empty panel */
@@ -3582,12 +3595,16 @@ static void panel_paint(void)
     const gint x = VOLUME_PANEL_PAD, w = VOLUME_PANEL_W - 2 * VOLUME_PANEL_PAD;
     const RrFont *font = ob_rr_theme->menu_font;
     const Material *m = S.m;
-    cairo_surface_t *dst =
-        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
-    cairo_t *cr = cairo_create(dst);
+    cairo_surface_t *dst;
+    cairo_t *cr;
     ObImage img;
     gint i;
 
+    /* a level that was just set may have found the shelf under a fullscreen
+       window, which closes it */
+    if (!V.win) return;
+    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(dst);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
     cairo_set_source_surface(cr, panel_back(ww, wh), 0, 0);
     cairo_paint(cr);
@@ -3696,6 +3713,8 @@ static void panel_close(void)
     event_end_ignore_all_enters(ignore);
     if (V.back) cairo_surface_destroy(V.back);
     V.back = NULL;
+    g_free(V.drag_name);
+    V.drag_name = NULL;
     V.win = 0;
     V.hover = V.drag = -1;
 }
@@ -3704,7 +3723,7 @@ static void panel_open(void)
 {
     gchar *settings;
 
-    if (V.win || !S.shown || !own_volume()) return;
+    if (V.win || !S.shown || !own_volume() || event_input_second()) return;
     preview_close();
     menu_frame_hide_all();
     /* as the menus: every click comes here, and the ones outside close it */
@@ -3733,6 +3752,16 @@ static void panel_update(void)
     panel_paint();
 }
 
+/* The glyph it is over, or its monitor, may be elsewhere now */
+static void panel_follow(void)
+{
+    const Rect was = V.area;
+
+    if (!V.win) return;
+    panel_place();
+    if (!RECT_EQUAL(was, V.area)) panel_paint();
+}
+
 static void step_volume(ObAudioKind kind, gint by)
 {
     const ObAudioDevice *d = audio_default(kind);
@@ -3747,14 +3776,38 @@ static void slide_volume(gint root_x)
     const ObAudioDevice *d = audio_default(V.drag);
     const gint to = volume_slider_value(root_x - V.area.x);
 
-    if (d && to != d->volume) audio_set_volume(V.drag, to);
+    /* the device went away: another one is not to jump to this level */
+    if (!d || g_strcmp0(d->name, V.drag_name)) V.drag = -1;
+    else if (to != d->volume) audio_set_volume(V.drag, to);
+}
+
+/* The keys that leave the panel open: the volume's, the players' and the
+   brightness's */
+static gboolean sound_key(guint32 sym)
+{
+    switch (sym) {
+    case XKB_KEY_XF86AudioRaiseVolume:
+    case XKB_KEY_XF86AudioLowerVolume:
+    case XKB_KEY_XF86AudioMute:
+    case XKB_KEY_XF86AudioMicMute:
+    case XKB_KEY_XF86AudioPlay:
+    case XKB_KEY_XF86AudioPause:
+    case XKB_KEY_XF86AudioStop:
+    case XKB_KEY_XF86AudioNext:
+    case XKB_KEY_XF86AudioPrev:
+    case XKB_KEY_XF86MonBrightnessUp:
+    case XKB_KEY_XF86MonBrightnessDown:
+        return TRUE;
+    default:
+        return FALSE;
+    }
 }
 
 /* The command of a key takes the keyboard from the panel */
 static gboolean panel_grab_again(gpointer data)
 {
     V.grab_id = 0;
-    if (!grab_on_keyboard()) grab_keyboard();
+    if (!grab_on_keyboard() && !grab_keyboard()) panel_close();
     return FALSE;
 }
 
@@ -3779,6 +3832,8 @@ static void panel_press(const ObInputEvent *e, const VolumeRow *r)
             audio_toggle_mute(r->kind);
         } else if (audio_default(r->kind)) {
             V.drag = r->kind;
+            g_free(V.drag_name);
+            V.drag_name = g_strdup(audio_default(r->kind)->name);
             slide_volume(e->root_x);
             panel_paint();
         }
@@ -3812,12 +3867,10 @@ static gboolean panel_input(const ObInputEvent *e)
     case OB_INPUT_KEY_PRESS:
         if (e->keysym == XKB_KEY_Escape) { panel_close(); return TRUE; }
         if (e->key_mod) return TRUE;
-        /* the keys of volume, brightness and players leave it open */
-        if (e->keysym >= 0x1008ff00 && e->keysym <= 0x1008ffff) {
-            if (!V.grab_id) V.grab_id = g_idle_add(panel_grab_again, NULL);
-        } else {
-            panel_close();
-        }
+        /* any other may start what needs the pointer and the keyboard */
+        if (!sound_key(e->keysym)) panel_close();
+        else if (!V.grab_id)
+            V.grab_id = g_idle_add(panel_grab_again, NULL);
         return FALSE;
     case OB_INPUT_LEAVE:
     case OB_INPUT_ENTER:

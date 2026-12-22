@@ -405,10 +405,19 @@ static void state_changed(pa_context *c, void *data)
 
 static gboolean reach(gpointer data)
 {
+    /* with this one libpulse asks the X server, and waits for it: that may be
+       an Xwayland only this process can start */
+    gchar *ssh = g_strdup(g_getenv("SSH_CONNECTION"));
+
     A.retry_id = 0;
     drop_context();
+    if (ssh) g_unsetenv("SSH_CONNECTION");
     A.ctx = pa_context_new(pa_glib_mainloop_get_api(A.loop), "Lumen");
-    if (A.ctx) {
+    if (ssh) g_setenv("SSH_CONNECTION", ssh, TRUE);
+    g_free(ssh);
+    if (!A.ctx) {
+        A.retry_id = g_timeout_add_seconds(RETRY_S, reach, NULL);
+    } else {
         pa_context_set_state_callback(A.ctx, state_changed, NULL);
         /* one that fails at once has told state_changed() */
         pa_context_connect(A.ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL);

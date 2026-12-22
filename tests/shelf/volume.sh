@@ -75,13 +75,14 @@ echo "\$@" >>$WORK/settings
 END
 cat >"$WORK/bin/wpctl" <<END
 #!/bin/sh
-[ "\$1" = get-volume ] && echo "Volume: 0.40" || echo "\$@" >>$WORK/wpctl
+[ "\$1" = get-volume ] && cat $WORK/level || echo "\$@" >>$WORK/wpctl
 END
+echo "Volume: 0.40" >"$WORK/level"
 chmod +x "$WORK/bin/"*
 sed "0,/<enabled>no</s//<enabled>yes</
      s|<material>theme<|<material>dark<|
      s|</shelf>|<lan>no</lan><battery>no</battery><tray>no</tray><network><list>true</list></network></shelf>|
-     s|</keyboard>|<keybind key=\"XF86AudioRaiseVolume\"><action name=\"Execute\"><command>pactl set-sink-volume A +5%</command></action></keybind></keyboard>|" \
+     s|</keyboard>|<keybind key=\"XF86AudioRaiseVolume\"><action name=\"Execute\"><command>pactl set-sink-volume A +5%</command></action></keybind><keybind key=\"XF86Calculator\"><action name=\"Execute\"><command>touch $WORK/program</command></action></keybind></keyboard>|" \
     "$ROOT/data/rc.xml" >"$WORK/rc.xml"
 
 Xvfb "$DISPLAY" -screen 0 1000x700x24 -nolisten tcp >/dev/null 2>&1 &
@@ -199,6 +200,32 @@ xdotool key XF86AudioRaiseVolume
 until_ is out 25%; ok $? "a volume key works with it open"
 panel_open; ok $? "and leaves it open"
 
+# a key that starts a program (a locker needs the pointer and the keyboard)
+xdotool key XF86Calculator
+until_ test -e "$WORK/program"; ok $? "a key that starts a program works too"
+until_ panel_closed; ok $? "and closes it"
+click "$GX" "$GY"; until_ panel_open
+
+# a window more makes the shelf wider: the panel goes with its glyph
+place_of() { xwininfo -root -tree | grep -o '300x320+[0-9]*+' | head -1; }
+was=$(place_of)
+xterm -geometry 20x5+0+0 -e sleep 60 & XTERM=$!
+moved() { [ -n "$(place_of)" ] && [ "$(place_of)" != "$was" ]; }
+until_ moved; ok $? "the panel follows its glyph when the shelf changes"
+kill "$XTERM"; back() { [ "$(place_of)" = "$was" ]; }
+until_ back
+
+# the output goes while its slider is held
+C=$(pactl load-module module-null-sink sink_name=C)
+pactl set-sink-volume A 20%; pactl set-default-sink C; sleep 0.6
+CY=$((OUT_Y - 30))      # a device more
+at $((SX + 71)) "$CY"; xdotool mousedown 1; sleep 0.2
+until_ is out 40% C
+pactl unload-module "$C"; until_ sink A; sleep 0.5
+at $((SX + 160)) "$OUT_Y"; sleep 0.4
+is out 20%; ok $? "a drag ends with its output, and leaves the next one alone"
+xdotool mouseup 1; pactl set-sink-volume A 25%
+
 click $((PX + 120)) $((PY + 117))
 until_ sink B; ok $? "a click makes an output the default"
 click $((PX + 120)) $((PY + 252))
@@ -218,10 +245,14 @@ click 100 100
 until_ panel_closed; ok $? "a click elsewhere closes it"
 
 # ---- the server goes, and comes back
+at 100 100; pactl set-sink-volume A 80%; echo "Volume: 0.80" >"$WORK/level"
+sleep 0.8; shot before
 click "$GX" "$GY"; until_ panel_open
 kill "$SERVER"; until_ gone "$SERVER"; sleep 0.5
 kill -0 "$WM"; ok $? "the server goes with the panel open"
 until_ panel_closed; ok $? "which closes it"
+at 100 100; shot after
+! differ before after "$GLYPH"; ok $? "and the level is not one from before the server"
 rm -f "$WORK/run/native"
 server 80%
 sleep 2.5
