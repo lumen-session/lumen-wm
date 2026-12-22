@@ -79,37 +79,6 @@ const BtRow *bt_row_at(const BtRow *rows, gint n, gint y)
     return NULL;
 }
 
-gchar *bt_label(const gchar *name, const gchar *address)
-{
-    gchar *valid = g_utf8_make_valid(name ? name : "", -1);
-    GString *s = g_string_new(NULL);
-    gboolean space = FALSE;
-    const gchar *p;
-    glong chars = 0;
-
-    for (p = valid; *p; p = g_utf8_next_char(p)) {
-        const gunichar c = g_utf8_get_char(p);
-        /* before the controls: a tab or a new line is one of them too */
-        if (g_unichar_isspace(c)) { space = TRUE; continue; }
-        /* those that show nothing, or turn the text over */
-        if (g_unichar_iscntrl(c) || g_unichar_type(c) == G_UNICODE_FORMAT ||
-            g_unichar_type(c) == G_UNICODE_LINE_SEPARATOR ||
-            g_unichar_type(c) == G_UNICODE_PARAGRAPH_SEPARATOR) continue;
-        if (space && s->len) { g_string_append_c(s, ' '); ++chars; }
-        space = FALSE;
-        g_string_append_unichar(s, c);
-        if (++chars > BT_NAME_MAX) break;
-    }
-    g_free(valid);
-    if (chars > BT_NAME_MAX) {
-        g_string_truncate(s, g_utf8_offset_to_pointer(s->str, BT_NAME_MAX - 1) -
-                          s->str);
-        g_string_append(s, "\xe2\x80\xa6");
-    }
-    if (!s->len) g_string_append(s, address);
-    return g_string_free(s, FALSE);
-}
-
 gint bt_order(gboolean paired_a, const gchar *name_a,
               gboolean paired_b, const gchar *name_b)
 {

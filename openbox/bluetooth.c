@@ -17,6 +17,7 @@
 
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
+#include "panel-common.h"
 #include "sysbus.h"
 #include <string.h>
 
@@ -227,7 +228,7 @@ static gboolean take(const gchar *path, const gchar *iface, GVariant *props)
         }
         if (label) {
             g_free(d->d.label);
-            d->d.label = bt_label(d->alias, d->address ? d->address : "?");
+            d->d.label = panel_label(d->alias, d->address ? d->address : "?");
             news = TRUE;
         }
     } else if (!strcmp(iface, BATTERY)) {

@@ -2,6 +2,7 @@
 
 #undef G_DISABLE_ASSERT
 #include "openbox/bluetooth-panel.h"
+#include "openbox/panel-common.h"
 #include <string.h>
 
 static gint count(const BtRow *r, gint n, BtRowType t)
@@ -93,7 +94,7 @@ static void test_asking(void)
 
 static void label(const gchar *name, const gchar *want)
 {
-    gchar *l = bt_label(name, "AA:BB");
+    gchar *l = panel_label(name, "AA:BB");
     g_assert_cmpstr(l, ==, want);
     g_free(l);
 }
@@ -110,11 +111,11 @@ static void test_label(void)
     label(NULL, "AA:BB");
     label("", "AA:BB");
     label(" \n\xe2\x80\x8b", "AA:BB");
-    l = bt_label("bad\xff\xfename", "AA:BB");
+    l = panel_label("bad\xff\xfename", "AA:BB");
     g_assert_true(g_utf8_validate(l, -1, NULL));
     g_free(l);
-    l = bt_label(big, "AA:BB");
-    g_assert_cmpint(g_utf8_strlen(l, -1), ==, BT_NAME_MAX);
+    l = panel_label(big, "AA:BB");
+    g_assert_cmpint(g_utf8_strlen(l, -1), ==, PANEL_NAME_MAX);
     g_assert_true(g_str_has_suffix(l, "\xe2\x80\xa6"));
     g_free(l); g_free(big);
 }
