@@ -135,9 +135,9 @@ const gchar *bt_error_text(const gchar *error, const gchar *message)
         { "page-timeout",        N_("It is off or too far away") },
         { "Host is down",        N_("It is off or too far away") },
         { "connection-timeout",  N_("It is off or too far away") },
-        { "abort-by-local",      N_("It is off or too far away") },
+        { "by-local",            N_("It is off or too far away") },
         { "refused",             N_("The device refused") },
-        { "abort-by-remote",     N_("The device refused") },
+        { "by-remote",           N_("The device refused") },
         { "terminated-by-peer",  N_("The device refused") },
         { "rfkill",              N_("Blocked: airplane mode or a switch") },
         { "busy",                N_("Busy: try again") }

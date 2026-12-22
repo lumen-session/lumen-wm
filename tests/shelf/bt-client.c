@@ -29,7 +29,7 @@ static void show(void)
     }
     if (bluetooth_question()) {
         static const gchar *ask[] = { "confirm", "allow", "digits", "pin",
-                                      "show" };
+                                      "show", "service" };
         const ObBtQuestion *q = bluetooth_question();
         printf(" ask=%s:%s:%s:%u:%s", ask[q->kind], q->label, q->code,
                q->entered, q->ours ? "ours" : "theirs");

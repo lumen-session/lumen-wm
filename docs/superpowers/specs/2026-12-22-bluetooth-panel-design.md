@@ -63,4 +63,8 @@ aim is to need no other program for Bluetooth.
 
 Names come from strangers' devices: they are plain text, valid UTF-8, one line,
 shortened. A pairing is only accepted by a click or a typed code; requests for a
-device other than the one being paired are rejected unless the user is asked.
+device other than the one being paired are rejected unless the user is asked. A
+click counts only for what has been in its place for 0.6 s: rows move while
+devices are found, and a question may take another's place. A paired device that
+isn't trusted asks before it uses the computer, unless it was connected from
+here.

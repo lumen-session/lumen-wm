@@ -64,11 +64,13 @@ typedef enum {
     OB_BT_ASK_ALLOW,        /* may it pair? */
     OB_BT_ASK_DIGITS,       /* the number the device shows */
     OB_BT_ASK_PIN,          /* a code of the device's: letters or digits */
-    OB_BT_ASK_SHOW          /* type this on the device: nothing to answer */
+    OB_BT_ASK_SHOW,         /* type this on the device: nothing to answer */
+    OB_BT_ASK_SERVICE       /* may it connect? It is paired, but not trusted */
 } ObBtAsk;
 
 typedef struct {
     ObBtAsk      kind;
+    guint        serial;    /* another one for each question */
     const gchar *label;     /* the device's */
     gchar        code[17];
     guint        entered;   /* how much of it was typed on the device */

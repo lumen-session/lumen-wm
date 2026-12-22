@@ -578,6 +578,14 @@ msgid "It wants to pair with this computer"
 msgstr "Quiere emparejarse con este equipo"
 
 #: openbox/shelf.c
+msgid "It wants to use this computer"
+msgstr "Quiere usar este equipo"
+
+#: openbox/shelf.c
+msgid "Allow"
+msgstr "Permitir"
+
+#: openbox/shelf.c
 msgid "Type the number it shows"
 msgstr "Escribe el número que muestra"
 

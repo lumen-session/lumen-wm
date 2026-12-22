@@ -142,6 +142,13 @@ static void test_errors(void)
                     ==, bt_error_text(E "Failed", "Host is down"));
     g_assert_cmpstr(bt_error_text(E "Failed", "br-connection-page-timeout"),
                     !=, any);
+    /* the classic ones and the low energy ones do not say it alike */
+    g_assert_cmpstr(bt_error_text(E "Failed", "br-connection-aborted-by-remote"),
+                    ==, bt_error_text(E "Failed", "le-connection-abort-by-remote"));
+    g_assert_cmpstr(bt_error_text(E "Failed", "br-connection-aborted-by-local"),
+                    ==, bt_error_text(E "Failed", "le-connection-abort-by-local"));
+    g_assert_cmpstr(bt_error_text(E "Failed", "br-connection-aborted-by-local"),
+                    !=, any);
     g_assert_cmpstr(bt_error_text(E "AuthenticationFailed", ""), !=, any);
     g_assert_cmpstr(bt_error_text(E "Failed", "br-connection-key-missing"),
                     !=, any);

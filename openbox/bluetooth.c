@@ -31,7 +31,12 @@
 #define OBJECTS   "org.freedesktop.DBus.ObjectManager"
 
 #define SEARCH_SECS     30
+#ifndef RECONNECT_SECS
 #define RECONNECT_SECS  5
+#endif
+#ifndef QUESTION_SECS
+#define QUESTION_SECS   60      /* as long as BlueZ waits */
+#endif
 #define CALL_MS         10000
 #define CONNECT_MS      60000
 #define PAIR_MS         180000  /* somebody may be typing a code */
@@ -46,6 +51,7 @@ typedef struct {
     gchar     *alias;
     gboolean   named;       /* the device said its name */
     gboolean   gave_up;     /* how what is under way ends is no error */
+    gboolean   welcome;     /* it was let in, until it disconnects */
 } Device;
 
 static struct {
@@ -59,7 +65,9 @@ static struct {
     GHashTable      *devices;   /* path: Device */
     GPtrArray       *shown;     /* of Device, in order */
     gboolean         switching;
-    gboolean         searching; /* BlueZ was asked to */
+    gboolean         searching;
+    gchar           *search_on; /* the adapter that was asked to */
+    gboolean         starting;  /* and did not answer yet */
     gboolean         listing;   /* the new devices show */
     const gchar     *error;
     guint            agent;     /* the object BlueZ asks */
@@ -67,6 +75,7 @@ static struct {
     gboolean         asking;
     ObBtQuestion     question;
     gchar           *asker;     /* the device's path */
+    guint            serial, question_timer;
     GDBusMethodInvocation *waiting;     /* NULL when nothing is to be said */
 } B;
 
@@ -74,6 +83,7 @@ static void bus_connect(void);
 static void agent_start(void);
 static void question_end(void);
 static void question_end_of(const gchar *path);
+static void search_stopped(void);
 
 /* ---- what is known -------------------------------------------------------- */
 
@@ -185,6 +195,9 @@ static gboolean take(const gchar *path, const gchar *iface, GVariant *props)
             if (!strcmp(key, "Powered") && take_bool(&a->powered, v)) {
                 news = TRUE;
                 B.error = NULL;
+                /* BlueZ stops by itself, whoever switched it off */
+                if (!a->powered && !g_strcmp0(path, B.search_on))
+                    search_stopped();
             }
             g_variant_unref(v);
         }
@@ -217,6 +230,7 @@ static gboolean take(const gchar *path, const gchar *iface, GVariant *props)
                      take_bool(&d->d.connected, v)) {
                 news = TRUE;
                 if (d->d.connected) d->d.error = NULL;
+                else d->welcome = FALSE;
             }
             g_variant_unref(v);
         }
@@ -275,6 +289,8 @@ static void forget(void)
 {
     question_end();
     search_stopped();
+    B.starting = FALSE;
+    g_clear_pointer(&B.search_on, g_free);
     g_ptr_array_set_size(B.shown, 0);
     g_hash_table_remove_all(B.devices);
     g_hash_table_remove_all(B.adapters);
@@ -313,11 +329,17 @@ static void interfaces_removed(GDBusConnection *c, const gchar *sender,
         else if (!strcmp(gone[i], BATTERY)) {
             Device *d = g_hash_table_lookup(B.devices, object);
             if (d) { d->d.battery = -1; changed(); }
-        } else if (!strcmp(gone[i], ADAPTER) &&
-                   g_hash_table_remove(B.adapters, object)) {
-            search_stopped();
-            B.switching = B.listing = FALSE;
-            B.error = NULL;
+        } else if (!strcmp(gone[i], ADAPTER)) {
+            const gboolean used = !g_strcmp0(adapter_path(), object);
+            if (!g_hash_table_remove(B.adapters, object)) continue;
+            if (!g_strcmp0(B.search_on, object)) {
+                search_stopped();
+                B.starting = FALSE;
+            }
+            if (used) {
+                B.switching = B.listing = FALSE;
+                B.error = NULL;
+            }
             changed();
         }
     }
@@ -426,6 +448,7 @@ static void bus_connected(GObject *src, GAsyncResult *res, gpointer data)
         if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
             !B.retry)
             B.retry = g_timeout_add_seconds(RECONNECT_SECS, bus_again, NULL);
+        if (B.cancel == data) g_clear_object(&B.cancel);
         g_error_free(err);
         return;
     }
@@ -525,7 +548,11 @@ static void device_done(GObject *src, GAsyncResult *res, gpointer data)
     if (!ended(src, res, &ok, &error)) { g_free(data); return; }
     if (!(d = whose(data))) return;
     d->d.busy = OB_BT_IDLE;
-    d->d.error = d->gave_up || d->d.connected ? NULL : error;
+    /* a profile that fails says so while the link is still up. That it is being
+       connected already is no failure once it is. */
+    if (d->gave_up || (d->d.connected && error && !strcmp(error, bt_error_text(
+                           "org.bluez.Error.InProgress", NULL)))) error = NULL;
+    d->d.error = error;
     d->gave_up = FALSE;
     changed();
 }
@@ -533,6 +560,7 @@ static void device_done(GObject *src, GAsyncResult *res, gpointer data)
 static void device_connect(Device *d)
 {
     d->d.busy = OB_BT_CONNECTING;
+    d->welcome = TRUE;
     ask(d->d.path, DEVICE, "Connect", NULL, CONNECT_MS, device_done,
         g_strdup(d->d.path));
 }
@@ -562,10 +590,9 @@ static void pair_done(GObject *src, GAsyncResult *res, gpointer data)
 /* Looking for devices gets in the way of pairing and connecting */
 static void search_stop(void)
 {
-    const gchar *adapter = adapter_path();
-
-    if (B.searching && adapter)
-        ask(adapter, ADAPTER, "StopDiscovery", NULL, CALL_MS, NULL, NULL);
+    /* BlueZ doesn't stop what it is still starting: search_done() does */
+    if (B.searching && !B.starting)
+        ask(B.search_on, ADAPTER, "StopDiscovery", NULL, CALL_MS, NULL, NULL);
     search_stopped();
 }
 
@@ -637,7 +664,15 @@ static void search_done(GObject *src, GAsyncResult *res, gpointer data)
     const gchar *error;
     gboolean ok;
 
-    if (!ended(src, res, &ok, &error) || ok) return;
+    if (!ended(src, res, &ok, &error)) return;
+    B.starting = FALSE;
+    if (ok) {
+        if (!B.searching && B.search_on)
+            ask(B.search_on, ADAPTER, "StopDiscovery", NULL, CALL_MS, NULL,
+                NULL);
+        return;
+    }
+    if (!B.searching) return;
     search_stopped();
     B.error = error;
     changed();
@@ -651,8 +686,12 @@ void bluetooth_search(void)
     B.searching = B.listing = TRUE;
     B.error = NULL;
     B.search_timer = g_timeout_add_seconds(SEARCH_SECS, search_over, NULL);
-    ask(adapter, ADAPTER, "StartDiscovery", NULL, CALL_MS, search_done, NULL);
     changed();
+    if (B.starting) return;     /* the last one, that was ended too soon */
+    B.starting = TRUE;
+    g_free(B.search_on);
+    B.search_on = g_strdup(adapter);
+    ask(adapter, ADAPTER, "StartDiscovery", NULL, CALL_MS, search_done, NULL);
 }
 
 void bluetooth_search_end(void)
@@ -694,6 +733,8 @@ static void refuse(GDBusMethodInvocation *inv)
 static void question_end(void)
 {
     if (!B.asking) return;
+    if (B.question_timer) g_source_remove(B.question_timer);
+    B.question_timer = 0;
     if (B.waiting) refuse(B.waiting);
     B.waiting = NULL;
     B.asking = FALSE;
@@ -701,6 +742,15 @@ static void question_end(void)
     B.asker = NULL;
     memset(&B.question, 0, sizeof B.question);
     changed();
+}
+
+/* BlueZ doesn't always tell when it no longer waits, nor when a device that
+   asked on its own went wrong */
+static gboolean question_late(gpointer data)
+{
+    B.question_timer = 0;
+    question_end();
+    return FALSE;
 }
 
 static void question_end_of(const gchar *path)
@@ -732,14 +782,17 @@ static void agent_call(GDBusConnection *c, const gchar *sender,
     if (!(d = g_hash_table_lookup(B.devices, device))) { refuse(inv); return; }
 
     if (!strcmp(method, "AuthorizeService")) {
-        /* a paired device uses what it offers: that was agreed to already */
-        if (d->d.paired || d->d.busy == OB_BT_PAIRING)
+        /* only of those that aren't trusted */
+        if (d->welcome || d->d.busy == OB_BT_PAIRING) {
             g_dbus_method_invocation_return_value(inv, NULL);
-        else refuse(inv);
-        return;
+            return;
+        }
     }
+    q.serial = ++B.serial;
     q.ours = d->d.busy == OB_BT_PAIRING;
-    if (!strcmp(method, "RequestAuthorization")) {
+    if (!strcmp(method, "AuthorizeService"))
+        q.kind = OB_BT_ASK_SERVICE;
+    else if (!strcmp(method, "RequestAuthorization")) {
         /* the click that started it said so */
         if (q.ours) { g_dbus_method_invocation_return_value(inv, NULL); return; }
         q.kind = OB_BT_ASK_ALLOW;
@@ -768,6 +821,7 @@ static void agent_call(GDBusConnection *c, const gchar *sender,
     if (B.asking) {
         /* the same number again, with more of it typed */
         if (!waits && !B.waiting && !strcmp(B.asker, device)) {
+            q.serial = B.question.serial;
             B.question = q;
             g_dbus_method_invocation_return_value(inv, NULL);
             changed();
@@ -777,6 +831,9 @@ static void agent_call(GDBusConnection *c, const gchar *sender,
     B.asking = TRUE;
     B.asker = g_strdup(device);
     B.question = q;
+    if (!q.ours)        /* those end with the pairing */
+        B.question_timer = g_timeout_add_seconds(QUESTION_SECS, question_late,
+                                                 NULL);
     if (waits) B.waiting = inv;
     else g_dbus_method_invocation_return_value(inv, NULL);
     changed();
@@ -846,6 +903,7 @@ void bluetooth_answer(const gchar *text)
                               MIN(g_ascii_strtoull(text, NULL, 10), 999999));
     else if (B.question.kind == OB_BT_ASK_PIN)
         value = g_variant_new("(s)", text);
+    if (B.question.kind == OB_BT_ASK_SERVICE) d->welcome = TRUE;
     B.waiting = NULL;
     g_dbus_method_invocation_return_value(inv, value);
     question_end();
@@ -875,6 +933,7 @@ void bluetooth_shutdown(void)
     g_ptr_array_free(B.shown, TRUE);
     g_hash_table_destroy(B.devices);
     g_hash_table_destroy(B.adapters);
+    g_free(B.search_on);
     memset(&B, 0, sizeof B);
 }
 

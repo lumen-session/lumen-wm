@@ -4,7 +4,8 @@
 It is told what to do on its standard input, a line at a time:
 
   add NAME [key=value...]      a device: paired, connected, battery, icon,
-                               addr, noname, connect=ok|slow|<error message>,
+                               addr, noname, connect=ok|slow|link:<message>|<message>,
+                               (link: it fails with the link up, as a profile does)
                                pair=ok|confirm:N|passkey:N|pin:S|show:N|
                                showpin:S|<error name>
   set NAME key=value...        change it
@@ -12,7 +13,9 @@ It is told what to do on its standard input, a line at a time:
   adapter off|on               remove the adapter, or bring it back
   power on|off                 as another program would
   power-error MESSAGE          what switching it says from now on
-  ask NAME confirm:N           a device asks on its own
+  ask NAME confirm:N|service   a device asks on its own
+  slow-search MS               how long starting to look for devices takes
+  adapter2 on|off              another adapter, that is off
   cancel                       take back what was asked
   typed NAME N                 N digits were typed on the device
   die                          leave the bus
@@ -67,6 +70,8 @@ class World:
     registered = {}
     discovering = False
     added = 0
+    search_ms = 0
+    starting = False
     rest = b""
 
 
@@ -170,6 +175,7 @@ def ask_agent(owner, d, what, done):
     kind, _, value = what.partition(":")
     method, args = {
         "confirm": ("RequestConfirmation", lambda: GLib.Variant("(ou)", (d["path"], int(value)))),
+        "service": ("AuthorizeService", lambda: GLib.Variant("(os)", (d["path"], "0000110b-0000-1000-8000-00805f9b34fb"))),
         "authorize": ("RequestAuthorization", lambda: GLib.Variant("(o)", (d["path"],))),
         "passkey": ("RequestPasskey", lambda: GLib.Variant("(o)", (d["path"],))),
         "pin": ("RequestPinCode", lambda: GLib.Variant("(o)", (d["path"],))),
@@ -215,9 +221,23 @@ def call(bus, sender, path, iface, method, params, inv, *_):
     elif method == "UnregisterAgent":
         W.agents.pop(sender, None)
     elif method == "StartDiscovery":
+        if W.discovering or W.starting:
+            fail(inv, "InProgress")
+            return
+        if W.search_ms:
+            W.starting = True
+
+            def started():
+                W.starting, W.discovering = False, True
+                inv.return_value(None)
+            GLib.timeout_add(W.search_ms, started)
+            return
         W.discovering = True
         changed(HCI, "org.bluez.Adapter1", {"Discovering": v(True)})
     elif method == "StopDiscovery":
+        if W.starting:      # as BlueZ does
+            fail(inv, "InProgress")
+            return
         W.discovering = False
         changed(HCI, "org.bluez.Adapter1", {"Discovering": v(False)})
     elif method == "Set" and args[1] == "Powered":
@@ -232,6 +252,11 @@ def call(bus, sender, path, iface, method, params, inv, *_):
         how = d.get("connect", "ok")
         if how == "slow":
             d["waiting"] = inv
+            return
+        if how.startswith("link:"):
+            update(d, connected=True)
+            fail(inv, "Failed", how[5:])
+            GLib.timeout_add(150, lambda: update(d, connected=False))
             return
         if how != "ok":
             fail(inv, "Failed", how)
@@ -330,7 +355,17 @@ def line(text):
         remove_device(W.devices[name])
     elif w[0] == "adapter":
         adapter(w[1] == "on")
+    elif w[0] == "slow-search":
+        W.search_ms = int(w[1])
+    elif w[0] == "adapter2":
+        if w[1] == "on":
+            emit("/", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+                 GLib.Variant("(oa{sa{sv}})", (HCI[:-1] + "1", {"org.bluez.Adapter1": {"Powered": v(False)}})))
+        else:
+            emit("/", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+                 GLib.Variant("(oas)", (HCI[:-1] + "1", ["org.bluez.Adapter1"])))
     elif w[0] == "power":
+        W.discovering = W.discovering and w[1] == "on"
         W.powered = w[1] == "on"
         changed(HCI, "org.bluez.Adapter1", {"Powered": v(W.powered)})
     elif w[0] == "power-error":

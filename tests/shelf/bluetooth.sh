@@ -134,24 +134,38 @@ click "$GX" "$GY"; sleep 0.3; settings; until_ grep -qsx bluetooth "$WORK/settin
 until_ is_closed; ok $? "and the panel goes"
 
 toggle; click $((PX + 270)) $(($(top 2) + 30)); until_ asked "Set /org/bluez/hci0 org.bluez.Adapter1 Powered False"; ok $? "the switch switches it off"
-sleep 0.3; click $((PX + 270)) $((BOTTOM - 105 + 30)); until_ asked "Set /org/bluez/hci0 org.bluez.Adapter1 Powered True"; ok $? "and on"
-sleep 0.4
+sleep 0.8; click $((PX + 270)) $((BOTTOM - 105 + 30)); until_ asked "Set /org/bluez/hci0 org.bluez.Adapter1 Powered True"; ok $? "and on"
+sleep 0.8        # a click counts for what has been there for 0.6 s
 
 # new devices, and their codes
 tell add Phone pair=confirm:42; search; until_ asked "StartDiscovery /org/bluez/hci0"; ok $? "it looks for devices"
-sleep 0.4; row 3 2; until_ asked "Pair Phone"; ok $? "a click on a new one pairs it"
+sleep 0.8; row 3 2; until_ asked "Pair Phone"; ok $? "a click on a new one pairs it"
 sleep 0.4; away; shot confirm
 yes_; until_ asked "agent RequestConfirmation ok "; ok $? "the code is confirmed in the panel"
 until_ asked "Connect Phone"; ok $? "and it connects"
-tell add Remote pair=confirm:43; search; sleep 0.5; row 4 3; until_ asked "Pair Remote"; sleep 0.4
+sleep 0.8
+tell add Remote pair=confirm:43; search; sleep 0.8; row 4 3; until_ asked "Pair Remote"; sleep 0.4
 no; until_ asked "agent RequestConfirmation error org.bluez.Error.Rejected"; ok $? "or refused"
-tell del Remote; tell add Pad pair=passkey:123456; search; sleep 0.5; row 4 3; until_ asked "Pair Pad"; sleep 0.4
+sleep 0.8
+tell del Remote; tell add Pad pair=passkey:123456; search; sleep 0.8; row 4 3; until_ asked "Pair Pad"; sleep 0.4
 xdotool type --delay 40 "12x3457"; xdotool key BackSpace; xdotool type --delay 40 6; sleep 0.2; shot typing
 xdotool key Return; until_ asked "agent RequestPasskey ok 123456"; ok $? "a number is typed"
 until_ asked "Connect Pad"; ok $? "and it is the right one"
-sleep 0.4; tell add Tv pair=confirm:44; search; sleep 0.5; row 5 4; until_ asked "Pair Tv"; sleep 0.4
+sleep 0.8; tell add Tv pair=confirm:44; search; sleep 0.8; row 5 4; until_ asked "Pair Tv"; sleep 0.4
 : >"$WORK/calls"; click 100 100; until_ asked "agent RequestConfirmation error org.bluez.Error.Rejected"; ok $? "closing the panel refuses"
 until_ asked "StopDiscovery /org/bluez/hci0" || ! asked "StartDiscovery /org/bluez/hci0"; until_ is_closed; ok $? "and closes it"
+
+# what comes up under the pointer is not what was meant. The list: Headphones,
+# Keyboard, Pad and Phone
+tell del Tv; sleep 0.4; toggle; search; until_ asked "StartDiscovery /org/bluez/hci0"; sleep 0.8
+at $((PX + 100)) $(($(top 4) + 50 + 34 * 3 + 17)); sleep 0.1; tell add Stranger; sleep 0.15; xdotool click 1; sleep 0.4
+! asked "Pair Stranger"; ok $? "a new device under the pointer isn't paired by a click for another"
+sleep 0.5; xdotool click 1; until_ asked "Pair Stranger"; ok $? "but by one for it"
+xdotool key Escape; until_ is_closed; tell del Stranger; sleep 0.3
+tell add Dbl pair=confirm:45; toggle; search; sleep 0.8; row 5 4; until_ asked "Pair Dbl"; sleep 0.8
+rm -f "$WORK/settings"; at $((PX + 220)) $((BOTTOM - 32)); xdotool click --repeat 2 --delay 120 1; sleep 0.5
+[ ! -e "$WORK/settings" ] && is_open; ok $? "a double click on Pair doesn't open the settings"
+xdotool key Escape; until_ is_closed; tell del Dbl
 
 # one that asks on its own
 away; tell set Pad connected=0; tell set Phone connected=0; sleep 1; shot closed
@@ -165,8 +179,12 @@ yes_; until_ asked "asked Guest True"; ok $? "a click does"
 xdotool key Escape; until_ is_closed
 
 # a click meant for a device is no answer to what came up under it
-toggle; tell ask Guest confirm:9; sleep 0.15; click $((PX + 220)) $((BOTTOM - 32)); sleep 0.3
-! grep -c "agent RequestConfirmation ok" "$WORK/calls" | grep -qx 2; ok $? "a click just as it comes up doesn't answer"
+toggle; before=$(grep -c "agent RequestConfirmation ok" "$WORK/calls"); tell ask Guest confirm:9; sleep 0.15; click $((PX + 220)) $((BOTTOM - 32)); sleep 0.3
+[ "$(grep -c "agent RequestConfirmation ok" "$WORK/calls")" = "$before" ]; ok $? "a click just as it comes up doesn't answer"
+xdotool key Escape; until_ is_closed
+tell add Evil; tell ask Guest confirm:10; sleep 0.3; toggle; sleep 0.7; at $((PX + 220)) $((BOTTOM - 32))
+printf 'cancel\nask Evil confirm:11\n' >&5; sleep 0.06; xdotool click 1; sleep 0.4
+! asked "asked Evil True"; ok $? "nor one for the question that was there before"
 xdotool key Escape; until_ is_closed
 
 toggle; tell adapter off; until_ is_closed; ok $? "without the adapter the panel goes"

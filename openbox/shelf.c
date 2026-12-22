@@ -467,6 +467,7 @@ static struct {
     gboolean         show_bt;    /* there is an adapter */
     gdouble          bt_x;       /* the middle of its column */
     guint            bt_n;       /* the connected devices, as last painted */
+    gboolean         bt_known;   /* they were counted before */
     gint64           bt_zoom;    /* when one came or went, or 0 */
     gint             bt_dir;
     gint             clock_w;
@@ -2346,11 +2347,12 @@ static void bt_follow(void)
 {
     const guint n = bluetooth_connected();
 
-    if (S.show_bt && n != S.bt_n) {
+    if (S.show_bt && S.bt_known && n != S.bt_n) {
         S.bt_zoom = g_get_monotonic_time();
         S.bt_dir = n > S.bt_n ? 1 : -1;
     }
     S.bt_n = n;
+    S.bt_known = S.show_bt;
 }
 
 static gboolean bt_waits(void);
@@ -3088,6 +3090,7 @@ static void start_feeds(void)
     if (config_shelf_volume && config_shelf_volume->fallback)
         audio_startup(volume_changed);
     if (config_shelf_bluetooth) bluetooth_startup(bt_changed);
+    else bluetooth_shutdown();
     if (config_shelf_weather) {
         S.has_weather = TRUE;
         S.weather.command = config_shelf_weather->command;
@@ -3098,11 +3101,13 @@ static void start_feeds(void)
     }
 }
 
-static void stop_feeds(void)
+/* Bluetooth stays when only the configuration is read again: BlueZ would take
+   the agent for a new one, that goes before any other program's */
+static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
     audio_shutdown();
-    bluetooth_shutdown();
+    if (!reconfig) bluetooth_shutdown();
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
@@ -4065,9 +4070,16 @@ static const PanelKind volume_panel = {
 
 /* ---- the Bluetooth panel -------------------------------------------------- */
 
-#define ANSWER_US   600000  /* a click sooner than this was for what was there */
+#define ANSWER_US   600000  /* a click sooner than this is for what was there */
 #define SWITCH_W    36
 #define SWITCH_H    20
+
+typedef struct {
+    BtRowType  type;
+    gint       y;
+    gchar     *name;
+    gint64     since;
+} BtSpot;
 
 static struct {
     BtRow      rows[BT_ROWS_MAX];
@@ -4075,8 +4087,43 @@ static struct {
     gboolean   settings;    /* there is a program for them */
     gint       button;      /* the answer under the pointer: 0, 1 or -1 */
     GString   *typed;
-    gint64     asked;       /* since when the question shows, or 0 */
+    guint      serial;      /* the question that shows, or 0 */
+    BtSpot     spots[BT_ROWS_MAX];
 } T = { .button = -1 };
+
+/* What a click on a row is for: NULL for no more than the row's type */
+static gchar *bt_spot_name(const BtRow *r)
+{
+    const ObBtDevice *d;
+
+    if (r->type == BT_ROW_DEVICE && (d = bluetooth_nth(r->n)))
+        return g_strdup(d->path);
+    if (r->type == BT_ROW_BUTTONS) return g_strdup_printf("%u", T.serial);
+    return NULL;
+}
+
+/* Remember since when each thing is where it is. The panel hangs from its
+   bottom, so that is what the places are counted from. */
+static void bt_mark_spots(gint old_n, gint height)
+{
+    BtSpot now[BT_ROWS_MAX];
+    const gint64 time = g_get_monotonic_time();
+    gint i, j;
+
+    for (i = 0; i < T.n; ++i) {
+        BtSpot *s = &now[i];
+        s->type = T.rows[i].type;
+        s->y = T.rows[i].y - height;
+        s->name = bt_spot_name(&T.rows[i]);
+        s->since = old_n ? time : 0;    /* nothing was there before */
+        for (j = 0; j < old_n; ++j)
+            if (T.spots[j].type == s->type && T.spots[j].y == s->y &&
+                !g_strcmp0(T.spots[j].name, s->name))
+                s->since = T.spots[j].since;
+    }
+    for (j = 0; j < old_n; ++j) g_free(T.spots[j].name);
+    memcpy(T.spots, now, T.n * sizeof *now);
+}
 
 static gboolean bt_types(const ObBtQuestion *q)
 {
@@ -4215,7 +4262,8 @@ static void bt_draw_buttons(cairo_t *cr, const BtRow *r,
             cairo_fill_preserve(cr);
         }
         cairo_new_path(cr);
-        menu_text(cr, i ? _("Pair") : _("Cancel"), ob_rr_theme->menu_font,
+        menu_text(cr, !i ? _("Cancel") :
+                  q->kind == OB_BT_ASK_SERVICE ? _("Allow") : _("Pair"), ob_rr_theme->menu_font,
                   RR_JUSTIFY_CENTER, x, r->y + 6, bw, r->h - 12,
                   i ? m->body : m->ink, 1);
     }
@@ -4279,6 +4327,8 @@ static void bt_draw(cairo_t *cr, const Material *m)
                              _("Does it show this code?") :
                              q->kind == OB_BT_ASK_ALLOW ?
                              _("It wants to pair with this computer") :
+                             q->kind == OB_BT_ASK_SERVICE ?
+                             _("It wants to use this computer") :
                              q->kind == OB_BT_ASK_DIGITS ?
                              _("Type the number it shows") :
                              q->kind == OB_BT_ASK_PIN ?
@@ -4314,7 +4364,8 @@ static void bt_opening(void)
     T.settings = !!settings;
     g_free(settings);
     T.typed = g_string_new(NULL);
-    T.asked = 0;
+    T.serial = 0;
+    T.n = 0;
     T.button = -1;
 }
 
@@ -4322,15 +4373,18 @@ static void bt_layout(gint max_h, gint *w, gint *h)
 {
     const ObBtQuestion *q = bluetooth_question();
     const BtView v = { bluetooth_powered(), T.settings, !!q,
-                       q && q->kind != OB_BT_ASK_ALLOW, TRUE,
+                       q && q->kind != OB_BT_ASK_ALLOW &&
+                       q->kind != OB_BT_ASK_SERVICE, TRUE,
                        bluetooth_count() };
+    const gint old_n = T.n;
 
-    if (q && !T.asked) {
+    if ((q ? q->serial : 0) != T.serial) {
+        T.serial = q ? q->serial : 0;
         g_string_truncate(T.typed, 0);
-        T.asked = g_get_monotonic_time();
         T.button = -1;
-    } else if (!q) T.asked = 0;
+    }
     T.n = bt_rows(T.rows, &v, max_h, h);
+    bt_mark_spots(old_n, *h);
     *w = BT_PANEL_W;
     if (PN.hover >= T.n) PN.hover = -1;
 }
@@ -4342,10 +4396,20 @@ static gint bt_at(gint y)
     return r ? r - T.rows : -1;
 }
 
-static void bt_yes(void)
+/* The one that shows: it may be gone, with another in its place, before that is
+   painted */
+static const ObBtQuestion *bt_question(void)
 {
     const ObBtQuestion *q = bluetooth_question();
 
+    return q && q->serial == T.serial ? q : NULL;
+}
+
+static void bt_yes(void)
+{
+    const ObBtQuestion *q = bt_question();
+
+    if (!q) return;
     if (!bt_types(q)) bluetooth_answer("");
     else if (bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS))
         bluetooth_answer(T.typed->str);
@@ -4354,15 +4418,17 @@ static void bt_yes(void)
 static void bt_press(const ObInputEvent *e, gint row)
 {
     const BtRow *r = &T.rows[row];
-    const ObBtDevice *d;
 
+    /* it came up under a click that was for something else */
+    if (g_get_monotonic_time() - T.spots[row].since < ANSWER_US) return;
     switch (r->type) {
     case BT_ROW_POWER:
         if (e->root_x - PN.area.x >= BT_PANEL_W - BT_PANEL_PAD - 16 - SWITCH_W)
             bluetooth_set_powered(!bluetooth_powered());
         break;
     case BT_ROW_DEVICE:
-        if ((d = bluetooth_nth(r->n))) bluetooth_use(d->path);
+        /* not by its place: the list may be another one already */
+        if (T.spots[row].name) bluetooth_use(T.spots[row].name);
         break;
     case BT_ROW_SEARCH:
         bluetooth_search();
@@ -4372,9 +4438,7 @@ static void bt_press(const ObInputEvent *e, gint row)
         launch("lumen-settings bluetooth");
         break;
     case BT_ROW_BUTTONS:
-        /* it may have come up under a click that was for something else */
-        if (!bluetooth_question() ||
-            g_get_monotonic_time() - T.asked < ANSWER_US) break;
+        if (!bt_question()) break;
         if (bt_button_at(e->root_x - PN.area.x)) bt_yes();
         else bluetooth_answer(NULL);
         break;
@@ -4400,7 +4464,7 @@ static gboolean bt_motion(const ObInputEvent *e)
 
 static gboolean bt_key(const ObInputEvent *e)
 {
-    const ObBtQuestion *q = bluetooth_question();
+    const ObBtQuestion *q = bt_question();
 
     if (!q || e->keysym == XKB_KEY_Escape || sound_key(e->keysym))
         return FALSE;
@@ -4417,6 +4481,10 @@ static gboolean bt_key(const ObInputEvent *e)
 
 static void bt_closed(void)
 {
+    gint i;
+
+    for (i = 0; i < T.n; ++i) g_free(T.spots[i].name);
+    T.n = 0;
     if (bluetooth_question()) bluetooth_answer(NULL);
     bluetooth_search_end();
     if (T.typed) g_string_free(T.typed, TRUE);
@@ -4477,6 +4545,7 @@ void shelf_startup(gboolean reconfig)
     if (!config_shelf_enabled) {
         tray_shutdown();
         notify_shutdown();
+        bluetooth_shutdown();
         return;
     }
 
@@ -4549,7 +4618,7 @@ void shelf_shutdown(gboolean reconfig)
     if (S.guests) g_hash_table_destroy(S.guests);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
-    stop_feeds();
+    stop_feeds(reconfig);
     unload_pin_icons();
     g_free(S.sig);
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);

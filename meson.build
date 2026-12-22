@@ -429,6 +429,7 @@ executable('tray-item', 'tests/tray/item.c', dependencies: gio)
 executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
            'openbox/bluetooth-panel.c',
            include_directories: include_directories('.', 'openbox'),
+           c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests
            dependencies: gio)
 
 rendertest = executable('rendertest', 'obrender/test.c',

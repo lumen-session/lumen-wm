@@ -126,7 +126,22 @@ gdbus call --address "$DBUS_SYSTEM_BUS_ADDRESS" --dest "${NAME:-:1.1}" --object-
     --method org.bluez.Agent1.RequestConfirmation /org/bluez/hci0/dev_AA_BB_CC_DD_EE_01 5 >"$WORK/other" 2>&1
 grep -q Rejected "$WORK/other" && quiet ask=; ok $? "another program than BlueZ asks nothing"
 
+tell ask Guest service; until_ says ask=service:Guest; ok $? "a device that isn't trusted asks to be let in"
+do_ yes; until_ asked "agent AuthorizeService ok "; ok $? "and is"
+do_ use Zeta; sleep 0.3; do_ use Zeta; until_ says "[Zeta paired connected"; tell ask Zeta service
+until_ times 2 "agent AuthorizeService ok "; quiet ask=; ok $? "one that was connected from here needs no question"
+tell ask Guest confirm:3; until_ says ask=confirm:Guest; sleep 3.5; quiet ask=; ok $? "nobody answers: the question doesn't stay for ever"
+
 # what may go wrong
+tell set Zeta connected=0 connect=link:br-connection-profile-unavailable; sleep 0.2; do_ use Zeta; sleep 0.6
+says "[Zeta paired -1 !There is nothing to connect it to]"; ok $? "it fails with the link up: it says why all the same"
+tell set Zeta connect=ok; do_ use Zeta; until_ says "[Zeta paired connected -1 ]"
+: >"$WORK/calls"; tell slow-search 300; do_ search; do_ end; sleep 0.8
+[ "$(grep -c "^StopDiscovery" "$WORK/calls")" -ge 1 ] && tail -1 "$WORK/calls" | grep -q "^StopDiscovery"; ok $? "ended before it began, it doesn't go on looking"
+do_ search; sleep 0.6; says "searching=1" && says "error=-"; ok $? "and can look again"
+tell slow-search 0; tell adapter2 on; tell adapter2 off; sleep 0.3; says "searching=1"; ok $? "another adapter goes: this one still looks"
+tell power off; until_ says "powered=0 switching=0 searching=0"; ok $? "switched off by others, it isn't looking"
+tell power on; until_ says powered=1; do_ end
 tell set alpha connect=slow; do_ use alpha; until_ says "alpha paired -1 connecting"; tell del alpha
 until_ quiet alpha; ok $? "a device goes while it connects"
 kill -0 $PID; ok $? "and nothing breaks"
@@ -147,7 +162,7 @@ quiet One; ok $? "with nothing from before"
 kill $BUS; wait $BUS 2>/dev/null; until_ says "present=0"; ok $? "the bus goes"
 exec 5>&-
 kill -0 $PID; ok $? "without taking the program with it"
-# it tries again every 5 seconds
+sleep 1.5       # and it tries in vain
 bus; bluez; until_ says "present=1" || until_ says "present=1"; ok $? "and comes back"
 do_ restart; sleep 0.3; tell add Two paired; until_ says "[Two paired"; ok $? "it can stop and start again"
 grep -q REENTERED "$WORK/out"; [ $? = 1 ]; ok $? "nothing is announced from inside a call"
