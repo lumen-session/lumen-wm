@@ -870,3 +870,68 @@ msgstr "Negrita"
 
 msgid "Italic"
 msgstr "Cursiva"
+
+#: openbox/alarms.c
+msgid "Stop"
+msgstr "Detener"
+
+#: openbox/alarms.c
+msgid "Snooze 10 min"
+msgstr "Posponer 10 min"
+
+#: openbox/alarms.c
+msgid "Alarms"
+msgstr "Alarmas"
+
+#: openbox/alarms.c
+msgid "Alarm"
+msgstr "Alarma"
+
+#: openbox/alarms.c
+msgid "Missed alarm"
+msgstr "Alarma perdida"
+
+#: openbox/calendar-panel.c
+msgid "Today"
+msgstr "Hoy"
+
+#: openbox/calendar-panel.c
+msgid "Tomorrow"
+msgstr "Mañana"
+
+#: openbox/calendar-panel.c
+msgid "Every day"
+msgstr "Todos los días"
+
+#: openbox/shelf.c
+msgid "Ringing"
+msgstr "Sonando"
+
+#: openbox/shelf.c
+#, c-format
+msgid "Snoozed until %02d:%02d"
+msgstr "Pospuesta hasta las %02d:%02d"
+
+#: openbox/shelf.c
+msgid "Name (optional)"
+msgstr "Nombre (opcional)"
+
+#: openbox/shelf.c
+msgid "Delete"
+msgstr "Eliminar"
+
+#: openbox/shelf.c
+msgid "Save"
+msgstr "Guardar"
+
+#: openbox/shelf.c
+msgid "New alarm"
+msgstr "Nueva alarma"
+
+#: openbox/shelf.c
+msgid "Edit alarm"
+msgstr "Editar alarma"
+
+#: openbox/shelf.c
+msgid "They can't be saved"
+msgstr "No se pueden guardar"
