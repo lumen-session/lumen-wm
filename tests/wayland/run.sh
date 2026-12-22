@@ -1,0 +1,49 @@
+#!/bin/sh
+# Tests of the compositor alone: starts Lumen on a headless wlroots output
+# and runs the clients of tests/wayland. Skips where Lumen was built without
+# the Wayland backend.
+#
+#   tests/wayland/run.sh [PREFIX]
+#
+# BUILD is the build directory (default: build).
+set -u
+PREFIX=${1:-/usr/local}
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+SECURITY=${BUILD:-$ROOT/build}/security-context
+if [ ! -x "$SECURITY" ]; then
+    echo "1..0 # SKIP built without the Wayland backend"
+    exit 0
+fi
+
+WORK=$(mktemp -d)
+wm=
+trap 'kill $wm 2>/dev/null; wait $wm 2>/dev/null; rm -rf "$WORK"' EXIT
+
+# a runtime directory of its own, so the socket is the only one there
+export XDG_RUNTIME_DIR=$WORK/run
+mkdir -m 700 "$XDG_RUNTIME_DIR" "$WORK/home"
+unset DISPLAY WAYLAND_DISPLAY
+
+HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config \
+    XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} \
+    LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \
+    WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} \
+    WLR_HEADLESS_OUTPUTS=1 \
+    "$PREFIX/bin/lumen-wm" --sm-disable --config-file "$ROOT/data/rc.xml" \
+    >"$WORK/wm.log" 2>&1 &
+wm=$!
+i=0
+until ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -q '^wayland-[0-9]*$' ||
+      [ $i -ge 50 ]; do
+    sleep 0.1; i=$((i + 1))
+done
+WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')
+export WAYLAND_DISPLAY
+
+"$SECURITY"
+status=$?
+if [ $status -ne 0 ]; then
+    echo "# window manager log:"
+    sed 's/^/#   /' "$WORK/wm.log"
+fi
+exit $status

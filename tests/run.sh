@@ -25,5 +25,6 @@ t tests/snap/run.sh "$PREFIX"
 t tests/mark/run.sh "$PREFIX"
 t tests/mark/island.sh "$PREFIX"
 t tests/media/run.sh "$PREFIX"
+t tests/wayland/run.sh "$PREFIX"
 t tests/media/art.sh "$PREFIX"
 exit $fail

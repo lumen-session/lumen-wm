@@ -128,6 +128,17 @@ if use_wayland
       input: p, output: '@BASENAME@-client-protocol.c',
       command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'])
   endforeach
+
+  # tests/wayland: what a sandboxed client sees
+  security_protocol = []
+  foreach kind : [['client-header', '-client-protocol.h'],
+                  ['private-code', '-client-protocol.c']]
+    security_protocol += custom_target('security-context-v1' + kind[1],
+      input: wl_protocol_dir /
+        'staging/security-context/security-context-v1.xml',
+      output: '@BASENAME@' + kind[1],
+      command: [wayland_scanner, kind[0], '@INPUT@', '@OUTPUT@'])
+  endforeach
 endif
 # the contract tests type and click with XTest; without it they skip the
 # input cases
@@ -434,6 +445,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client, xkbcommon])
+  executable('security-context',
+    'tests/wayland/security-context.c',
+    security_protocol,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   # on a headless wlroots output, with an installed Lumen
   run_target('contract-wayland-run',
     command: ['sh', '-c', 'CONTRACT="$1" "$2" "$3"', 'sh',

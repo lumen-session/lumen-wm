@@ -35,6 +35,7 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_security_context_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/util/log.h>
@@ -47,6 +48,7 @@ struct wlr_scene_tree *lw_layers[WLR_NUM_LAYERS];
 static struct wlr_backend *backend;
 static struct wlr_renderer *renderer;
 static struct wlr_allocator *allocator;
+static struct wlr_security_context_manager_v1 *security_contexts;
 struct wlr_output_layout *lw_layout;
 struct wlr_compositor *lw_compositor;
 static struct wlr_scene_output_layout *scene_layout;
@@ -199,6 +201,37 @@ static void lw_layout_size(gint *width, gint *height)
     }
 }
 
+/* sandboxed clients */
+
+/* What reads or drives other clients, or draws over them. */
+static const char *const privileged_globals[] = {
+    "wp_security_context_manager_v1",
+    "zwlr_screencopy_manager_v1",
+    "zwp_virtual_keyboard_manager_v1",
+    "zwlr_virtual_pointer_manager_v1",
+    "zwlr_layer_shell_v1",
+    "zwlr_foreign_toplevel_manager_v1",
+    "lumen_state_v1",
+    NULL
+};
+
+/*! Hides the privileged globals from the clients a sandbox connected through
+  wp_security_context_v1; every other client sees all of them. */
+static bool global_filter(const struct wl_client *client,
+                          const struct wl_global *global, void *data)
+{
+    const char *name = wl_global_get_interface(global)->name;
+    gint i;
+
+    if (!wlr_security_context_manager_v1_lookup_client(
+            security_contexts, (struct wl_client*)client))
+        return true;
+    for (i = 0; privileged_globals[i]; ++i)
+        if (!strcmp(name, privileged_globals[i]))
+            return false;
+    return true;
+}
+
 /* lifetime */
 
 static void log_glib(enum wlr_log_importance level, const char *fmt,
@@ -259,6 +292,8 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_layout = wlr_output_layout_create();
     wlr_xdg_output_manager_v1_create(lw_display, lw_layout);
     wlr_screencopy_manager_v1_create(lw_display);
+    security_contexts = wlr_security_context_manager_v1_create(lw_display);
+    wl_display_set_global_filter(lw_display, global_filter, NULL);
     new_output.notify = output_new;
     wl_signal_add(&backend->events.new_output, &new_output);
 
