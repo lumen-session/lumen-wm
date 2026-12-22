@@ -29,8 +29,9 @@ aim is to need no other program for Bluetooth.
   name show under the paired ones; a click pairs, trusts and connects.
 - Codes are answered in the panel: confirm a number, type a code, or read the
   one to type on the device. Escape, or closing the panel, rejects.
-- A device that asks on its own opens the panel only when Lumen is the default
-  agent.
+- A device that asks on its own does not open the panel, which would take the
+  keyboard from who is typing: the glyph beats, and a click on it shows what is
+  asked. No key accepts it, only a click.
 
 ## Limits
 
@@ -42,9 +43,11 @@ aim is to need no other program for Bluetooth.
 
 - `openbox/bluetooth.[ch]`: a GDBus client of BlueZ on the system bus, through
   ObjectManager. Everything is asynchronous: the window manager never waits.
-- The agent is registered with `KeyboardDisplay` and does **not** ask to be the
-  default one. BlueZ uses the agent of whoever starts the pairing, so ours
-  answers what the panel starts, next to Blueman's.
+- The agent is registered with `KeyboardDisplay`. BlueZ uses the agent of whoever
+  starts the pairing, so ours answers what the panel starts, next to Blueman's.
+  It also offers itself as the default one: without Blueman nobody else would
+  answer the devices that ask on their own. Blueman, started later, comes first
+  while it is there.
 - `openbox/bluetooth-panel.[ch]`: rows and texts, without a window or a bus.
 - The window, the grabs and the closing of the volume's panel become common to
   both, in `shelf.c`.

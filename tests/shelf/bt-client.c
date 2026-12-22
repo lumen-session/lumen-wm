@@ -1,6 +1,6 @@
 /* Drives openbox/bluetooth.c for tests/shelf/bluetooth-client.sh: writes what
    it knows, a line each time it changes, and takes commands on its input:
-   use NAME, power on|off, search, end, quit */
+   use NAME, power on|off, search, end, yes, answer CODE, reject, restart, quit */
 
 #include "openbox/bluetooth.h"
 #include <gio/gio.h>
@@ -27,6 +27,13 @@ static void show(void)
                d->connected ? " connected" : "", d->battery, busy[d->busy],
                d->error ? "!" : "", d->error ? d->error : "");
     }
+    if (bluetooth_question()) {
+        static const gchar *ask[] = { "confirm", "allow", "digits", "pin",
+                                      "show" };
+        const ObBtQuestion *q = bluetooth_question();
+        printf(" ask=%s:%s:%s:%u:%s", ask[q->kind], q->label, q->code,
+               q->entered, q->ours ? "ours" : "theirs");
+    }
     printf("\n");
     fflush(stdout);
 }
@@ -51,6 +58,9 @@ static gboolean command(GIOChannel *c, GIOCondition cond, gpointer data)
     else if (!strcmp(l, "power off")) bluetooth_set_powered(FALSE);
     else if (!strcmp(l, "search")) bluetooth_search();
     else if (!strcmp(l, "end")) bluetooth_search_end();
+    else if (!strcmp(l, "reject")) bluetooth_answer(NULL);
+    else if (!strcmp(l, "yes")) bluetooth_answer("");
+    else if (g_str_has_prefix(l, "answer ")) bluetooth_answer(l + 7);
     else if (!strcmp(l, "restart")) {
         bluetooth_shutdown();
         bluetooth_startup(show);

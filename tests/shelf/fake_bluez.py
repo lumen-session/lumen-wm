@@ -14,6 +14,7 @@ It is told what to do on its standard input, a line at a time:
   power-error MESSAGE          what switching it says from now on
   ask NAME confirm:N           a device asks on its own
   cancel                       take back what was asked
+  typed NAME N                 N digits were typed on the device
   die                          leave the bus
 
 What the clients ask is written to the file named as the argument.
@@ -338,6 +339,11 @@ def line(text):
         ask_agent(None, W.devices[name], w[2], lambda ok, x: log("asked", name, ok))
     elif w[0] == "cancel" and W.asked:
         W.bus.call(W.asked[0], W.asked[1], "org.bluez.Agent1", "Cancel", None, None,
+                   Gio.DBusCallFlags.NONE, 2000, None, None)
+    elif w[0] == "typed":
+        d = W.devices[name]
+        W.bus.call(W.asked[0], W.asked[1], "org.bluez.Agent1", "DisplayPasskey",
+                   GLib.Variant("(ouq)", (d["path"], int(d["pair"].split(":")[1]), int(w[2]))), None,
                    Gio.DBusCallFlags.NONE, 2000, None, None)
     elif w[0] == "die":
         os._exit(0)

@@ -59,4 +59,27 @@ gboolean bluetooth_searching(void);
    connect a new one, or give up what is under way */
 void bluetooth_use(const gchar *path);
 
+typedef enum {
+    OB_BT_ASK_CONFIRM,      /* is this code the one on the device? */
+    OB_BT_ASK_ALLOW,        /* may it pair? */
+    OB_BT_ASK_DIGITS,       /* the number the device shows */
+    OB_BT_ASK_PIN,          /* a code of the device's: letters or digits */
+    OB_BT_ASK_SHOW          /* type this on the device: nothing to answer */
+} ObBtAsk;
+
+typedef struct {
+    ObBtAsk      kind;
+    const gchar *label;     /* the device's */
+    gchar        code[17];
+    guint        entered;   /* how much of it was typed on the device */
+    gboolean     ours;      /* bluetooth_use() started it */
+} ObBtQuestion;
+
+/* What a device being paired waits for, or NULL. One at a time. */
+const ObBtQuestion *bluetooth_question(void);
+
+/* The code that was typed, or "" to say yes. NULL refuses, and ends the
+   pairing. */
+void bluetooth_answer(const gchar *text);
+
 #endif

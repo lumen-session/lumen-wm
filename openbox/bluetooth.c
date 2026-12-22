@@ -24,6 +24,9 @@
 #define ADAPTER   "org.bluez.Adapter1"
 #define DEVICE    "org.bluez.Device1"
 #define BATTERY   "org.bluez.Battery1"
+#define AGENT     "org.bluez.Agent1"
+#define AGENTS    "org.bluez.AgentManager1"
+#define AGENT_PATH "/org/lumen/wm/bluetooth"
 #define PROPS     "org.freedesktop.DBus.Properties"
 #define OBJECTS   "org.freedesktop.DBus.ObjectManager"
 
@@ -59,9 +62,18 @@ static struct {
     gboolean         searching; /* BlueZ was asked to */
     gboolean         listing;   /* the new devices show */
     const gchar     *error;
+    guint            agent;     /* the object BlueZ asks */
+    gchar           *owner;     /* BlueZ's name on the bus */
+    gboolean         asking;
+    ObBtQuestion     question;
+    gchar           *asker;     /* the device's path */
+    GDBusMethodInvocation *waiting;     /* NULL when nothing is to be said */
 } B;
 
 static void bus_connect(void);
+static void agent_start(void);
+static void question_end(void);
+static void question_end_of(const gchar *path);
 
 /* ---- what is known -------------------------------------------------------- */
 
@@ -196,9 +208,12 @@ static gboolean take(const gchar *path, const gchar *iface, GVariant *props)
             else if (!strcmp(key, "Name")) {
                 news |= !d->named;
                 d->named = TRUE;
-            } else if (!strcmp(key, "Paired"))
-                news |= take_bool(&d->d.paired, v);
-            else if (!strcmp(key, "Connected") &&
+            } else if (!strcmp(key, "Paired")) {
+                if (take_bool(&d->d.paired, v)) {
+                    news = TRUE;
+                    if (!B.waiting) question_end_of(path);
+                }
+            } else if (!strcmp(key, "Connected") &&
                      take_bool(&d->d.connected, v)) {
                 news = TRUE;
                 if (d->d.connected) d->d.error = NULL;
@@ -242,6 +257,7 @@ static void drop_device(const gchar *path)
     Device *d = g_hash_table_lookup(B.devices, path);
 
     if (!d) return;
+    question_end_of(path);
     /* before announce() makes the list anew */
     g_ptr_array_remove(B.shown, d);
     g_hash_table_remove(B.devices, path);
@@ -257,6 +273,7 @@ static void search_stopped(void)
 
 static void forget(void)
 {
+    question_end();
     search_stopped();
     g_ptr_array_set_size(B.shown, 0);
     g_hash_table_remove_all(B.devices);
@@ -347,6 +364,9 @@ static void got_objects(GObject *src, GAsyncResult *res, gpointer data)
 static void appeared(GDBusConnection *c, const gchar *name, const gchar *owner,
                      gpointer data)
 {
+    g_free(B.owner);
+    B.owner = g_strdup(owner);
+    agent_start();
     g_dbus_connection_call(c, BLUEZ, "/", OBJECTS, "GetManagedObjects", NULL,
                            G_VARIANT_TYPE("(a{oa{sa{sv}}})"),
                            G_DBUS_CALL_FLAGS_NO_AUTO_START, CALL_MS, B.cancel,
@@ -355,6 +375,8 @@ static void appeared(GDBusConnection *c, const gchar *name, const gchar *owner,
 
 static void vanished(GDBusConnection *c, const gchar *name, gpointer data)
 {
+    g_free(B.owner);
+    B.owner = NULL;
     forget();
 }
 
@@ -367,6 +389,11 @@ static void bus_leave(void)
         g_clear_object(&B.cancel);
     }
     if (!B.conn) return;
+    question_end();
+    if (B.agent) g_dbus_connection_unregister_object(B.conn, B.agent);
+    B.agent = 0;
+    g_free(B.owner);
+    B.owner = NULL;
     g_bus_unwatch_name(B.watch);
     for (i = 0; i < G_N_ELEMENTS(B.subs); ++i)
         g_dbus_connection_signal_unsubscribe(B.conn, B.subs[i]);
@@ -518,6 +545,7 @@ static void pair_done(GObject *src, GAsyncResult *res, gpointer data)
 
     if (!ended(src, res, &ok, &error)) { g_free(data); return; }
     if (!(d = whose(data))) return;
+    question_end_of(d->d.path);
     if (ok && !d->gave_up) {
         /* so that it connects by itself the next time */
         ask(d->d.path, PROPS, "Set", set_bool(DEVICE, "Trusted", TRUE),
@@ -549,6 +577,7 @@ void bluetooth_use(const gchar *path)
     d->d.error = NULL;
     if (d->d.busy == OB_BT_PAIRING) {
         d->gave_up = TRUE;
+        question_end_of(path);
         ask(path, DEVICE, "CancelPairing", NULL, CALL_MS, NULL, NULL);
     } else if (d->d.busy == OB_BT_CONNECTING) {
         d->gave_up = TRUE;
@@ -632,6 +661,194 @@ void bluetooth_search_end(void)
     search_stop();
     B.listing = FALSE;
     changed();
+}
+
+/* ---- the codes ------------------------------------------------------------ */
+
+static const gchar agent_xml[] =
+    "<node><interface name='" AGENT "'>"
+    "<method name='Release'/>"
+    "<method name='Cancel'/>"
+    "<method name='RequestPinCode'>"
+    " <arg direction='in' type='o'/><arg direction='out' type='s'/></method>"
+    "<method name='DisplayPinCode'>"
+    " <arg direction='in' type='o'/><arg direction='in' type='s'/></method>"
+    "<method name='RequestPasskey'>"
+    " <arg direction='in' type='o'/><arg direction='out' type='u'/></method>"
+    "<method name='DisplayPasskey'><arg direction='in' type='o'/>"
+    " <arg direction='in' type='u'/><arg direction='in' type='q'/></method>"
+    "<method name='RequestConfirmation'>"
+    " <arg direction='in' type='o'/><arg direction='in' type='u'/></method>"
+    "<method name='RequestAuthorization'><arg direction='in' type='o'/></method>"
+    "<method name='AuthorizeService'>"
+    " <arg direction='in' type='o'/><arg direction='in' type='s'/></method>"
+    "</interface></node>";
+
+static void refuse(GDBusMethodInvocation *inv)
+{
+    g_dbus_method_invocation_return_dbus_error(
+        inv, "org.bluez.Error.Rejected", "Rejected");
+}
+
+/* No more question: whoever waits for the answer is refused */
+static void question_end(void)
+{
+    if (!B.asking) return;
+    if (B.waiting) refuse(B.waiting);
+    B.waiting = NULL;
+    B.asking = FALSE;
+    g_free(B.asker);
+    B.asker = NULL;
+    memset(&B.question, 0, sizeof B.question);
+    changed();
+}
+
+static void question_end_of(const gchar *path)
+{
+    if (B.asking && !strcmp(B.asker, path)) question_end();
+}
+
+static void agent_call(GDBusConnection *c, const gchar *sender,
+                       const gchar *path, const gchar *iface,
+                       const gchar *method, GVariant *args,
+                       GDBusMethodInvocation *inv, gpointer data)
+{
+    const gchar *device = NULL, *pin = NULL;
+    ObBtQuestion q = { 0 };
+    gboolean waits = TRUE;
+    guint32 number = 0;
+    guint16 entered = 0;
+    Device *d;
+
+    /* anybody on the bus can call; only BlueZ is answered */
+    if (g_strcmp0(sender, B.owner)) { refuse(inv); return; }
+    if (!strcmp(method, "Cancel") || !strcmp(method, "Release")) {
+        /* it wants no answer any more, but one is due on the bus */
+        question_end();
+        g_dbus_method_invocation_return_value(inv, NULL);
+        return;
+    }
+    g_variant_get_child(args, 0, "&o", &device);
+    if (!(d = g_hash_table_lookup(B.devices, device))) { refuse(inv); return; }
+
+    if (!strcmp(method, "AuthorizeService")) {
+        /* a paired device uses what it offers: that was agreed to already */
+        if (d->d.paired || d->d.busy == OB_BT_PAIRING)
+            g_dbus_method_invocation_return_value(inv, NULL);
+        else refuse(inv);
+        return;
+    }
+    q.ours = d->d.busy == OB_BT_PAIRING;
+    if (!strcmp(method, "RequestAuthorization")) {
+        /* the click that started it said so */
+        if (q.ours) { g_dbus_method_invocation_return_value(inv, NULL); return; }
+        q.kind = OB_BT_ASK_ALLOW;
+    } else if (!strcmp(method, "RequestConfirmation")) {
+        q.kind = OB_BT_ASK_CONFIRM;
+        g_variant_get_child(args, 1, "u", &number);
+        g_snprintf(q.code, sizeof q.code, "%06u", number);
+    } else if (!strcmp(method, "RequestPasskey"))
+        q.kind = OB_BT_ASK_DIGITS;
+    else if (!strcmp(method, "RequestPinCode"))
+        q.kind = OB_BT_ASK_PIN;
+    else {
+        q.kind = OB_BT_ASK_SHOW;
+        waits = FALSE;
+        if (!strcmp(method, "DisplayPasskey")) {
+            g_variant_get_child(args, 1, "u", &number);
+            g_variant_get_child(args, 2, "q", &entered);
+            g_snprintf(q.code, sizeof q.code, "%06u", number);
+            q.entered = MIN(entered, 6);
+        } else {
+            g_variant_get_child(args, 1, "&s", &pin);
+            g_strlcpy(q.code, pin, sizeof q.code);
+            if (!g_str_is_ascii(q.code)) { refuse(inv); return; }
+        }
+    }
+    if (B.asking) {
+        /* the same number again, with more of it typed */
+        if (!waits && !B.waiting && !strcmp(B.asker, device)) {
+            B.question = q;
+            g_dbus_method_invocation_return_value(inv, NULL);
+            changed();
+        } else refuse(inv);
+        return;
+    }
+    B.asking = TRUE;
+    B.asker = g_strdup(device);
+    B.question = q;
+    if (waits) B.waiting = inv;
+    else g_dbus_method_invocation_return_value(inv, NULL);
+    changed();
+}
+
+static void agent_registered(GObject *src, GAsyncResult *res, gpointer data)
+{
+    GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res,
+                                                NULL);
+
+    if (!r) return;
+    g_variant_unref(r);
+    if (g_cancellable_is_cancelled(data)) return;
+    /* for the devices that ask on their own; the last to say so is it, and the
+       one before comes back when that one goes */
+    ask("/org/bluez", AGENTS, "RequestDefaultAgent",
+        g_variant_new("(o)", AGENT_PATH), CALL_MS, NULL, NULL);
+}
+
+static void agent_start(void)
+{
+    static const GDBusInterfaceVTable calls = { agent_call, NULL, NULL };
+    GDBusNodeInfo *info;
+
+    if (!B.agent) {
+        info = g_dbus_node_info_new_for_xml(agent_xml, NULL);
+        B.agent = g_dbus_connection_register_object(
+            B.conn, AGENT_PATH, info->interfaces[0], &calls, NULL, NULL, NULL);
+        g_dbus_node_info_unref(info);
+    }
+    if (B.agent)
+        ask("/org/bluez", AGENTS, "RegisterAgent",
+            g_variant_new("(os)", AGENT_PATH, "KeyboardDisplay"), CALL_MS,
+            agent_registered, B.cancel);
+}
+
+const ObBtQuestion *bluetooth_question(void)
+{
+    const Device *d = B.asking ? g_hash_table_lookup(B.devices, B.asker) : NULL;
+
+    if (!d) return NULL;
+    B.question.label = d->d.label;
+    return &B.question;
+}
+
+void bluetooth_answer(const gchar *text)
+{
+    Device *d = B.asking ? g_hash_table_lookup(B.devices, B.asker) : NULL;
+    GDBusMethodInvocation *inv = B.waiting;
+    GVariant *value = NULL;
+
+    if (!d) return;
+    if (!text) {
+        /* that it isn't paired now is what was wanted */
+        if (d->d.busy == OB_BT_PAIRING) {
+            d->gave_up = TRUE;
+            if (!inv)
+                ask(d->d.path, DEVICE, "CancelPairing", NULL, CALL_MS, NULL,
+                    NULL);
+        }
+        question_end();
+        return;
+    }
+    if (!inv) return;       /* the device is what ends it */
+    if (B.question.kind == OB_BT_ASK_DIGITS)
+        value = g_variant_new("(u)", (guint32)
+                              MIN(g_ascii_strtoull(text, NULL, 10), 999999));
+    else if (B.question.kind == OB_BT_ASK_PIN)
+        value = g_variant_new("(s)", text);
+    B.waiting = NULL;
+    g_dbus_method_invocation_return_value(inv, value);
+    question_end();
 }
 
 /* ---- what is answered ----------------------------------------------------- */
