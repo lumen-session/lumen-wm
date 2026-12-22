@@ -894,9 +894,11 @@ static void scanned(GObject *src, GAsyncResult *res, gpointer data)
 
 static gboolean scan(gpointer data)
 {
+    const gboolean can = network_present() && N.powered;
+
     /* the next one is due: nothing came of the last */
-    N.searching = !data;
-    if (network_present() && N.powered)
+    N.searching = can && !data;
+    if (can)
         sysbus_call(N.bus, N.dev, WIRELESS, "RequestScan",
                     g_variant_new("(a{sv})", NULL), CALL_MS, scanned, NULL);
     changed();
