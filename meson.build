@@ -63,6 +63,10 @@ libsn = dependency('libstartup-notification-1.0', version: '>= 0.8',
 xcursor = dependency('xcursor', required: get_option('xcursor'))
 imlib2 = dependency('imlib2', required: get_option('imlib2'))
 librsvg = dependency('librsvg-2.0', required: get_option('librsvg'))
+# the volume on the shelf, from the sound server (PipeWire's or PulseAudio's)
+pulse = [dependency('libpulse', required: get_option('audio')),
+         dependency('libpulse-mainloop-glib', required: get_option('audio'))]
+use_audio = pulse[0].found() and pulse[1].found()
 sm = dependency('sm', required: get_option('session'))
 ice = dependency('ice', required: get_option('session'))
 # the Wayland backend
@@ -187,6 +191,9 @@ if imlib2.found()
 endif
 if librsvg.found()
   defs += '-DUSE_LIBRSVG'
+endif
+if use_audio
+  defs += '-DUSE_AUDIO'
 endif
 use_sm = sm.found() and ice.found()
 if use_sm
@@ -333,6 +340,7 @@ executable('lumen-wm',
   'openbox/backend-x11-devices.c',
   'openbox/backend-x11-event.c',
   'openbox/backend-x11-surface.c',
+  'openbox/audio.c',
   'openbox/client.c',
   'openbox/client_list_menu.c',
   'openbox/client_list_combined_menu.c',
@@ -342,6 +350,7 @@ executable('lumen-wm',
   'openbox/dock.c',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
+  'openbox/volume-panel.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -391,6 +400,7 @@ executable('lumen-wm',
     (use_wayland ? ['-DWLR_USE_UNSTABLE'] : []),
   dependencies: [obrender, obt, cairo_xlib, x11, xext, xi, xrandr, xinerama,
                  glib, gio, xml, xkbcommon, libm, libsn, xcursor, sm, ice] +
+    (use_audio ? pulse : []) +
     (use_wayland ? [wlroots, wayland_server, pixman, libdrm, xwayland_deps] : []),
   export_dynamic: true,
   install_rpath: rpath,
@@ -428,6 +438,11 @@ test('obt', obt_unittests)
 
 test('snap-geometry', executable('snap-geometry',
   'tests/snap/geometry.c', 'openbox/snap-geometry.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
+test('volume-panel', executable('volume-panel',
+  'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 

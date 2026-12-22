@@ -1,0 +1,501 @@
+/* -*- indent-tabs-mode: nil; tab-width: 4; c-basic-offset: 4; -*-
+
+   audio.c for the Openbox window manager
+
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   See the COPYING file for a copy of the GNU General Public License.
+*/
+
+#include "audio.h"
+
+#ifdef USE_AUDIO
+
+#include <string.h>
+#include <pulse/pulseaudio.h>
+#include <pulse/glib-mainloop.h>
+
+#define KINDS     2
+#define RETRY_S   2     /* between one try to reach the server and the next */
+#define SETTLE_MS 150   /* after its answer, the server may still tell the old
+                           level for a moment */
+#define DEFAULT_MS 500  /* before asking which device it did make the default */
+
+typedef struct {
+    ObAudioDevice d;     /* first: audio_nth() gives this */
+    pa_cvolume    volume;
+} Device;
+
+/* What was asked for the default device and the server has not settled on */
+typedef struct {
+    gchar    *name;      /* of the device, or NULL */
+    gint      volume;    /* -1: nothing was asked */
+    gint      muted;
+    gboolean  send_volume, send_muted;
+    guint     ops;       /* requests with no answer yet */
+    guint     gen;       /* answers to an older one are not for this */
+    guint     settle_id;
+} Want;
+
+static struct {
+    void             (*changed)(void);
+    pa_glib_mainloop *loop;
+    pa_context       *ctx;
+    guint             retry_id, default_id;
+    GPtrArray        *devices[KINDS];    /* NULL before they are known */
+    GPtrArray        *reading[KINDS];    /* a list on its way */
+    gboolean          again[KINDS];      /* it is old already */
+    gchar            *chosen[KINDS];
+    gboolean          server_known;
+    Want              want[KINDS];
+} A;
+
+static void read_devices(ObAudioKind kind);
+static void read_server(void);
+
+static void device_free(gpointer data)
+{
+    Device *d = data;
+    g_free(d->d.name);
+    g_free(d->d.label);
+    g_slice_free(Device, d);
+}
+
+static void changed(void)
+{
+    if (A.changed) A.changed();
+}
+
+static Device *find_device(ObAudioKind kind, const gchar *name)
+{
+    guint i;
+
+    for (i = 0; name && A.devices[kind] && i < A.devices[kind]->len; ++i) {
+        Device *d = g_ptr_array_index(A.devices[kind], i);
+        if (!strcmp(d->d.name, name)) return d;
+    }
+    return NULL;
+}
+
+/* ---- what is asked of the server ------------------------------------------ */
+
+static void want_clear(Want *w)
+{
+    if (w->settle_id) g_source_remove(w->settle_id);
+    g_free(w->name);
+    w->name = NULL;
+    w->volume = w->muted = -1;
+    w->send_volume = w->send_muted = FALSE;
+    w->ops = w->settle_id = 0;
+    ++w->gen;
+}
+
+/* The device as it was asked to be */
+static void want_apply(ObAudioKind kind)
+{
+    const Want *w = &A.want[kind];
+    Device *d = find_device(kind, w->name);
+
+    if (!d) return;
+    if (w->volume >= 0) d->d.volume = w->volume;
+    if (w->muted >= 0) d->d.muted = w->muted;
+}
+
+static gboolean settled(gpointer data)
+{
+    const ObAudioKind kind = GPOINTER_TO_INT(data);
+
+    A.want[kind].settle_id = 0;
+    want_clear(&A.want[kind]);
+    read_devices(kind);
+    return FALSE;
+}
+
+static void want_send(ObAudioKind kind);
+
+static void want_done(pa_context *c, int success, void *data)
+{
+    const ObAudioKind kind = GPOINTER_TO_UINT(data) & 1;
+    Want *w = &A.want[kind];
+
+    if (c != A.ctx || w->gen != GPOINTER_TO_UINT(data) >> 1 || !w->ops) return;
+    if (--w->ops) return;
+    if (w->send_volume || w->send_muted) want_send(kind);
+    else if (!w->settle_id)
+        w->settle_id = g_timeout_add(SETTLE_MS, settled, GINT_TO_POINTER(kind));
+}
+
+static void want_op(Want *w, pa_operation *o)
+{
+    if (!o) return;
+    ++w->ops;
+    pa_operation_unref(o);
+}
+
+/* One request at a time: a slider asks faster than a server answers, and only
+   the last level matters */
+static void want_send(ObAudioKind kind)
+{
+    Want *w = &A.want[kind];
+    Device *d = find_device(kind, w->name);
+    gpointer tag = GUINT_TO_POINTER((w->gen & (G_MAXUINT >> 1)) << 1 | kind);
+
+    if (w->ops) return;
+    if (d && w->send_volume && pa_cvolume_valid(&d->volume)) {
+        pa_cvolume v = d->volume;
+        pa_cvolume_scale(&v, ((guint64)PA_VOLUME_NORM * w->volume + 50) / 100);
+        want_op(w, kind == OB_AUDIO_OUTPUT ?
+                pa_context_set_sink_volume_by_name(A.ctx, w->name, &v,
+                                                   want_done, tag) :
+                pa_context_set_source_volume_by_name(A.ctx, w->name, &v,
+                                                     want_done, tag));
+    }
+    if (d && w->send_muted)
+        want_op(w, kind == OB_AUDIO_OUTPUT ?
+                pa_context_set_sink_mute_by_name(A.ctx, w->name, w->muted,
+                                                 want_done, tag) :
+                pa_context_set_source_mute_by_name(A.ctx, w->name, w->muted,
+                                                   want_done, tag));
+    w->send_volume = w->send_muted = FALSE;
+    /* it could not be asked: take what the server says */
+    if (!w->ops && !w->settle_id)
+        w->settle_id = g_timeout_add(SETTLE_MS, settled, GINT_TO_POINTER(kind));
+}
+
+/* What is wanted of the default device, to be filled in; NULL without one */
+static Want *want_begin(ObAudioKind kind)
+{
+    Want *w = &A.want[kind];
+
+    if (!audio_default(kind)) return NULL;
+    if (g_strcmp0(w->name, A.chosen[kind])) {
+        want_clear(w);
+        w->name = g_strdup(A.chosen[kind]);
+    }
+    if (w->settle_id) g_source_remove(w->settle_id);
+    w->settle_id = 0;
+    return w;
+}
+
+void audio_set_volume(ObAudioKind kind, gint percent)
+{
+    Want *w = want_begin(kind);
+
+    if (!w) return;
+    w->volume = MAX(0, percent);
+    w->send_volume = TRUE;
+    want_send(kind);
+    want_apply(kind);
+    changed();
+}
+
+void audio_toggle_mute(ObAudioKind kind)
+{
+    Want *w = want_begin(kind);
+
+    if (!w) return;
+    w->muted = !audio_default(kind)->muted;
+    w->send_muted = TRUE;
+    want_send(kind);
+    want_apply(kind);
+    changed();
+}
+
+static gboolean default_settled(gpointer data)
+{
+    A.default_id = 0;
+    read_server();
+    return FALSE;
+}
+
+void audio_set_default(ObAudioKind kind, guint n)
+{
+    const ObAudioDevice *d = audio_nth(kind, n);
+    pa_operation *o;
+
+    if (!d || !g_strcmp0(d->name, A.chosen[kind])) return;
+    o = kind == OB_AUDIO_OUTPUT ?
+        pa_context_set_default_sink(A.ctx, d->name, NULL, NULL) :
+        pa_context_set_default_source(A.ctx, d->name, NULL, NULL);
+    if (!o) return;
+    pa_operation_unref(o);
+    g_free(A.chosen[kind]);
+    A.chosen[kind] = g_strdup(d->name);
+    if (A.default_id) g_source_remove(A.default_id);
+    A.default_id = g_timeout_add(DEFAULT_MS, default_settled, NULL);
+    changed();
+}
+
+/* ---- what the server says ------------------------------------------------- */
+
+static void got_device(ObAudioKind kind, const char *name, const char *label,
+                       const pa_cvolume *volume, int muted)
+{
+    Device *d;
+
+    if (!A.reading[kind] || !name) return;
+    d = g_slice_new0(Device);
+    d->d.name = g_strdup(name);
+    d->d.label = g_utf8_make_valid(label && *label ? label : name, -1);
+    d->d.volume = ((guint64)pa_cvolume_max(volume) * 100 + PA_VOLUME_NORM / 2) /
+        PA_VOLUME_NORM;
+    d->d.muted = !!muted;
+    d->volume = *volume;
+    g_ptr_array_add(A.reading[kind], d);
+}
+
+static void got_all(ObAudioKind kind, gboolean failed)
+{
+    GPtrArray *list = A.reading[kind];
+
+    if (!list) return;
+    A.reading[kind] = NULL;
+    if (failed) {
+        g_ptr_array_free(list, TRUE);
+    } else {
+        if (A.devices[kind]) g_ptr_array_free(A.devices[kind], TRUE);
+        A.devices[kind] = list;
+        want_apply(kind);
+    }
+    if (A.again[kind]) read_devices(kind);
+    if (!failed) changed();
+}
+
+static void got_sink(pa_context *c, const pa_sink_info *i, int eol, void *data)
+{
+    if (c != A.ctx) return;
+    if (eol) got_all(OB_AUDIO_OUTPUT, eol < 0);
+    else got_device(OB_AUDIO_OUTPUT, i->name, i->description, &i->volume,
+                    i->mute);
+}
+
+static void got_source(pa_context *c, const pa_source_info *i, int eol,
+                       void *data)
+{
+    if (c != A.ctx) return;
+    if (eol) got_all(OB_AUDIO_INPUT, eol < 0);
+    /* what an output plays is no microphone */
+    else if (i->monitor_of_sink == PA_INVALID_INDEX)
+        got_device(OB_AUDIO_INPUT, i->name, i->description, &i->volume,
+                   i->mute);
+}
+
+static void read_devices(ObAudioKind kind)
+{
+    pa_operation *o;
+
+    if (!A.ctx || pa_context_get_state(A.ctx) != PA_CONTEXT_READY) return;
+    A.again[kind] = !!A.reading[kind];
+    if (A.reading[kind]) return;
+    A.reading[kind] = g_ptr_array_new_with_free_func(device_free);
+    o = kind == OB_AUDIO_OUTPUT ?
+        pa_context_get_sink_info_list(A.ctx, got_sink, NULL) :
+        pa_context_get_source_info_list(A.ctx, got_source, NULL);
+    if (o) {
+        pa_operation_unref(o);
+    } else {
+        g_ptr_array_free(A.reading[kind], TRUE);
+        A.reading[kind] = NULL;
+    }
+}
+
+static void got_server(pa_context *c, const pa_server_info *i, void *data)
+{
+    if (c != A.ctx || !i) return;
+    /* a device was just chosen: this may be from before it */
+    if (A.default_id) return;
+    g_free(A.chosen[OB_AUDIO_OUTPUT]);
+    g_free(A.chosen[OB_AUDIO_INPUT]);
+    A.chosen[OB_AUDIO_OUTPUT] = g_strdup(i->default_sink_name);
+    A.chosen[OB_AUDIO_INPUT] = g_strdup(i->default_source_name);
+    A.server_known = TRUE;
+    changed();
+}
+
+static void read_server(void)
+{
+    pa_operation *o;
+
+    if (!A.ctx || pa_context_get_state(A.ctx) != PA_CONTEXT_READY) return;
+    if ((o = pa_context_get_server_info(A.ctx, got_server, NULL)))
+        pa_operation_unref(o);
+}
+
+static void happened(pa_context *c, pa_subscription_event_type_t t,
+                     uint32_t index, void *data)
+{
+    if (c != A.ctx) return;
+    switch (t & PA_SUBSCRIPTION_EVENT_FACILITY_MASK) {
+    case PA_SUBSCRIPTION_EVENT_SINK:   read_devices(OB_AUDIO_OUTPUT); break;
+    case PA_SUBSCRIPTION_EVENT_SOURCE: read_devices(OB_AUDIO_INPUT); break;
+    case PA_SUBSCRIPTION_EVENT_SERVER: read_server(); break;
+    default: break;
+    }
+}
+
+/* ---- the connection ------------------------------------------------------- */
+
+static void forget(void)
+{
+    gint k;
+
+    if (A.default_id) g_source_remove(A.default_id);
+    A.default_id = 0;
+    for (k = 0; k < KINDS; ++k) {
+        if (A.devices[k]) g_ptr_array_free(A.devices[k], TRUE);
+        if (A.reading[k]) g_ptr_array_free(A.reading[k], TRUE);
+        A.devices[k] = A.reading[k] = NULL;
+        A.again[k] = FALSE;
+        g_free(A.chosen[k]);
+        A.chosen[k] = NULL;
+        want_clear(&A.want[k]);
+    }
+    A.server_known = FALSE;
+}
+
+static void drop_context(void)
+{
+    pa_context *c = A.ctx;
+
+    if (!c) return;
+    A.ctx = NULL;
+    pa_context_set_state_callback(c, NULL, NULL);
+    pa_context_set_subscribe_callback(c, NULL, NULL);
+    pa_context_disconnect(c);
+    pa_context_unref(c);
+}
+
+static gboolean reach(gpointer data);
+
+static void state_changed(pa_context *c, void *data)
+{
+    pa_operation *o;
+
+    if (c != A.ctx) return;
+    switch (pa_context_get_state(c)) {
+    case PA_CONTEXT_READY:
+        pa_context_set_subscribe_callback(c, happened, NULL);
+        if ((o = pa_context_subscribe(c, PA_SUBSCRIPTION_MASK_SINK |
+                                      PA_SUBSCRIPTION_MASK_SOURCE |
+                                      PA_SUBSCRIPTION_MASK_SERVER, NULL,
+                                      NULL)))
+            pa_operation_unref(o);
+        read_server();
+        read_devices(OB_AUDIO_OUTPUT);
+        read_devices(OB_AUDIO_INPUT);
+        break;
+    case PA_CONTEXT_FAILED:
+    case PA_CONTEXT_TERMINATED:
+        if (!A.retry_id) A.retry_id = g_timeout_add_seconds(RETRY_S, reach, NULL);
+        forget();
+        changed();
+        break;
+    default:
+        break;
+    }
+}
+
+static gboolean reach(gpointer data)
+{
+    /* with this one libpulse asks the X server, and waits for it: that may be
+       an Xwayland only this process can start */
+    gchar *ssh = g_strdup(g_getenv("SSH_CONNECTION"));
+
+    A.retry_id = 0;
+    drop_context();
+    if (ssh) g_unsetenv("SSH_CONNECTION");
+    A.ctx = pa_context_new(pa_glib_mainloop_get_api(A.loop), "Lumen");
+    if (ssh) g_setenv("SSH_CONNECTION", ssh, TRUE);
+    g_free(ssh);
+    if (!A.ctx) {
+        A.retry_id = g_timeout_add_seconds(RETRY_S, reach, NULL);
+    } else {
+        pa_context_set_state_callback(A.ctx, state_changed, NULL);
+        /* one that fails at once has told state_changed() */
+        pa_context_connect(A.ctx, NULL, PA_CONTEXT_NOAUTOSPAWN, NULL);
+    }
+    return FALSE;
+}
+
+void audio_startup(void (*func)(void))
+{
+    gint k;
+
+    if (A.loop) return;
+    A.changed = func;
+    for (k = 0; k < KINDS; ++k) want_clear(&A.want[k]);
+    A.loop = pa_glib_mainloop_new(NULL);
+    reach(NULL);
+}
+
+void audio_shutdown(void)
+{
+    if (!A.loop) return;
+    A.changed = NULL;
+    if (A.retry_id) g_source_remove(A.retry_id);
+    A.retry_id = 0;
+    drop_context();
+    forget();
+    pa_glib_mainloop_free(A.loop);
+    A.loop = NULL;
+}
+
+/* ---- the answers ---------------------------------------------------------- */
+
+gboolean audio_ready(void)
+{
+    return A.server_known && A.devices[0] && A.devices[1];
+}
+
+guint audio_count(ObAudioKind kind)
+{
+    return audio_ready() ? A.devices[kind]->len : 0;
+}
+
+const ObAudioDevice *audio_nth(ObAudioKind kind, guint n)
+{
+    return n < audio_count(kind) ?
+        &((Device*)g_ptr_array_index(A.devices[kind], n))->d : NULL;
+}
+
+gint audio_chosen(ObAudioKind kind)
+{
+    guint i;
+
+    for (i = 0; i < audio_count(kind); ++i)
+        if (!g_strcmp0(audio_nth(kind, i)->name, A.chosen[kind])) return i;
+    return -1;
+}
+
+const ObAudioDevice *audio_default(ObAudioKind kind)
+{
+    const gint n = audio_chosen(kind);
+    return n < 0 ? NULL : audio_nth(kind, n);
+}
+
+#else /* !USE_AUDIO */
+
+void audio_startup(void (*changed)(void)) { (void)changed; }
+void audio_shutdown(void) {}
+gboolean audio_ready(void) { return FALSE; }
+guint audio_count(ObAudioKind kind) { (void)kind; return 0; }
+const ObAudioDevice *audio_nth(ObAudioKind kind, guint n)
+{
+    (void)kind; (void)n;
+    return NULL;
+}
+gint audio_chosen(ObAudioKind kind) { (void)kind; return -1; }
+const ObAudioDevice *audio_default(ObAudioKind kind) { (void)kind; return NULL; }
+void audio_set_volume(ObAudioKind kind, gint percent) { (void)kind; (void)percent; }
+void audio_toggle_mute(ObAudioKind kind) { (void)kind; }
+void audio_set_default(ObAudioKind kind, guint n) { (void)kind; (void)n; }
+
+#endif

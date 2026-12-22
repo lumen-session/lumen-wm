@@ -226,6 +226,8 @@ typedef struct _ObShelfVolume {
     gchar *down;
     gchar *toggle;
     gchar *level;    /*!< prints the volume as a percentage, or "muted" */
+    gboolean fallback; /*!< not from rc.xml: only while no sound server
+                            answers (audio.h) */
 } ObShelfVolume;
 extern ObShelfVolume *config_shelf_volume;
 typedef struct _ObShelfPower {

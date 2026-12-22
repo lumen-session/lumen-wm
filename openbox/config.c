@@ -1186,6 +1186,7 @@ static void parse_shelf_system(xmlNodePtr node)
         v->down = g_strdup(SHELF_VOLUME_DOWN);
         v->toggle = g_strdup(SHELF_VOLUME_TOGGLE);
         v->level = g_strdup(SHELF_VOLUME_LEVEL);
+        v->fallback = TRUE;
         config_shelf_volume = v;
     }
     if ((n = obt_xml_find_node(node, "power"))) {

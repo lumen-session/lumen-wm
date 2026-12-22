@@ -15,6 +15,15 @@ better.
   Before them, the applications' status icons (StatusNotifierItem).
   With a network cable connected, its download and upload rates.
 
+  The volume comes from the sound server (PipeWire or PulseAudio, through
+  libpulse) and follows it at once: a copy of the glyph grows out of it when the
+  volume goes up, and falls into it when it goes down. The wheel steps 5 %, the
+  middle button mutes, and a click opens a panel with the level, the mute and
+  the default device of the output and of the microphone. A `<volume>` section
+  in `rc.xml` replaces all that with its commands and a plain menu; they also
+  serve, with `wpctl` or `pactl`, while no server answers or when Lumen is
+  built with `-Daudio=disabled`.
+
 Enable it in `rc.xml`:
 
 ```xml

@@ -17,6 +17,10 @@
 
 #include "shelf.h"
 #include "shelf_kitty.h"
+#include "audio.h"
+#include "volume-panel.h"
+#include "event.h"
+#include "grab.h"
 #include "openbox.h"
 #include "config.h"
 #include "client.h"
@@ -44,6 +48,7 @@
 #include <stdio.h>
 #include <glib/gstdio.h>
 #include <time.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 /* The measurements of the "Studio" desktop: 40px tiles 8px apart in islands
    of 16px radius, held 16px off the edge of the screen. */
@@ -79,6 +84,7 @@
 #define PULSE_US    2000000  /* then its mark fades in and out */
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
+#define ZOOM_MS     16       /* and of the volume's zoom */
 #define GUEST_US    5000000  /* then a missing desktop file is looked for anew */
 #define THUMB_W     224  /* a window's picture over its tile */
 #define THUMB_H     140
@@ -414,6 +420,14 @@ typedef struct {
     gint64    since;
 } Alert;
 
+/* What the volume's glyph tells */
+typedef struct {
+    gint     level;     /* -1 when it is not a number */
+    gboolean muted;
+    gchar   *text;      /* under the glyph, or NULL */
+    gchar   *device;    /* whose it is, when that is known */
+} Volume;
+
 /* What a command prints, kept and refreshed on a timer. */
 typedef struct {
     const gchar *command;
@@ -441,6 +455,11 @@ static struct {
     gint             wx, wy, ww, wh;
     gint             dock_x, dock_w, status_x, status_w, island_y;
     gint             marked_x, marked_w;
+    gdouble          volume_x;   /* the middle of the volume's column */
+    Volume           volume;     /* as last painted */
+    gboolean         volume_own; /* it was the sound server's */
+    gint64           zoom;       /* when it last went up or down, or 0 */
+    gint             zoom_dir;
     gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
@@ -716,17 +735,61 @@ static void glyph_arrow(cairo_t *cr, gdouble x, gdouble y, gboolean up,
     cairo_restore(cr);
 }
 
-static void glyph_volume(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
+/* A line across a glyph, with some air at its side: it is off */
+static void glyph_slash(cairo_t *cr)
 {
+    cairo_new_path(cr);
+    cairo_move_to(cr, 4, 2.5); cairo_line_to(cr, 22, 20.5);
+    cairo_save(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
+    cairo_set_line_width(cr, 3);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+    cairo_move_to(cr, 2.5, 3); cairo_line_to(cr, 21, 21.5);
+    cairo_stroke(cr);
+}
+
+/* A wave less when it is low, none at 0; a level of -1 is not known */
+static void glyph_volume(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
+                         gint level, gboolean muted)
+{
+    cairo_push_group(cr);
     glyph_begin(cr, x, y, ink);
     cairo_move_to(cr, 11, 4.7); cairo_line_to(cr, 6.5, 9); cairo_line_to(cr, 3, 9);
     cairo_line_to(cr, 3, 15); cairo_line_to(cr, 6.5, 15); cairo_line_to(cr, 11, 19.3);
     cairo_close_path(cr); cairo_stroke(cr);
-    cairo_new_path(cr); cairo_arc(cr, 11, 12, 6, -G_PI / 4, G_PI / 4);
-    cairo_stroke(cr);
-    cairo_new_path(cr); cairo_arc(cr, 11, 12, 10.5, -G_PI / 4, G_PI / 4);
-    cairo_stroke(cr);
+    if (level) {
+        cairo_new_path(cr); cairo_arc(cr, 11, 12, 6, -G_PI / 4, G_PI / 4);
+        cairo_stroke(cr);
+    }
+    if (level < 0 || level >= 50) {
+        cairo_new_path(cr); cairo_arc(cr, 11, 12, 10.5, -G_PI / 4, G_PI / 4);
+        cairo_stroke(cr);
+    }
+    if (muted) glyph_slash(cr);
     cairo_restore(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint(cr);
+}
+
+static void glyph_mic(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
+                      gboolean muted)
+{
+    cairo_push_group(cr);
+    glyph_begin(cr, x, y, ink);
+    rrect(cr, 9, 2, 6, 13, 3);
+    cairo_stroke(cr);
+    cairo_new_path(cr);
+    cairo_move_to(cr, 19, 10); cairo_line_to(cr, 19, 12);
+    cairo_arc(cr, 12, 12, 7, 0, G_PI);
+    cairo_line_to(cr, 5, 10);
+    cairo_stroke(cr);
+    cairo_move_to(cr, 12, 19); cairo_line_to(cr, 12, 22);
+    cairo_stroke(cr);
+    if (muted) glyph_slash(cr);
+    cairo_restore(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint(cr);
 }
 
 static void glyph_battery(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
@@ -1447,6 +1510,63 @@ static gchar *vol_text(void)
     return t;
 }
 
+/* The sound server's devices are what the volume is about: nothing in rc.xml
+   says otherwise, and the server answers */
+static gboolean own_volume(void)
+{
+    return config_shelf_volume && config_shelf_volume->fallback &&
+        audio_ready();
+}
+
+static void volume_clear(Volume *v)
+{
+    g_free(v->text);
+    g_free(v->device);
+    memset(v, 0, sizeof *v);
+    v->level = -1;
+}
+
+static Volume volume_now(void)
+{
+    Volume v = { -1, FALSE, NULL, NULL };
+
+    if (own_volume()) {
+        const ObAudioDevice *d = audio_default(OB_AUDIO_OUTPUT);
+        if (!d) return v;
+        v.level = d->volume;
+        v.muted = d->muted;
+        v.text = g_strdup_printf("%d%%", v.level);
+        v.device = g_strdup(d->name);
+    } else if ((v.text = vol_text())) {
+        if (g_ascii_isdigit(*v.text)) v.level = atoi(v.text);
+        v.muted = !strcmp(v.text, "muted");
+    }
+    return v;
+}
+
+/* Take what is to be painted now, and zoom when it is another level of the
+   same device */
+static void volume_follow(void)
+{
+    Volume v = volume_now(), *old = &S.volume;
+    gint dir = 0;
+
+    if (!g_strcmp0(v.device, old->device)) {
+        if (v.muted != old->muted)
+            dir = v.muted ? -1 : 1;
+        else if (v.level >= 0 && old->level >= 0)
+            dir = (v.level > old->level) - (v.level < old->level);
+        /* the first one read is no change */
+        if (!old->text) dir = 0;
+    }
+    if (dir) {
+        S.zoom = g_get_monotonic_time();
+        S.zoom_dir = dir;
+    }
+    volume_clear(old);
+    *old = v;
+}
+
 /* ---- what wants attention ------------------------------------------------- */
 
 /* The letters and digits of a name, in lower case: "Google Chrome",
@@ -2151,6 +2271,44 @@ static void draw_app(cairo_t *cr, const Tile *t, gdouble tx, gdouble ty,
     cairo_fill(cr);
 }
 
+/* The volume's column, with its middle at x */
+static void draw_volume(cairo_t *cr, const Volume *v, gdouble x,
+                        const Material *m)
+{
+    const gint y = S.island_y;
+
+    glyph_volume(cr, x - GLYPH / 2.0,
+                 v->text ? y + 13 : y + (ISLAND_H - GLYPH) / 2.0, m->ink,
+                 v->level, v->muted);
+    if (v->text)
+        centred_text(cr, v->text, 10, PANGO_WEIGHT_MEDIUM, x, y + 38, m->ink,
+                     v->muted ? 0.4 : 0.7);
+}
+
+/* The volume, and after it goes up or down a copy of it that grows or shrinks
+   as it fades. FALSE when nothing of it moves. */
+static gboolean draw_volume_frame(cairo_t *cr, gint64 now)
+{
+    const gdouble cy = S.island_y + ISLAND_H / 2.0;
+    gdouble scale, alpha;
+
+    draw_volume(cr, &S.volume, S.volume_x, S.m);
+    if (!S.zoom ||
+        !volume_zoom(now - S.zoom, S.zoom_dir, &scale, &alpha))
+    {
+        S.zoom = 0;
+        return FALSE;
+    }
+    cairo_push_group(cr);
+    cairo_translate(cr, S.volume_x, cy);
+    cairo_scale(cr, scale, scale);
+    cairo_translate(cr, -S.volume_x, -cy);
+    draw_volume(cr, &S.volume, S.volume_x, S.m);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, alpha);
+    return TRUE;
+}
+
 /* Not part of what paint() keeps */
 static gboolean moves(const Tile *t)
 {
@@ -2171,6 +2329,7 @@ static gboolean stale(void)
 
 static void paint(void);
 static void paint_frame(void);
+static void panel_follow(void);
 
 static gboolean anim_cb(gpointer data)
 {
@@ -2180,39 +2339,35 @@ static gboolean anim_cb(gpointer data)
     return FALSE;
 }
 
-/* Show what paint() drew, with the tiles that want attention as they are at
-   this moment, and come back for the next frame while there are any. */
+/* Show what paint() drew, with the volume and the tiles that want attention as
+   they are at this moment, and come back for the next frame while there are
+   any that move. */
 static void paint_frame(void)
 {
     const gint64 now = g_get_monotonic_time();
     cairo_surface_t *img;
     ObImage pic;
-    cairo_t *cr = NULL;
-    gboolean hops = FALSE;
-    guint i;
+    cairo_t *cr;
+    guint i, next = 0;
 
     if (!S.ready || !S.shown || !S.base) return;
-    img = cairo_surface_reference(S.base);
+    img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+                                     cairo_image_surface_get_width(S.base),
+                                     cairo_image_surface_get_height(S.base));
+    cr = cairo_create(img);
+    cairo_set_source_surface(cr, S.base, 0, 0);
+    cairo_paint(cr);
     for (i = 0; i < S.tiles->len; ++i) {
         const Tile *t = &g_array_index(S.tiles, Tile, i);
         if (!moves(t)) continue;
-        if (!cr) {
-            cairo_surface_destroy(img);
-            img = cairo_image_surface_create(
-                CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(S.base),
-                cairo_image_surface_get_height(S.base));
-            cr = cairo_create(img);
-            cairo_set_source_surface(cr, S.base, 0, 0);
-            cairo_paint(cr);
-        }
         draw_app(cr, t, t->x, S.island_y + PAD, S.m);
-        if (now - t->alert < HOPS * HOP_US || now < t->rest) hops = TRUE;
+        if (now - t->alert < HOPS * HOP_US || now < t->rest) next = HOP_MS;
+        else if (!next) next = PULSE_MS;
     }
-    if (cr) {
-        cairo_destroy(cr);
-        if (S.anim_id) g_source_remove(S.anim_id);
-        S.anim_id = g_timeout_add(hops ? HOP_MS : PULSE_MS, anim_cb, NULL);
-    }
+    if (draw_volume_frame(cr, now)) next = ZOOM_MS;
+    cairo_destroy(cr);
+    if (S.anim_id) g_source_remove(S.anim_id);
+    S.anim_id = next ? g_timeout_add(next, anim_cb, NULL) : 0;
 
     cairo_surface_flush(img);
     pic.data = (const guint32*)cairo_image_surface_get_data(img);
@@ -2241,6 +2396,7 @@ static void paint(void)
     if (stale()) place();
     y = S.island_y;
     update_art();
+    volume_follow();
 
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
     cr = cairo_create(img);
@@ -2329,7 +2485,7 @@ static void paint(void)
         gdouble gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
         gchar *bt = S.batt_pct >= 0 ?
                     g_strdup_printf("%d%%", S.batt_pct) : NULL;
-        gchar *nt = net_text(), *vt = vol_text();
+        gchar *nt = net_text();
         gdouble gy_text = y + 13, gy_bare = y + (ISLAND_H - GLYPH) / 2.0;
 
         cairo_rectangle(cr, dx, y + (ISLAND_H - DIVIDER_H) / 2.0, 1, DIVIDER_H);
@@ -2374,20 +2530,17 @@ static void paint(void)
                              y + 38, m->ink, 0.7);
             gx += cw;
         }
-        glyph_volume(cr, gx + (cw - GLYPH) / 2.0, vt ? gy_text : gy_bare,
-                     m->ink);
-        if (vt)
-            centred_text(cr, vt, 10, PANGO_WEIGHT_MEDIUM, gx + cw / 2.0, y + 38,
-                         m->ink, 0.7);
+        S.volume_x = gx + cw / 2.0;     /* paint_frame() draws it */
         gx += cw;
         glyph_power(cr, gx + (cw - GLYPH) / 2.0, gy_bare, m->ink);
-        g_free(bt); g_free(nt); g_free(vt);
+        g_free(bt); g_free(nt);
     }
     cairo_destroy(cr);
 
     if (S.base) cairo_surface_destroy(S.base);
     S.base = img;
     paint_frame();
+    panel_follow();
 }
 
 /* ---- window --------------------------------------------------------------- */
@@ -2521,11 +2674,16 @@ static gchar *signature(void)
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
                                shelf_kitty_sprite());
-    g_string_append_printf(g, "|m:%s|w:%s|n:%s|v:%s",
+    {
+        Volume v = volume_now();
+        g_string_append_printf(g, "|v:%s:%d:%s", v.text ? v.text : "",
+                               v.muted, v.device ? v.device : "");
+        volume_clear(&v);
+    }
+    g_string_append_printf(g, "|m:%s|w:%s|n:%s",
                            S.media.out ? S.media.out : "",
                            S.weather.out ? S.weather.out : "",
-                           S.net.out ? S.net.out : "",
-                           S.vol.out ? S.vol.out : "");
+                           S.net.out ? S.net.out : "");
     for (it = client_list; it; it = g_list_next(it)) {
         ObClient *c = it->data;
         if (!listed(c) && !c->mark) continue;
@@ -2535,6 +2693,8 @@ static gchar *signature(void)
     }
     return g_string_free(g, FALSE);
 }
+
+static void panel_close(void);
 
 static gboolean tick(gpointer data)
 {
@@ -2554,6 +2714,8 @@ static gboolean tick(gpointer data)
         ob_backend->canvas_show(S.win, FALSE);
         S.shown = FALSE;
         place_backs();
+        panel_close();
+        volume_clear(&S.volume);   /* what changes unseen does not zoom */
     } else if (!fs && !S.shown) {
         S.shown = TRUE;
         place();
@@ -2776,6 +2938,31 @@ static void kitty_changed(void)
     if (S.win) g_idle_add(kitty_changed_idle, NULL);
 }
 
+static void panel_update(void);
+
+static void volume_changed(void)
+{
+    const gboolean own = own_volume();
+
+    if (!S.win) return;
+    if (own != S.volume_own) {
+        /* what the command said is from before the server */
+        g_free(S.vol.out);
+        S.vol.out = NULL;
+        S.volume_own = own;
+        if (!own) refresh_feed(&S.vol);
+    }
+    tick(NULL);
+    panel_update();
+}
+
+/* the command, while no sound server answers */
+static gboolean volume_timer(gpointer data)
+{
+    if (!own_volume()) refresh_feed(&S.vol);
+    return TRUE;
+}
+
 static void start_feeds(void)
 {
     if (config_shelf_kitty) shelf_kitty_start(kitty_changed);
@@ -2797,8 +2984,10 @@ static void start_feeds(void)
         S.vol.command = config_shelf_volume->level;
         S.vol.interval = 3;
         refresh_feed(&S.vol);
-        S.vol.timer = g_timeout_add_seconds(S.vol.interval, feed_timer, &S.vol);
+        S.vol.timer = g_timeout_add_seconds(S.vol.interval, volume_timer, NULL);
     }
+    if (config_shelf_volume && config_shelf_volume->fallback)
+        audio_startup(volume_changed);
     if (config_shelf_weather) {
         S.has_weather = TRUE;
         S.weather.command = config_shelf_weather->command;
@@ -2812,6 +3001,8 @@ static void start_feeds(void)
 static void stop_feeds(void)
 {
     shelf_kitty_stop();
+    audio_shutdown();
+    volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
     if (S.net.timer) g_source_remove(S.net.timer);
@@ -2849,7 +3040,7 @@ static void menu_text(cairo_t *cr, const gchar *text, const RrFont *font,
 static gboolean refresh_status_later(gpointer data)
 {
     if (S.net.command) refresh_feed(&S.net);
-    if (S.vol.command) refresh_feed(&S.vol);
+    if (S.vol.command) volume_timer(NULL);
     return FALSE;
 }
 
@@ -3311,6 +3502,384 @@ static void preview_client_gone(ObClient *c, gpointer data)
     }
 }
 
+static gint hit(gint x, gint y);
+
+/* ---- the volume's panel --------------------------------------------------- */
+
+static struct {
+    ObWindowId win;        /* 0 when it isn't open */
+    Rect       area;       /* on the screen, without the shadow */
+    gint       margin;
+    VolumeRow  rows[VOLUME_ROWS_MAX];
+    gint       n;
+    gint       hover;      /* a row, or -1 */
+    gint       drag;       /* the kind whose slider is held, or -1 */
+    gchar     *drag_name;  /* and its device */
+    gboolean   settings;   /* there is a program for them */
+    guint      grab_id;
+    cairo_surface_t *back; /* the empty panel */
+} V = { .hover = -1, .drag = -1 };
+
+static cairo_surface_t *panel_back(gint ww, gint wh)
+{
+    const gint s = V.margin, w = V.area.width, h = V.area.height;
+    const Material *m = S.m;
+    cairo_t *cr;
+
+    if (V.back && cairo_image_surface_get_width(V.back) == ww &&
+        cairo_image_surface_get_height(V.back) == wh) return V.back;
+    if (V.back) cairo_surface_destroy(V.back);
+    V.back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(V.back);
+    if (s) {
+        shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
+        shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
+    } else {
+        set_rgb(cr, m->body, 1);
+        cairo_paint(cr);
+    }
+    rrect(cr, s, s, w, h, s ? ISLAND_R : 0);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+    rrect(cr, s + 0.5, s + 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
+    cairo_set_line_width(cr, 1);
+    set_rgb(cr, m->stroke, m->stroke_a);
+    cairo_stroke(cr);
+    cairo_destroy(cr);
+    return V.back;
+}
+
+static void panel_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
+{
+    const ObAudioDevice *d = audio_default(r->kind);
+    const gdouble cy = r->y + r->h / 2.0;
+    const gint level = d ? d->volume : 0;
+    const gboolean muted = d && d->muted;
+    const gdouble end = VOLUME_SLIDER_X +
+        VOLUME_SLIDER_W * MIN(level, 100) / 100.0;
+    gchar *t = d ? g_strdup_printf("%d%%", level) : g_strdup("-");
+
+    if (r->kind == OB_AUDIO_OUTPUT)
+        glyph_volume(cr, VOLUME_PANEL_PAD + 9, cy - GLYPH / 2.0, m->ink, level,
+                     muted);
+    else
+        glyph_mic(cr, VOLUME_PANEL_PAD + 9, cy - GLYPH / 2.0, m->ink, muted);
+    rrect(cr, VOLUME_SLIDER_X, cy - 2.5, VOLUME_SLIDER_W, 5, 2.5);
+    set_rgb(cr, m->ink, 0.2);
+    cairo_fill(cr);
+    if (end - VOLUME_SLIDER_X >= 5) {
+        rrect(cr, VOLUME_SLIDER_X, cy - 2.5, end - VOLUME_SLIDER_X, 5, 2.5);
+        set_rgb(cr, m->accent, muted ? 0.4 : 1);
+        cairo_fill(cr);
+    }
+    if (d) {
+        cairo_new_path(cr);
+        cairo_arc(cr, end, cy, V.drag == r->kind ? 8 : 7, 0, 2 * G_PI);
+        set_rgb(cr, muted ? m->body : m->accent, 1);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 2);
+        set_rgb(cr, muted ? m->ink : m->body, muted ? 0.5 : 1);
+        cairo_stroke(cr);
+    }
+    menu_text(cr, t, ob_rr_theme->menu_font, RR_JUSTIFY_RIGHT,
+              VOLUME_SLIDER_X + VOLUME_SLIDER_W + 10, r->y,
+              VOLUME_PANEL_W - VOLUME_PANEL_PAD - 8 - VOLUME_SLIDER_X -
+              VOLUME_SLIDER_W - 10, r->h, m->ink, muted ? 0.5 : 1);
+    g_free(t);
+}
+
+static void panel_paint(void)
+{
+    const gint ww = V.area.width + 2 * V.margin;
+    const gint wh = V.area.height + 2 * V.margin;
+    const gint x = VOLUME_PANEL_PAD, w = VOLUME_PANEL_W - 2 * VOLUME_PANEL_PAD;
+    const RrFont *font = ob_rr_theme->menu_font;
+    const Material *m = S.m;
+    cairo_surface_t *dst;
+    cairo_t *cr;
+    ObImage img;
+    gint i;
+
+    /* a level that was just set may have found the shelf under a fullscreen
+       window, which closes it */
+    if (!V.win) return;
+    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(dst);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    cairo_set_source_surface(cr, panel_back(ww, wh), 0, 0);
+    cairo_paint(cr);
+    cairo_translate(cr, V.margin, V.margin);
+
+    for (i = 0; i < V.n; ++i) {
+        const VolumeRow *r = &V.rows[i];
+        const gdouble cy = r->y + r->h / 2.0;
+
+        if (V.hover == i && V.drag < 0 && (r->type == VOLUME_ROW_DEVICE ||
+                                           r->type == VOLUME_ROW_SETTINGS)) {
+            rrect(cr, x, r->y, w, r->h, 8);
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill(cr);
+        }
+        switch (r->type) {
+        case VOLUME_ROW_TITLE:
+            menu_text(cr, r->kind == OB_AUDIO_OUTPUT ? _("Output") :
+                      _("Microphone"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 16, r->h, m->ink, 0.62);
+            break;
+        case VOLUME_ROW_SLIDER:
+            panel_slider(cr, r, m);
+            break;
+        case VOLUME_ROW_DEVICE: {
+            const ObAudioDevice *d = audio_nth(r->kind, r->n);
+            const gboolean chosen = audio_chosen(r->kind) == r->n;
+            if (!d) break;
+            cairo_new_path(cr);
+            cairo_arc(cr, x + 16, cy, 5.5, 0, 2 * G_PI);
+            cairo_set_line_width(cr, 1.5);
+            set_rgb(cr, chosen ? m->accent : m->ink, chosen ? 1 : 0.45);
+            cairo_stroke(cr);
+            if (chosen) {
+                cairo_arc(cr, x + 16, cy, 3, 0, 2 * G_PI);
+                cairo_fill(cr);
+            }
+            menu_text(cr, d->label, font, RR_JUSTIFY_LEFT, x + 32, r->y,
+                      w - 40, r->h, m->ink, 1);
+            break;
+        }
+        case VOLUME_ROW_NONE:
+            menu_text(cr, r->kind == OB_AUDIO_OUTPUT ? _("No outputs") :
+                      _("No microphones"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 16, r->h, m->ink, 0.62);
+            break;
+        case VOLUME_ROW_RULE:
+            cairo_rectangle(cr, x + 8, floor(cy), w - 16, 1);
+            set_rgb(cr, m->divider, m->divider_a);
+            cairo_fill(cr);
+            break;
+        case VOLUME_ROW_SETTINGS:
+            menu_text(cr, _("Sound settings..."), font, RR_JUSTIFY_LEFT, x + 8,
+                      r->y, w - 16, r->h, m->ink, 1);
+            break;
+        }
+    }
+    cairo_destroy(cr);
+    cairo_surface_flush(dst);
+    img.data = (const guint32*)cairo_image_surface_get_data(dst);
+    img.width = ww;
+    img.height = wh;
+    img.stride = cairo_image_surface_get_stride(dst);
+    ob_backend->canvas_present(V.win, &img, NULL);
+    cairo_surface_destroy(dst);
+    ob_backend->flush(FALSE);
+}
+
+/* Lay it out for the devices there are now, over the glyph */
+static void panel_place(void)
+{
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
+    const guint count[2] = { audio_count(OB_AUDIO_OUTPUT),
+                             audio_count(OB_AUDIO_INPUT) };
+    const gint chosen[2] = { audio_chosen(OB_AUDIO_OUTPUT),
+                             audio_chosen(OB_AUDIO_INPUT) };
+    const gint bottom = S.wy + S.island_y - MENU_GAP;
+    Rect r;
+
+    V.n = volume_rows(V.rows, count, chosen, V.settings, bottom - mon->y - 8,
+                      &V.area.height);
+    V.area.width = VOLUME_PANEL_W;
+    V.area.x = CLAMP(S.wx + (gint)S.volume_x - VOLUME_PANEL_W / 2, mon->x + 8,
+                     MAX(mon->x + 8, mon->x + mon->width - 8 - VOLUME_PANEL_W));
+    V.area.y = bottom - V.area.height;
+    if (V.hover >= V.n) V.hover = -1;
+    paint_place(V.win, V.area.x - V.margin, V.area.y - V.margin,
+                V.area.width + 2 * V.margin, V.area.height + 2 * V.margin);
+    RECT_SET(r, V.margin, V.margin, V.area.width, V.area.height);
+    ob_backend->canvas_set_input(V.win, &r, 1);
+}
+
+static void panel_close(void)
+{
+    gulong ignore;
+
+    if (!V.win) return;
+    if (V.grab_id) g_source_remove(V.grab_id);
+    V.grab_id = 0;
+    ungrab_pointer();
+    if (grab_on_keyboard()) ungrab_keyboard();
+    /* what was under it gets no focus for that */
+    ignore = event_start_ignore_all_enters();
+    ob_backend->canvas_free(V.win);
+    event_end_ignore_all_enters(ignore);
+    if (V.back) cairo_surface_destroy(V.back);
+    V.back = NULL;
+    g_free(V.drag_name);
+    V.drag_name = NULL;
+    V.win = 0;
+    V.hover = V.drag = -1;
+}
+
+static void panel_open(void)
+{
+    gchar *settings;
+
+    if (V.win || !S.shown || !own_volume() || event_input_second()) return;
+    preview_close();
+    menu_frame_hide_all();
+    /* as the menus: every click comes here, and the ones outside close it */
+    if (!grab_pointer(TRUE, FALSE, OB_CURSOR_POINTER)) return;
+    if (!grab_keyboard()) { ungrab_pointer(); return; }
+
+    settings = g_find_program_in_path("lumen-settings");
+    V.settings = !!settings;
+    g_free(settings);
+    V.win = (ObWindowId)ob_backend->canvas_new(
+        OB_CANVAS_POPUP, OB_SURFACE_NONE, OB_CANVAS_INPUT_POINTER |
+        OB_CANVAS_ALPHA);
+    V.margin = ob_backend->canvas_has_alpha(V.win) ? CARD_SHADOW : 0;
+    panel_place();
+    panel_paint();
+    ob_backend->canvas_show(V.win, TRUE);
+    ob_backend->flush(FALSE);
+}
+
+/* The devices, or what they say, are others */
+static void panel_update(void)
+{
+    if (!V.win) return;
+    if (!own_volume()) { panel_close(); return; }
+    panel_place();
+    panel_paint();
+}
+
+/* The glyph it is over, or its monitor, may be elsewhere now */
+static void panel_follow(void)
+{
+    const Rect was = V.area;
+
+    if (!V.win) return;
+    panel_place();
+    if (!RECT_EQUAL(was, V.area)) panel_paint();
+}
+
+static void step_volume(ObAudioKind kind, gint by)
+{
+    const ObAudioDevice *d = audio_default(kind);
+    gint to;
+
+    if (d && (to = volume_step(d->volume, by)) != d->volume)
+        audio_set_volume(kind, to);
+}
+
+static void slide_volume(gint root_x)
+{
+    const ObAudioDevice *d = audio_default(V.drag);
+    const gint to = volume_slider_value(root_x - V.area.x);
+
+    /* the device went away: another one is not to jump to this level */
+    if (!d || g_strcmp0(d->name, V.drag_name)) V.drag = -1;
+    else if (to != d->volume) audio_set_volume(V.drag, to);
+}
+
+/* The keys that leave the panel open: the volume's, the players' and the
+   brightness's */
+static gboolean sound_key(guint32 sym)
+{
+    switch (sym) {
+    case XKB_KEY_XF86AudioRaiseVolume:
+    case XKB_KEY_XF86AudioLowerVolume:
+    case XKB_KEY_XF86AudioMute:
+    case XKB_KEY_XF86AudioMicMute:
+    case XKB_KEY_XF86AudioPlay:
+    case XKB_KEY_XF86AudioPause:
+    case XKB_KEY_XF86AudioStop:
+    case XKB_KEY_XF86AudioNext:
+    case XKB_KEY_XF86AudioPrev:
+    case XKB_KEY_XF86MonBrightnessUp:
+    case XKB_KEY_XF86MonBrightnessDown:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+/* The command of a key takes the keyboard from the panel */
+static gboolean panel_grab_again(gpointer data)
+{
+    V.grab_id = 0;
+    if (!grab_on_keyboard() && !grab_keyboard()) panel_close();
+    return FALSE;
+}
+
+static void panel_press(const ObInputEvent *e, const VolumeRow *r)
+{
+    const gint x = e->root_x - V.area.x;
+
+    if (e->button == 4 || e->button == 5) {
+        const gint by = e->button == 4 ? 5 : -5;
+        if (r && r->type <= VOLUME_ROW_DEVICE) step_volume(r->kind, by);
+        else if (e->over == (guintptr)S.win && hit(e->x, e->y) == HIT_VOL)
+            step_volume(OB_AUDIO_OUTPUT, by);
+        return;
+    }
+    if (!RECT_CONTAINS(V.area, e->root_x, e->root_y)) {
+        panel_close();
+        return;
+    }
+    if (e->button != 1 || !r) return;
+    if (r->type == VOLUME_ROW_SLIDER) {
+        if (x < VOLUME_SLIDER_X - 10) {
+            audio_toggle_mute(r->kind);
+        } else if (audio_default(r->kind)) {
+            V.drag = r->kind;
+            g_free(V.drag_name);
+            V.drag_name = g_strdup(audio_default(r->kind)->name);
+            slide_volume(e->root_x);
+            panel_paint();
+        }
+    } else if (r->type == VOLUME_ROW_DEVICE) {
+        audio_set_default(r->kind, r->n);
+    } else if (r->type == VOLUME_ROW_SETTINGS) {
+        panel_close();
+        launch("lumen-settings sound");
+    }
+}
+
+/* FALSE when it is for others too */
+static gboolean panel_input(const ObInputEvent *e)
+{
+    const VolumeRow *r = !RECT_CONTAINS(V.area, e->root_x, e->root_y) ? NULL :
+        volume_row_at(V.rows, V.n, e->root_y - V.area.y);
+    gint hover;
+
+    switch (e->type) {
+    case OB_INPUT_MOTION:
+        if (V.drag >= 0) { slide_volume(e->root_x); return TRUE; }
+        hover = r ? r - V.rows : -1;
+        if (hover != V.hover) { V.hover = hover; panel_paint(); }
+        return TRUE;
+    case OB_INPUT_BUTTON_PRESS:
+        panel_press(e, r);
+        return TRUE;
+    case OB_INPUT_BUTTON_RELEASE:
+        if (e->button == 1 && V.drag >= 0) { V.drag = -1; panel_paint(); }
+        return TRUE;
+    case OB_INPUT_KEY_PRESS:
+        if (e->keysym == XKB_KEY_Escape) { panel_close(); return TRUE; }
+        if (e->key_mod) return TRUE;
+        /* any other may start what needs the pointer and the keyboard */
+        if (!sound_key(e->keysym)) panel_close();
+        else if (!V.grab_id)
+            V.grab_id = g_idle_add(panel_grab_again, NULL);
+        return FALSE;
+    case OB_INPUT_LEAVE:
+    case OB_INPUT_ENTER:
+        return e->over == (guintptr)V.win;
+    default:
+        return FALSE;
+    }
+}
+
 static const Material *chosen_material(void)
 {
     const Material *m;
@@ -3339,6 +3908,7 @@ void shelf_startup(gboolean reconfig)
 {
     memset(&S, 0, sizeof S);
     S.hover = -1;
+    S.volume.level = -1;
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     if (!config_shelf_enabled) {
         tray_shutdown();
@@ -3392,6 +3962,7 @@ void shelf_shutdown(gboolean reconfig)
        would have to register once more */
     if (!reconfig) { tray_shutdown(); notify_shutdown(); }
     preview_close();
+    panel_close();
     if (P.clients) g_ptr_array_free(P.clients, TRUE);
     memset(&P, 0, sizeof P);
     client_remove_destroy_notify(preview_client_gone);
@@ -4240,6 +4811,7 @@ gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;
 
+    if (V.win && panel_input(e)) return TRUE;
     if (P.win && e->over == (guintptr)P.win) {
         preview_input(e);
         return TRUE;
@@ -4313,10 +4885,15 @@ gboolean shelf_input(const ObInputEvent *e)
                 const gchar *cmd = b == 2 ? config_shelf_volume->toggle :
                                    b == 4 ? config_shelf_volume->up :
                                    b == 5 ? config_shelf_volume->down : NULL;
-                if (cmd) {
+                if (own_volume()) {
+                    if (b == 1 || b == 3) panel_open();
+                    else if (b == 2) audio_toggle_mute(OB_AUDIO_OUTPUT);
+                    else if (b == 4) step_volume(OB_AUDIO_OUTPUT, 5);
+                    else if (b == 5) step_volume(OB_AUDIO_OUTPUT, -5);
+                } else if (cmd) {
                     launch(cmd);
                     g_timeout_add(200, refresh_status_later, NULL);
-                } else if (b == 1)
+                } else if (b == 1 || b == 3)
                     show_status_menu(h, e->root_x,
                                      S.wy + S.island_y - MENU_GAP);
             } else if (b == 1) {
