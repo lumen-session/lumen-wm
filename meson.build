@@ -353,6 +353,8 @@ executable('lumen-wm',
   'openbox/volume-panel.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
+  'openbox/alarms.c',
+  'openbox/calendar-panel.c',
   'openbox/compose.c',
   'openbox/network.c',
   'openbox/network-panel.c',
@@ -438,6 +440,12 @@ executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
            c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests
            dependencies: gio)
 
+executable('alarms-client', 'tests/shelf/alarms-client.c', 'openbox/alarms.c',
+           'openbox/calendar-panel.c',
+           include_directories: include_directories('.', 'openbox'),
+           c_args: ['-DALARMS_TEST_CLOCK=test_clock', '-DRING_SECS=3',
+                    '-DRETRY_SECS=1'],       # for its tests
+           dependencies: [glib, gio])
 executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
            'openbox/sysbus.c',
            'openbox/network-panel.c', 'openbox/panel-common.c',
@@ -472,6 +480,10 @@ test('bluetooth-panel', executable('bluetooth-panel',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 
+test('calendar-panel', executable('calendar-panel',
+  'tests/shelf/calendar-panel.c', 'openbox/calendar-panel.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: glib))
 test('network-panel', executable('network-panel',
   'tests/shelf/network-panel.c', 'openbox/network-panel.c',
   'openbox/panel-common.c',
