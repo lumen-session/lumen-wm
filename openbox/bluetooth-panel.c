@@ -139,6 +139,7 @@ const gchar *bt_error_text(const gchar *error, const gchar *message)
         { "refused",             N_("The device refused") },
         { "abort-by-remote",     N_("The device refused") },
         { "terminated-by-peer",  N_("The device refused") },
+        { "rfkill",              N_("Blocked: airplane mode or a switch") },
         { "busy",                N_("Busy: try again") }
     }, named[] = {
         { "AuthenticationFailed",    N_("The code was not right") },
