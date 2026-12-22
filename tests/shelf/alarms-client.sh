@@ -170,9 +170,16 @@ silent; ok $? "in silence"
 clear_; both 20:10; until_ noted "[There]"; o snooze There; until_ says "There 20:10 Every day on snoozed]"; until_ noted close; ok $? "and from the other"
 o off There; until_ says "There 20:10 Every day off"
 do_ set Here 20:20 0x7f 0 Here; until_ osays "Here 20:20"; clear_; kill -STOP $CL; o now $((3 * 86400 + $(at 20:20))); o off none; until_ osays ringing; until_ test -s "$WORK/played"; ok $? "alone, the one that nobody sees sounds"
-kill -CONT $CL; o stop Here; until_ says "Here 20:20 Every day on]"
+o stop Here; until_ osays "Here 20:20 Every day on]"; kill -CONT $CL
+# both at once
+for i in $(seq 20); do do_ set 0 10:00 0x7f 0 a$i; o set 0 10:00 0x7f 0 b$i; done
+all() { local i; for i in $(seq 20); do "$1" "[a$i 10:00" && "$1" "[b$i 10:00" || return 1; done; }
+until_ all says && until_ all osays; ok $? "what both set at the same time is all there"
+for i in $(seq 20); do do_ del b$i; o del a$i; done
+until_ eval '! says "10:00" && ! osays "10:00"'; ok $? "and what both take away is all gone"
 do_ set Here 20:30 0x7f 0 Here; until_ osays "Here 20:30"; clear_; both 20:30; until_ noted "[Here]"; do_ die; wait $CL; : >"$WORK/played"; until_ test -s "$WORK/played"; ok $? "when who rings it dies the other goes on"
-o stop Here; until_ osays "Here 20:30 Every day on]"; o quit; wait $OT; exec 6>&-
+o stop Here; until_ osays "Here 20:30 Every day on]"
+o quit; wait $OT; exec 6>&-
 client $((3 * 86400 + $(at 21:00)))
 
 # the file
