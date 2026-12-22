@@ -342,6 +342,7 @@ executable('lumen-wm',
   'openbox/dock.c',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
+  'openbox/volume-panel.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -428,6 +429,11 @@ test('obt', obt_unittests)
 
 test('snap-geometry', executable('snap-geometry',
   'tests/snap/geometry.c', 'openbox/snap-geometry.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
+test('volume-panel', executable('volume-panel',
+  'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 
