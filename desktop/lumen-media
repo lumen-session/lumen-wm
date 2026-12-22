@@ -34,7 +34,19 @@ elif mkdir "$file.part" 2>/dev/null; then
         file://*) path=${url#file://}
             printf -v path '%b' "${path//%/\\x}"
             head -c 10M -- "$path" >"$file.part/a" ;;
-        esac && convert "$file.part/a[0]" -resize 96x96^ -gravity center -extent 96x96 "png:$file.part/b" &&
+        esac
+        # the address is whoever plays it: only these pictures, told by their
+        # first bytes and named to ImageMagick, so it guesses no other format
+        case $(head -c 12 "$file.part/a" 2>/dev/null | od -An -tx1 | tr -d ' \n') in
+        89504e470d0a1a0a*) format=png ;;
+        ffd8ff*) format=jpeg ;;
+        474946383[79]61*) format=gif ;;
+        52494646????????57454250) format=webp ;;
+        *) format= ;;
+        esac
+        [ -n "$format" ] &&
+            convert -limit memory 128MiB -limit map 256MiB -limit disk 0 \
+                "$format:$file.part/a[0]" -resize 96x96^ -gravity center -extent 96x96 "png:$file.part/b" &&
             mv "$file.part/b" "$file"
         rm -rf "$file.part"
         # the last hundred are enough

@@ -38,6 +38,8 @@
 #include <cairo.h>
 #include <pango/pangocairo.h>
 #include <math.h>
+#include <signal.h>
+#include <unistd.h>
 #include <string.h>
 #include <stdio.h>
 #include <glib/gstdio.h>
@@ -2640,14 +2642,21 @@ static void unload_pin_icons(void)
 
 /* ---- the commands behind the islands -------------------------------------- */
 
+/* a script still running after this is stopped, and asked again */
+#define FEED_TIMEOUT_S 20
+
 typedef struct {
     Feed    *feed;
     GString *buf;
+    GPid     pid;
+    guint    watch, timeout;
 } Run;
 
 static void feed_done(Feed *f, GString *buf)
 {
-    gchar *out = g_strdup(buf->str);
+    /* one odd network name must not lose the whole list */
+    gchar *out = f == &S.net ? g_utf8_make_valid(buf->str, -1) :
+        g_strdup(buf->str);
     if (!g_utf8_validate(out, -1, NULL)) *out = 0;
     g_strstrip(out);
     if (g_strcmp0(f->out, out)) {
@@ -2657,6 +2666,36 @@ static void feed_done(Feed *f, GString *buf)
         g_free(out);
     }
     f->running = FALSE;
+}
+
+/* S is zeroed when the shelf shuts down: the feed is then not ours */
+static gboolean run_is_ours(const Run *r)
+{
+    return S.win && (r->feed == &S.media || r->feed == &S.weather ||
+                     r->feed == &S.net || r->feed == &S.vol);
+}
+
+static void run_free(Run *r)
+{
+    g_spawn_close_pid(r->pid);
+    g_string_free(r->buf, TRUE);
+    g_slice_free(Run, r);
+}
+
+static gboolean run_hung(gpointer data)
+{
+    Run *r = data;
+
+    kill(-r->pid, SIGKILL); /* its whole group: the shell and what it runs */
+    g_source_remove(r->watch); /* which closes the pipe */
+    if (run_is_ours(r)) r->feed->running = FALSE;
+    run_free(r);
+    return FALSE;
+}
+
+static void run_child_setup(gpointer data)
+{
+    setpgid(0, 0);
 }
 
 static gboolean run_read(GIOChannel *ch, GIOCondition cond, gpointer data)
@@ -2672,7 +2711,7 @@ static gboolean run_read(GIOChannel *ch, GIOCondition cond, gpointer data)
                                                NULL);
         if (st == G_IO_STATUS_NORMAL) {
             g_string_append_len(r->buf, chunk, got);
-            if (r->buf->len > 4096) { eof = TRUE; break; }
+            if (r->buf->len > 65536) { eof = TRUE; break; }
         } else {
             if (st == G_IO_STATUS_EOF || st == G_IO_STATUS_ERROR) eof = TRUE;
             break;
@@ -2680,13 +2719,11 @@ static gboolean run_read(GIOChannel *ch, GIOCondition cond, gpointer data)
     }
     if (!eof) return TRUE;
 
-    /* S is zeroed when the shelf shuts down: the feed is then not ours */
-    if (S.win && (r->feed == &S.media || r->feed == &S.weather ||
-                  r->feed == &S.net || r->feed == &S.vol))
+    if (run_is_ours(r))
         feed_done(r->feed, r->buf);
-    g_string_free(r->buf, TRUE);
     g_io_channel_shutdown(ch, FALSE, NULL);
-    g_slice_free(Run, r);
+    g_source_remove(r->timeout);
+    run_free(r);
     return FALSE;
 }
 
@@ -2697,21 +2734,27 @@ static gboolean refresh_feed(Feed *f)
     gchar *argv[] = { "/bin/sh", "-c", (gchar*)f->command, NULL };
     gint out;
     GIOChannel *ch;
+    GPid pid;
     Run *r;
 
     if (f->running || !f->command) return TRUE;
-    if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL,
-                                  NULL, NULL, NULL, NULL, &out, NULL, NULL))
+    if (!g_spawn_async_with_pipes(NULL, argv, NULL,
+                                  G_SPAWN_STDERR_TO_DEV_NULL |
+                                  G_SPAWN_DO_NOT_REAP_CHILD,
+                                  run_child_setup, NULL, &pid, NULL, &out,
+                                  NULL, NULL))
         return TRUE;
     f->running = TRUE;
     r = g_slice_new0(Run);
     r->feed = f;
     r->buf = g_string_new(NULL);
+    r->pid = pid;
     ch = g_io_channel_unix_new(out);
     g_io_channel_set_close_on_unref(ch, TRUE);
     g_io_channel_set_encoding(ch, NULL, NULL);
     g_io_channel_set_flags(ch, G_IO_FLAG_NONBLOCK, NULL);
-    g_io_add_watch(ch, G_IO_IN | G_IO_HUP | G_IO_ERR, run_read, r);
+    r->watch = g_io_add_watch(ch, G_IO_IN | G_IO_HUP | G_IO_ERR, run_read, r);
+    r->timeout = g_timeout_add_seconds(FEED_TIMEOUT_S, run_hung, r);
     g_io_channel_unref(ch);
     return TRUE;
 }
@@ -3964,15 +4007,13 @@ static gchar *replace_all(const gchar *s, const gchar *what, const gchar *with)
 /* "in-use:name" lines; a ':' in the name is escaped with a backslash */
 static void network_menu(void)
 {
-    gchar *argv[] = { "/bin/sh", "-c", config_shelf_network->list, NULL };
-    gchar *out = NULL, **lines;
+    gchar **lines;
     GHashTable *seen = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
                                              NULL);
     gint i, n = 0;
 
-    g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
-                 &out, NULL, NULL, NULL);
-    lines = g_strsplit(out ? out : "", "\n", -1);
+    /* what was last read: asking now could take seconds */
+    lines = g_strsplit(S.net.out ? S.net.out : "", "\n", -1);
     for (i = 0; lines[i] && n < 20; ++i) {
         gchar *colon = strchr(lines[i], ':');
         gboolean active;
@@ -4041,9 +4082,9 @@ static void network_menu(void)
         g_string_free(name, TRUE);
         ++n;
     }
-    if (!n) sys_menu_info("No networks found");
+    if (!n) sys_menu_info(S.net.out ? "No networks found" :
+                          "Looking for networks...");
     g_strfreev(lines);
-    g_free(out);
     g_hash_table_destroy(seen);
 }
 
@@ -4053,15 +4094,10 @@ static void volume_menu(void)
     ObShelfVolume *v = config_shelf_volume;
 
     if (v->level) {
-        gchar *argv[] = { "/bin/sh", "-c", v->level, NULL };
-        gchar *out = NULL, *l;
-        g_spawn_sync(NULL, argv, NULL, G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL,
-                     &out, NULL, NULL, NULL);
-        if (out) g_strstrip(out);
-        l = g_strdup_printf("Volume %s", out && *out ? out : "unknown");
+        gchar *l = g_strdup_printf("Volume %s", S.vol.out && *S.vol.out ?
+                                   S.vol.out : "unknown");
         sys_menu_info(l);
         g_free(l);
-        g_free(out);
     }
     if (v->up) sys_menu_add("Louder", v->up, TRUE);
     if (v->down) sys_menu_add("Quieter", v->down, TRUE);
@@ -4125,6 +4161,8 @@ static void show_status_menu(gint h, gint rx, gint ry)
         return;
     }
     show_menu(SHELF_MENU_NAME, rx, ry, NULL);
+    /* read them again for the next time */
+    refresh_status_later(NULL);
 }
 
 static void show_tile_menu(Tile *t, gint rx, gint ry)

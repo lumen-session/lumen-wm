@@ -87,6 +87,9 @@ Rules:
   External panels (waybar and similar) work through layer-shell on Wayland.
 - **Decorations**: server side on both. On Wayland, `xdg-decoration` asks clients not to draw their own, and the
   ones that insist go undecorated (`OB_BACKEND_CAP_DECOR_HINTS`).
+- **Sandboxed clients** (X11 has no counterpart): those a sandbox connects through `wp_security_context_v1` don't
+  see screencopy, virtual keyboard and pointer, layer-shell or foreign-toplevel (`privileged_globals` in
+  `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't separated from each other.
 
 ## How to get there
 
