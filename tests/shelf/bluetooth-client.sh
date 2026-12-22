@@ -112,6 +112,7 @@ new Board show:1234; until_ says "ask=show:Board:001234:0:ours"; ok $? "a number
 tell typed Board 3; until_ says "ask=show:Board:001234:3"; ok $? "with how much was typed"
 tell set Board typed=1; until_ says "[Board paired connected"; until_ quiet ask=; ok $? "it goes when it is done"
 new Board2 show:99; until_ says ask=show:Board2; do_ reject; until_ asked "CancelPairing Board2"; until_ quiet ask=; ok $? "or when it is given up"
+until_ says "[Board2 new -1 ]"; ok $? "and the device is as it was"
 new Easy authorize; until_ says "[Easy paired connected"; ok $? "what was asked for here isn't asked again"
 new Gone confirm:5; until_ says ask=confirm:Gone; tell del Gone; until_ quiet ask=; ok $? "the device goes with its question"
 new Off confirm:5; until_ says ask=confirm:Off; tell cancel; until_ quiet ask=; ok $? "BlueZ takes it back"
@@ -130,7 +131,7 @@ tell ask Guest service; until_ says ask=service:Guest; ok $? "a device that isn'
 do_ yes; until_ asked "agent AuthorizeService ok "; ok $? "and is"
 do_ use Zeta; sleep 0.3; do_ use Zeta; until_ says "[Zeta paired connected"; tell ask Zeta service
 until_ times 2 "agent AuthorizeService ok "; quiet ask=; ok $? "one that was connected from here needs no question"
-tell ask Guest confirm:3; until_ says ask=confirm:Guest; sleep 3.5; quiet ask=; ok $? "nobody answers: the question doesn't stay for ever"
+tell ask Guest confirm:3; until_ says ask=confirm:Guest; until_ quiet ask=; ok $? "nobody answers: the question doesn't stay for ever"
 
 # what may go wrong
 tell set Zeta connected=0 connect=link:br-connection-profile-unavailable; sleep 0.2; do_ use Zeta; sleep 0.6

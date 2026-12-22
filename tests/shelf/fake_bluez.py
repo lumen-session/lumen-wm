@@ -288,6 +288,8 @@ def call(bus, sender, path, iface, method, params, inv, *_):
             done(True, None)
         else:
             d["finish"] = done
+            if how.startswith("show"):
+                d["waiting"] = inv      # for CancelPairing
             ask_agent(sender, d, how, done)
         return
     inv.return_value(None)
@@ -349,6 +351,7 @@ def line(text):
         d = W.devices[name]
         p = parse(w[2:])
         if p.pop("typed", None):
+            d.pop("waiting", None)
             d["finish"](True, None)
         update(d, **p)
     elif w[0] == "del":
