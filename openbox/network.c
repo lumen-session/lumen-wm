@@ -297,8 +297,11 @@ static gchar *current(const Dev *d, GPtrArray *nets)
     p = path ? g_hash_table_lookup(N.profiles, path) : NULL;
     if (!p || !p->hex) return NULL;
     key = net_key_of(p->hex, p->security);
-    if (!net_find(nets, key)) net_add(nets, key, p->name, p->hex, p->security,
-                                      d);
+    if (!net_find(nets, key)) {
+        const Net *was = net_find(N.nets, key);
+        net_add(nets, key, p->name, p->hex, p->security, d)->n.strength =
+            was ? was->n.strength : 0;
+    }
     return key;
 }
 

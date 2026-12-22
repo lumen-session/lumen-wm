@@ -81,6 +81,8 @@ asked "Activate Home Home2"; ok $? "to the access point with the best signal"
 tell set Home2 strength=66; until_ says "[Home 66"; ok $? "its signal is that of the one in use"
 tell set Home strength=99; sleep 0.3; says "[Home 66"; ok $? "even if there is a better one"
 tell roam; sleep 0.3; says "connected=Home "; ok $? "still connected between two access points"
+tell del Home2; tell del Home; sleep 0.4; says "[Home 99 password saved connected]"; ok $? "even when none of them is heard, with the last signal"
+tell ap Home id=Home2 sec=psk strength=66 password=homepass; tell ap Home sec=psk strength=99 password=homepass; sleep 0.3
 do_ use Home; until_ says "connected=- "; ok $? "using it again disconnects it"
 asked Disconnect; ok $? "so that it doesn't come back by itself"
 says "[Home 99 password saved]"; ok $? "and it is still there"
