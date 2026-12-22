@@ -9,7 +9,7 @@ better.
 - **Dock island**: an applications tile (opens `root-menu`), a rule, then one
   40 px tile per window. Left click activates or minimises, right click opens
   the client menu. A bar under the tile marks the focused window.
-- **Status island**: time, date, and wifi, volume and power glyphs. Wifi, volume
+- **Status island**: time, date, and wifi, Bluetooth, volume and power glyphs. Wifi, volume
   and battery show a percentage by default (`nmcli`, `wpctl`, sysfs). Without a
   wireless card the wifi glyph is left out, unless `<network>` has a `<list>`.
   Before them, the applications' status icons (StatusNotifierItem).
@@ -23,6 +23,16 @@ better.
   in `rc.xml` replaces all that with its commands and a plain menu; they also
   serve, with `wpctl` or `pactl`, while no server answers or when Lumen is
   built with `-Daudio=disabled`.
+
+  Bluetooth shows on a machine with an adapter, straight from BlueZ: no other
+  program is needed. The glyph is crossed out when it is off, has a dot while a
+  device is connected, and zooms when one comes or goes. A click opens a panel
+  with the switch and the devices: a click on one connects or disconnects it, and
+  *Look for devices* lists the new ones, to pair them. The codes are confirmed or
+  typed right there; closing the panel refuses them. When a device asks to pair on
+  its own the glyph beats, and a click shows what it asks. Forgetting a device is
+  in `lumen-settings bluetooth`; sending files is not done.
+  `<bluetooth>no</bluetooth>` hides it all.
 
 Enable it in `rc.xml`:
 

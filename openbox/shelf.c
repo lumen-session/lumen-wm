@@ -19,6 +19,8 @@
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
+#include "bluetooth.h"
+#include "bluetooth-panel.h"
 #include "event.h"
 #include "grab.h"
 #include "openbox.h"
@@ -85,6 +87,7 @@
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
 #define ZOOM_MS     16       /* and of the volume's zoom */
+#define BEAT_US     1200000  /* between the zooms of what waits for a click */
 #define GUEST_US    5000000  /* then a missing desktop file is looked for anew */
 #define THUMB_W     224  /* a window's picture over its tile */
 #define THUMB_H     140
@@ -113,6 +116,7 @@
 #define HIT_POWER   (-92)
 #define HIT_BATT    (-93)
 #define HIT_LAN     (-94)
+#define HIT_BT      (-95)
 #define HIT_PREV    (-100)
 #define HIT_TRAY    (-200)   /* the first icon; the nth is HIT_TRAY - n */
 #define HIT_TOGGLE  (-101)
@@ -460,6 +464,11 @@ static struct {
     gboolean         volume_own; /* it was the sound server's */
     gint64           zoom;       /* when it last went up or down, or 0 */
     gint             zoom_dir;
+    gboolean         show_bt;    /* there is an adapter */
+    gdouble          bt_x;       /* the middle of its column */
+    guint            bt_n;       /* the connected devices, as last painted */
+    gint64           bt_zoom;    /* when one came or went, or 0 */
+    gint             bt_dir;
     gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
@@ -790,6 +799,28 @@ static void glyph_mic(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint(cr);
+}
+
+/* on: 0 it is off, 1 on, 2 with something connected */
+static void glyph_bluetooth(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
+                            Rgb accent, gint on)
+{
+    cairo_push_group(cr);
+    glyph_begin(cr, x, y, ink);
+    cairo_move_to(cr, 7, 7); cairo_line_to(cr, 17, 17);
+    cairo_line_to(cr, 12, 22); cairo_line_to(cr, 12, 2);
+    cairo_line_to(cr, 17, 7); cairo_line_to(cr, 7, 17);
+    cairo_stroke(cr);
+    if (!on) glyph_slash(cr);
+    if (on > 1) {
+        cairo_new_path(cr);
+        cairo_arc(cr, 21, 12, 3, 0, 2 * G_PI);
+        set_rgb(cr, accent, 1);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, on ? 1 : 0.5);
 }
 
 static void glyph_battery(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
@@ -1806,11 +1837,12 @@ static void layout(void)
     battery_poll();
     net_poll();
     lan_poll();
+    S.show_bt = config_shelf_bluetooth && bluetooth_present();
     S.tray_n = config_shelf_tray ? tray_count() : 0;
     S.clock_w = clock_width();
     S.status_w = 2 * PAD + S.clock_w + DIVIDER_W + tray_w() + battery_w() +
         lan_w() +
-        (S.show_net ? 3 : 2) * col_w();
+        (2 + !!S.show_net + !!S.show_bt) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.marked_w) row_w += ISLAND_GAP + S.marked_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
@@ -2309,6 +2341,56 @@ static gboolean draw_volume_frame(cairo_t *cr, gint64 now)
     return TRUE;
 }
 
+/* A device came or went since the last time */
+static void bt_follow(void)
+{
+    const guint n = bluetooth_connected();
+
+    if (S.show_bt && n != S.bt_n) {
+        S.bt_zoom = g_get_monotonic_time();
+        S.bt_dir = n > S.bt_n ? 1 : -1;
+    }
+    S.bt_n = n;
+}
+
+static gboolean bt_waits(void);
+
+static void draw_bt(cairo_t *cr)
+{
+    glyph_bluetooth(cr, S.bt_x - GLYPH / 2.0,
+                    S.island_y + (ISLAND_H - GLYPH) / 2.0, S.m->ink,
+                    S.m->accent, bluetooth_powered() ? 1 + !!S.bt_n : 0);
+}
+
+/* The same for Bluetooth, which also beats while a device waits for an answer.
+   When to draw it again, in ms, or 0. */
+static guint draw_bt_frame(cairo_t *cr, gint64 now)
+{
+    const gdouble cy = S.island_y + ISLAND_H / 2.0;
+    const gboolean waits = bt_waits();
+    gdouble scale, alpha;
+
+    if (!S.show_bt) return 0;
+    draw_bt(cr);
+    if (waits && now - S.bt_zoom >= BEAT_US) {
+        S.bt_zoom = now;
+        S.bt_dir = 1;
+    }
+    if (!S.bt_zoom || !volume_zoom(now - S.bt_zoom, S.bt_dir, &scale, &alpha))
+    {
+        if (!waits) S.bt_zoom = 0;
+        return waits ? PULSE_MS : 0;
+    }
+    cairo_push_group(cr);
+    cairo_translate(cr, S.bt_x, cy);
+    cairo_scale(cr, scale, scale);
+    cairo_translate(cr, -S.bt_x, -cy);
+    draw_bt(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, alpha);
+    return ZOOM_MS;
+}
+
 /* Not part of what paint() keeps */
 static gboolean moves(const Tile *t)
 {
@@ -2348,7 +2430,7 @@ static void paint_frame(void)
     cairo_surface_t *img;
     ObImage pic;
     cairo_t *cr;
-    guint i, next = 0;
+    guint i, next = 0, bt;
 
     if (!S.ready || !S.shown || !S.base) return;
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
@@ -2365,6 +2447,8 @@ static void paint_frame(void)
         else if (!next) next = PULSE_MS;
     }
     if (draw_volume_frame(cr, now)) next = ZOOM_MS;
+    bt = draw_bt_frame(cr, now);
+    if (bt && (!next || bt < next)) next = bt;
     cairo_destroy(cr);
     if (S.anim_id) g_source_remove(S.anim_id);
     S.anim_id = next ? g_timeout_add(next, anim_cb, NULL) : 0;
@@ -2397,6 +2481,7 @@ static void paint(void)
     y = S.island_y;
     update_art();
     volume_follow();
+    bt_follow();
 
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
     cr = cairo_create(img);
@@ -2530,7 +2615,9 @@ static void paint(void)
                              y + 38, m->ink, 0.7);
             gx += cw;
         }
-        S.volume_x = gx + cw / 2.0;     /* paint_frame() draws it */
+        /* paint_frame() draws both */
+        if (S.show_bt) { S.bt_x = gx + cw / 2.0; gx += cw; }
+        S.volume_x = gx + cw / 2.0;
         gx += cw;
         glyph_power(cr, gx + (cw - GLYPH) / 2.0, gy_bare, m->ink);
         g_free(bt); g_free(nt);
@@ -2671,6 +2758,9 @@ static gchar *signature(void)
     lan_poll();
     if (S.lan)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
+    if (config_shelf_bluetooth && bluetooth_present())
+        g_string_append_printf(g, "|B:%d:%u:%d", bluetooth_powered(),
+                               bluetooth_connected(), !!bluetooth_question());
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
                                shelf_kitty_sprite());
@@ -2956,6 +3046,15 @@ static void volume_changed(void)
     volume_panel_update();
 }
 
+static void bt_panel_update(void);
+
+static void bt_changed(void)
+{
+    if (!S.win) return;
+    tick(NULL);
+    bt_panel_update();
+}
+
 /* the command, while no sound server answers */
 static gboolean volume_timer(gpointer data)
 {
@@ -2988,6 +3087,7 @@ static void start_feeds(void)
     }
     if (config_shelf_volume && config_shelf_volume->fallback)
         audio_startup(volume_changed);
+    if (config_shelf_bluetooth) bluetooth_startup(bt_changed);
     if (config_shelf_weather) {
         S.has_weather = TRUE;
         S.weather.command = config_shelf_weather->command;
@@ -3002,6 +3102,7 @@ static void stop_feeds(void)
 {
     shelf_kitty_stop();
     audio_shutdown();
+    bluetooth_shutdown();
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
@@ -3962,6 +4063,382 @@ static const PanelKind volume_panel = {
     NULL, volume_closed
 };
 
+/* ---- the Bluetooth panel -------------------------------------------------- */
+
+#define ANSWER_US   600000  /* a click sooner than this was for what was there */
+#define SWITCH_W    36
+#define SWITCH_H    20
+
+static struct {
+    BtRow      rows[BT_ROWS_MAX];
+    gint       n;
+    gboolean   settings;    /* there is a program for them */
+    gint       button;      /* the answer under the pointer: 0, 1 or -1 */
+    GString   *typed;
+    gint64     asked;       /* since when the question shows, or 0 */
+} T = { .button = -1 };
+
+static gboolean bt_types(const ObBtQuestion *q)
+{
+    return q && (q->kind == OB_BT_ASK_DIGITS || q->kind == OB_BT_ASK_PIN);
+}
+
+/* Which of the answers is at x */
+static gint bt_button_at(gint x)
+{
+    return bluetooth_question()->kind == OB_BT_ASK_SHOW ? 0 :
+        x >= BT_PANEL_W / 2;
+}
+
+static void bt_draw_switch(cairo_t *cr, const Material *m, gdouble cy)
+{
+    const gboolean on = bluetooth_powered() != bluetooth_switching();
+    const gdouble x = BT_PANEL_W - BT_PANEL_PAD - 8 - SWITCH_W;
+    const gdouble r = SWITCH_H / 2.0;
+
+    rrect(cr, x, cy - r, SWITCH_W, SWITCH_H, r);
+    set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.25);
+    cairo_fill(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, on ? x + SWITCH_W - r : x + r, cy, r - 3, 0, 2 * G_PI);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+}
+
+/* A smaller line of text, that says why something failed */
+static void bt_draw_small(cairo_t *cr, const gchar *str, const Material *m,
+                          gdouble x, gdouble cy, gdouble w)
+{
+    PangoLayout *l = text(cr, str, 11, PANGO_WEIGHT_NORMAL);
+    PangoRectangle r;
+
+    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_set_width(l, (gint)(w * PANGO_SCALE));
+    pango_layout_get_pixel_extents(l, NULL, &r);
+    set_rgb(cr, m->ink, 0.62);
+    cairo_move_to(cr, x, cy - r.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    g_object_unref(l);
+}
+
+static void bt_draw_device(cairo_t *cr, const BtRow *r, gboolean hover,
+                           const Material *m)
+{
+    const ObBtDevice *d = bluetooth_nth(r->n);
+    const RrFont *font = ob_rr_theme->menu_font;
+    const gint x = BT_PANEL_PAD + 8, right = BT_PANEL_W - BT_PANEL_PAD - 8;
+    const gint state_w = 104, level_w = 44;
+    gdouble name_h = r->h;
+    const gchar *state;
+    gint w = right - x - state_w - 8;
+
+    if (!d) return;
+    state = d->busy == OB_BT_CONNECTING ? _("Connecting...") :
+        d->busy == OB_BT_DISCONNECTING ? _("Disconnecting...") :
+        d->busy == OB_BT_PAIRING ? _("Pairing...") :
+        d->connected ? hover ? _("Disconnect") : _("Connected") :
+        d->paired ? _("Connect") : _("Pair");
+    menu_text(cr, state, font, RR_JUSTIFY_RIGHT, right - state_w, r->y,
+              state_w, r->h, d->connected && !d->busy ? m->accent : m->ink,
+              d->connected || hover ? 1 : 0.62);
+    if (d->battery >= 0) {
+        gchar *t = g_strdup_printf("%d%%", d->battery);
+        w -= level_w;
+        menu_text(cr, t, font, RR_JUSTIFY_RIGHT, x + w, r->y, level_w, r->h,
+                  m->ink, 0.62);
+        g_free(t);
+    }
+    if (d->error) {
+        name_h = 20;
+        bt_draw_small(cr, _(d->error), m, x, r->y + 25, right - x - state_w);
+    }
+    menu_text(cr, d->label, font, RR_JUSTIFY_LEFT, x, r->y, w, name_h, m->ink,
+              1);
+}
+
+static void bt_draw_code(cairo_t *cr, const BtRow *r, const ObBtQuestion *q,
+                         const Material *m)
+{
+    const gdouble cx = BT_PANEL_W / 2.0, cy = r->y + r->h / 2.0;
+    const gboolean types = bt_types(q);
+    const gchar *code = types ? T.typed->str : q->code;
+    PangoLayout *l = text(cr, *code ? code : " ", 26, PANGO_WEIGHT_SEMIBOLD);
+    PangoRectangle p;
+
+    pango_layout_get_pixel_extents(l, NULL, &p);
+    if (types) {
+        rrect(cr, BT_PANEL_PAD + 20.5, r->y + 4.5,
+              BT_PANEL_W - 2 * BT_PANEL_PAD - 41, r->h - 9, 8);
+        cairo_set_line_width(cr, 1);
+        set_rgb(cr, m->accent, 1);
+        cairo_stroke(cr);
+        cairo_rectangle(cr, *code ? floor(cx + p.width / 2.0) + 2 : floor(cx),
+                        cy - 13, 1.5, 26);
+        set_rgb(cr, m->ink, 1);
+        cairo_fill(cr);
+        if (!*code) { g_object_unref(l); return; }
+    }
+    set_rgb(cr, m->ink, 1);
+    cairo_move_to(cr, cx - p.width / 2.0, cy - p.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    /* what was typed on the device already */
+    if (q->entered && q->entered <= strlen(code)) {
+        PangoRectangle upto;
+        pango_layout_index_to_pos(l, q->entered, &upto);
+        cairo_rectangle(cr, cx - p.width / 2.0, cy + p.height / 2.0 - 2,
+                        q->entered == strlen(code) ? p.width :
+                        upto.x / (gdouble)PANGO_SCALE, 2);
+        set_rgb(cr, m->accent, 1);
+        cairo_fill(cr);
+    }
+    g_object_unref(l);
+}
+
+static void bt_draw_buttons(cairo_t *cr, const BtRow *r,
+                            const ObBtQuestion *q, const Material *m)
+{
+    const gdouble gap = 8, w = BT_PANEL_W - 2 * BT_PANEL_PAD - 16;
+    const gint n = q->kind == OB_BT_ASK_SHOW ? 1 : 2;
+    const gdouble bw = (w - gap * (n - 1)) / n;
+    gint i;
+
+    for (i = 0; i < n; ++i) {
+        const gdouble x = BT_PANEL_PAD + 8 + i * (bw + gap);
+        const gboolean ready = !i || !bt_types(q) ||
+            bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS);
+        rrect(cr, x, r->y + 6, bw, r->h - 12, 8);
+        if (i) set_rgb(cr, m->accent, ready ? 1 : 0.35);
+        else set_rgb(cr, m->ink, 0.12);
+        cairo_fill_preserve(cr);
+        if (T.button == i) {
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill_preserve(cr);
+        }
+        cairo_new_path(cr);
+        menu_text(cr, i ? _("Pair") : _("Cancel"), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_CENTER, x, r->y + 6, bw, r->h - 12,
+                  i ? m->body : m->ink, 1);
+    }
+}
+
+static void bt_draw(cairo_t *cr, const Material *m)
+{
+    const gint x = BT_PANEL_PAD, w = BT_PANEL_W - 2 * BT_PANEL_PAD;
+    const RrFont *font = ob_rr_theme->menu_font;
+    const ObBtQuestion *q = bluetooth_question();
+    gint i;
+
+    for (i = 0; i < T.n; ++i) {
+        const BtRow *r = &T.rows[i];
+        const gboolean hover = PN.hover == i;
+
+        if (hover && (r->type == BT_ROW_DEVICE || r->type == BT_ROW_SETTINGS ||
+                      (r->type == BT_ROW_SEARCH && !bluetooth_searching()))) {
+            rrect(cr, x, r->y, w, r->h, 8);
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill(cr);
+        }
+        switch (r->type) {
+        case BT_ROW_POWER:
+            menu_text(cr, "Bluetooth", font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      90, r->h, m->ink, 1);
+            if (bluetooth_error())
+                bt_draw_small(cr, _(bluetooth_error()), m, x + 98,
+                              r->y + r->h / 2.0, w - 106 - SWITCH_W - 8);
+            bt_draw_switch(cr, m, r->y + r->h / 2.0);
+            break;
+        case BT_ROW_DEVICE:
+            bt_draw_device(cr, r, hover, m);
+            break;
+        case BT_ROW_NONE:
+            menu_text(cr, _("No devices"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 16, r->h, m->ink, 0.62);
+            break;
+        case BT_ROW_RULE:
+            cairo_rectangle(cr, x + 8, floor(r->y + r->h / 2.0), w - 16, 1);
+            set_rgb(cr, m->divider, m->divider_a);
+            cairo_fill(cr);
+            break;
+        case BT_ROW_SEARCH:
+            menu_text(cr, bluetooth_searching() ? _("Looking for devices...") :
+                      _("Look for devices"), font, RR_JUSTIFY_LEFT, x + 8,
+                      r->y, w - 16, r->h, m->ink,
+                      bluetooth_searching() ? 0.62 : 1);
+            break;
+        case BT_ROW_SETTINGS:
+            menu_text(cr, _("Bluetooth settings..."), font, RR_JUSTIFY_LEFT,
+                      x + 8, r->y, w - 16, r->h, m->ink, 1);
+            break;
+        case BT_ROW_NAME:
+            if (q) menu_text(cr, q->label, font, RR_JUSTIFY_CENTER, x + 8,
+                             r->y, w - 16, r->h, m->ink, 1);
+            break;
+        case BT_ROW_ASK:
+            if (q) menu_text(cr,
+                             q->kind == OB_BT_ASK_CONFIRM ?
+                             _("Does it show this code?") :
+                             q->kind == OB_BT_ASK_ALLOW ?
+                             _("It wants to pair with this computer") :
+                             q->kind == OB_BT_ASK_DIGITS ?
+                             _("Type the number it shows") :
+                             q->kind == OB_BT_ASK_PIN ?
+                             _("Type its code, often 0000") :
+                             _("Type this on it, then Enter"), font,
+                             RR_JUSTIFY_CENTER, x + 4, r->y, w - 8, r->h,
+                             m->ink, 0.62);
+            break;
+        case BT_ROW_CODE:
+            if (q) bt_draw_code(cr, r, q, m);
+            break;
+        case BT_ROW_BUTTONS:
+            if (q) bt_draw_buttons(cr, r, q, m);
+            break;
+        }
+    }
+}
+
+static gboolean bt_available(void)
+{
+    return config_shelf_bluetooth && bluetooth_present();
+}
+
+static gdouble bt_anchor(void)
+{
+    return S.bt_x;
+}
+
+static void bt_opening(void)
+{
+    gchar *settings = g_find_program_in_path("lumen-settings");
+
+    T.settings = !!settings;
+    g_free(settings);
+    T.typed = g_string_new(NULL);
+    T.asked = 0;
+    T.button = -1;
+}
+
+static void bt_layout(gint max_h, gint *w, gint *h)
+{
+    const ObBtQuestion *q = bluetooth_question();
+    const BtView v = { bluetooth_powered(), T.settings, !!q,
+                       q && q->kind != OB_BT_ASK_ALLOW, TRUE,
+                       bluetooth_count() };
+
+    if (q && !T.asked) {
+        g_string_truncate(T.typed, 0);
+        T.asked = g_get_monotonic_time();
+        T.button = -1;
+    } else if (!q) T.asked = 0;
+    T.n = bt_rows(T.rows, &v, max_h, h);
+    *w = BT_PANEL_W;
+    if (PN.hover >= T.n) PN.hover = -1;
+}
+
+static gint bt_at(gint y)
+{
+    const BtRow *r = bt_row_at(T.rows, T.n, y);
+
+    return r ? r - T.rows : -1;
+}
+
+static void bt_yes(void)
+{
+    const ObBtQuestion *q = bluetooth_question();
+
+    if (!bt_types(q)) bluetooth_answer("");
+    else if (bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS))
+        bluetooth_answer(T.typed->str);
+}
+
+static void bt_press(const ObInputEvent *e, gint row)
+{
+    const BtRow *r = &T.rows[row];
+    const ObBtDevice *d;
+
+    switch (r->type) {
+    case BT_ROW_POWER:
+        if (e->root_x - PN.area.x >= BT_PANEL_W - BT_PANEL_PAD - 16 - SWITCH_W)
+            bluetooth_set_powered(!bluetooth_powered());
+        break;
+    case BT_ROW_DEVICE:
+        if ((d = bluetooth_nth(r->n))) bluetooth_use(d->path);
+        break;
+    case BT_ROW_SEARCH:
+        bluetooth_search();
+        break;
+    case BT_ROW_SETTINGS:
+        panel_close();
+        launch("lumen-settings bluetooth");
+        break;
+    case BT_ROW_BUTTONS:
+        /* it may have come up under a click that was for something else */
+        if (!bluetooth_question() ||
+            g_get_monotonic_time() - T.asked < ANSWER_US) break;
+        if (bt_button_at(e->root_x - PN.area.x)) bt_yes();
+        else bluetooth_answer(NULL);
+        break;
+    default:
+        break;
+    }
+}
+
+static gboolean bt_motion(const ObInputEvent *e)
+{
+    const gint row = RECT_CONTAINS(PN.area, e->root_x, e->root_y) ?
+        bt_at(e->root_y - PN.area.y) : -1;
+    const gint button = bluetooth_question() && row >= 0 &&
+        T.rows[row].type == BT_ROW_BUTTONS ?
+        bt_button_at(e->root_x - PN.area.x) : -1;
+
+    if (button == T.button) return FALSE;
+    T.button = button;
+    PN.hover = row;
+    panel_paint();
+    return TRUE;
+}
+
+static gboolean bt_key(const ObInputEvent *e)
+{
+    const ObBtQuestion *q = bluetooth_question();
+
+    if (!q || e->keysym == XKB_KEY_Escape || sound_key(e->keysym))
+        return FALSE;
+    if (e->keysym == XKB_KEY_Return || e->keysym == XKB_KEY_KP_Enter) {
+        /* who asks on its own is let in by a click only: the key may have been
+           for a window */
+        if (q->ours && q->kind != OB_BT_ASK_SHOW) bt_yes();
+    } else if (bt_types(q) &&
+               bt_code_key(T.typed, q->kind == OB_BT_ASK_DIGITS, e->text,
+                           e->keysym == XKB_KEY_BackSpace))
+        panel_paint();
+    return TRUE;    /* a key by mistake doesn't end the pairing */
+}
+
+static void bt_closed(void)
+{
+    if (bluetooth_question()) bluetooth_answer(NULL);
+    bluetooth_search_end();
+    if (T.typed) g_string_free(T.typed, TRUE);
+    T.typed = NULL;
+}
+
+static const PanelKind bt_panel = {
+    bt_available, bt_anchor, bt_opening, bt_layout, bt_at, bt_draw, NULL,
+    bt_press, bt_motion, NULL, bt_key, bt_closed
+};
+
+static void bt_panel_update(void)
+{
+    panel_update(&bt_panel);
+}
+
+/* A question that waits for the panel to be opened */
+static gboolean bt_waits(void)
+{
+    return bluetooth_question() && !(PN.win && PN.kind == &bt_panel);
+}
+
 static void volume_panel_update(void)
 {
     panel_update(&volume_panel);
@@ -4109,9 +4586,14 @@ static gint hit(gint x, gint y)
             if (x >= gx && x < gx + lan_w()) return HIT_LAN;
             gx += lan_w();
         }
-        for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw)
+        for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw) {
+            if (i == 1 && S.show_bt) {
+                if (x >= gx && x < gx + cw) return HIT_BT;
+                gx += cw;
+            }
             if (x >= gx && x < gx + cw)
                 return HIT_NET - i;
+        }
     }
     if (y < S.island_y + PAD || y >= S.island_y + PAD + TILE) return -1;
     if (x >= S.dock_x + PAD && x < S.dock_x + PAD + TILE) return 0;
@@ -4966,6 +5448,8 @@ gboolean shelf_input(const ObInputEvent *e)
         } else if (h == 0 && (e->button == 1 || e->button == 3)) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
+        } else if (h == HIT_BT) {
+            if (e->button == 1 || e->button == 3) panel_open(&bt_panel);
         } else if (h <= HIT_NET && h >= HIT_LAN) {
             guint b = e->button;
             if (h == HIT_VOL && config_shelf_volume) {

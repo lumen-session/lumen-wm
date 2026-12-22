@@ -6,6 +6,8 @@
 #
 # Needs Xvfb, xterm, xdotool, bwrap and ImageMagick.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export DISPLAY=${DISP:-:94}

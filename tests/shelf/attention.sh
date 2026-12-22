@@ -11,6 +11,8 @@
 # Needs Xvfb,
 # dbus-run-session, gdbus, xterm, xdotool and ImageMagick.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 if [ -z "${SHELF_TEST_BUS:-}" ]; then
     exec env SHELF_TEST_BUS=1 dbus-run-session -- "$0" "$@"
 fi

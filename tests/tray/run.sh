@@ -9,6 +9,8 @@
 # tray-item binary (default: build/tray-item, from `meson setup build`).
 # Needs Xvfb, dbus-run-session, xdotool and ImageMagick.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 if [ -z "${TRAY_TEST_BUS:-}" ]; then
     exec env TRAY_TEST_BUS=1 dbus-run-session -- "$0" "$@"
 fi

@@ -241,6 +241,8 @@ extern GSList *config_shelf_power;
 extern gboolean config_shelf_battery;
 /*! Show the applications' status icons */
 extern gboolean config_shelf_tray;
+/*! Show Bluetooth, when the machine has an adapter */
+extern gboolean config_shelf_bluetooth;
 /*! Show Kitty's island (<kitty><enabled>); off unless asked */
 extern gboolean config_shelf_kitty;
 /*! Show the wired network's speed while a cable is connected */

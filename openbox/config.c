@@ -106,6 +106,7 @@ gboolean        config_shelf_battery;
 gboolean        config_shelf_kitty;
 gboolean        config_shelf_lan;
 gboolean        config_shelf_tray;
+gboolean        config_shelf_bluetooth;
 gchar          *config_shelf_lan_dir;
 gint            config_shelf_menu_radius;
 gint            config_shelf_menu_padding;
@@ -1062,6 +1063,7 @@ static void free_shelf_system(void)
     config_shelf_kitty = FALSE;
     config_shelf_lan = FALSE;
     config_shelf_tray = FALSE;
+    config_shelf_bluetooth = FALSE;
     g_free(config_shelf_lan_dir);
     config_shelf_lan_dir = NULL;
     config_shelf_menu_radius = 0;
@@ -1215,6 +1217,10 @@ static void parse_shelf_system(xmlNodePtr node)
         config_shelf_tray = obt_xml_node_bool(n);
     else
         config_shelf_tray = config_shelf_enabled;
+    if ((n = obt_xml_find_node(node, "bluetooth")))
+        config_shelf_bluetooth = obt_xml_node_bool(n);
+    else
+        config_shelf_bluetooth = config_shelf_enabled;
     config_shelf_kitty = FALSE;
     if ((n = obt_xml_find_node(node, "kitty")) &&
         (n = obt_xml_find_node(n->children, "enabled")))
