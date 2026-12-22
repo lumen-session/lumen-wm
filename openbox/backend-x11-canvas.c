@@ -612,6 +612,8 @@ gboolean x11_pixmap_argb(Pixmap pmap, Pixmap mask, gint *w, gint *h,
 
     if (!XGetGeometry(obt_display, pmap, &xr, &xx, &xy, &pw, &ph, &xb, &xd))
         return FALSE;
+    if (pw > OB_ICON_MAX || ph > OB_ICON_MAX)
+        return FALSE;
     if (mask) {
         if (!XGetGeometry(obt_display, mask, &xr, &xx, &xy, &mw, &mh, &xb,
                           &md))

@@ -785,7 +785,7 @@ static RrImagePic *icon_pic(RrImage *image, gint size)
     return best && best->width > 0 && best->height > 0 ? best : NULL;
 }
 
-/* The same as a premultiplied cairo surface */
+/* The same as a premultiplied cairo surface; NULL when cairo can't hold it */
 static cairo_surface_t *icon_surface(RrImage *image, gint size)
 {
     RrImagePic *best = icon_pic(image, size);
@@ -796,6 +796,10 @@ static cairo_surface_t *icon_surface(RrImage *image, gint size)
     if (!best) return NULL;
     s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                    best->width, best->height);
+    if (cairo_surface_status(s) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(s);
+        return NULL;
+    }
     dst = (guint32*)cairo_image_surface_get_data(s);
     n = best->width * best->height;
     cairo_surface_flush(s);
@@ -844,7 +848,10 @@ static cairo_surface_t *icon_scaled(RrImage *image, gint size, gint from,
     if (g_hash_table_size(S.icons) >= ICONS_KEPT)
         g_hash_table_remove_all(S.icons);
 
-    src = icon_surface(image, from);
+    if (!(src = icon_surface(image, from))) {
+        g_free(key);
+        return NULL;
+    }
     kx = (gdouble)size / pic->width;
     ky = (gdouble)size / pic->height;
     if (!stretch) kx = ky = MIN(kx, ky);
@@ -3437,6 +3444,12 @@ static ObMenu *shelf_menu;
 static ObShelfPin *menu_pin;     /* the tile the menu was opened on */
 static ObClient   *menu_client;
 
+/* the menu stays up when its window closes: forget the window then */
+static void menu_client_gone(ObClient *c, gpointer data)
+{
+    if (menu_client == c) menu_client = NULL;
+}
+
 /* One pin per line: name|icon|command|class. '|' and newlines can not be
    part of a field. */
 static void clean_field(GString *g, const gchar *f)
@@ -3477,8 +3490,9 @@ static void pins_changed(void)
     S.sig = NULL;   /* repaint on the next tick */
 }
 
-/* The window's command line, to start it again: every argument, quoted. The
-   first one alone when the line is long or the process is gone. */
+/* The window's command line, to start it again: every argument, quoted, the
+   first ones alone when the line is long. NULL when the process can't say:
+   what a window calls itself is never run. */
 static gchar *client_command(const ObClient *c, gchar **exe)
 {
     gchar *path = g_strdup_printf("/proc/%d/cmdline", (gint)c->pid);
@@ -3502,12 +3516,7 @@ static gchar *client_command(const ObClient *c, gchar **exe)
     }
     g_free(data);
     g_free(path);
-    if (!cmd) {
-        gchar *low = g_ascii_strdown(c->class ? c->class : c->name, -1);
-        *exe = g_strdup(low);
-        return low;
-    }
-    return g_string_free(cmd, FALSE);
+    return cmd ? g_string_free(cmd, FALSE) : NULL;
 }
 
 /* How well a desktop file's name fits a window: as a whole, or the last part
@@ -3580,7 +3589,7 @@ static gchar *desktop_command(const ObClient *c)
     return best;
 }
 
-/* What starts the tile's application once more */
+/* What starts the tile's application once more, or NULL */
 static gchar *tile_command(const Tile *t)
 {
     const Guest *g;
@@ -3608,6 +3617,11 @@ static void pin_client(ObClient *c)
     if (!g && (cmd = desktop_command(c))) {
         g_free(p->command);
         p->command = cmd;
+    }
+    if (!p->command) {
+        g_free(exe);
+        g_slice_free(ObShelfPin, p);
+        return;
     }
     p->wmclass = g_strdup(g || !c->class ? c->name : c->class);
     p->name = g_strdup(g && g->name ? g->name : p->wmclass);
@@ -3907,6 +3921,8 @@ void shelf_menu_startup(void)
     shelf_menu = menu_new(SHELF_MENU_NAME, "Dock", FALSE, NULL);
     menu_set_execute_func(shelf_menu, shelf_menu_execute);
     menu_set_place_func(shelf_menu, shelf_menu_place);
+    client_remove_destroy_notify(menu_client_gone);  /* once, on reconfigure too */
+    client_add_destroy_notify(menu_client_gone, NULL);
 }
 
 /* ---- the status glyphs' menus --------------------------------------------- */
@@ -4113,7 +4129,8 @@ static void show_status_menu(gint h, gint rx, gint ry)
 
 static void show_tile_menu(Tile *t, gint rx, gint ry)
 {
-    gchar *cmd;
+    gchar *cmd = NULL;
+    ObMenuEntry *e;
 
     if (!shelf_menu) return;
     sys_menu_begin();
@@ -4121,14 +4138,17 @@ static void show_tile_menu(Tile *t, gint rx, gint ry)
     menu_client = t->client;
     if (t->client) {
         cmd = tile_command(t);
-        sys_menu_add(_("New window"), cmd, *cmd);
-        g_free(cmd);
+        sys_menu_add(_("New window"), cmd, cmd && *cmd);
     } else
         menu_add_normal(shelf_menu, SM_OPEN, _("Open"), NULL, FALSE);
     if (t->pin)
         menu_add_normal(shelf_menu, SM_UNPIN, _("Unpin from dock"), NULL, FALSE);
-    else
-        menu_add_normal(shelf_menu, SM_PIN, _("Pin to dock"), NULL, FALSE);
+    else {
+        /* nothing to keep without a way to start it */
+        e = menu_add_normal(shelf_menu, SM_PIN, _("Pin to dock"), NULL, FALSE);
+        e->data.normal.enabled = cmd != NULL;
+    }
+    g_free(cmd);
     if (t->client) {
         menu_add_separator(shelf_menu, -1, NULL);
         menu_add_submenu(shelf_menu, SM_WINDOW, "client-menu");
