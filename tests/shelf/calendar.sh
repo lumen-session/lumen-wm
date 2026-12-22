@@ -156,6 +156,13 @@ key Escape; until_ is_closed; kill $WM; wait $WM 2>/dev/null; ring 2; : >"$WORK/
 sleep 1.5; toggle; settle; click $((PX + 230)) $((BOTTOM - 71)); until_ eval '! grep -q "^snooze=" "$FILE"' && has "on=true"; ok $? "and it is stopped"
 key Escape
 
+# the file changes under the open panel, while the pointer moves over it
+for i in 1 2 3 4 5 6; do printf '[alarm %s]\ntime=0%s:00\ndays=mon\nname=N%s\non=true\n' $i $i $i; done >"$WORK/six"; cp "$WORK/six" "$FILE"
+shot closed; toggle; for i in $(seq 40); do at $((PX + 60 + i * 4)) $((BOTTOM - 100 + i % 7)); [ $((i % 8)) = 0 ] && { [ $((i % 16)) = 0 ] && cp "$WORK/six" "$FILE" || : >"$FILE"; }; done; sleep 0.4
+kill -0 $WM && is_open; ok $? "alarms that go from the file while they show do no harm"
+away; shot none; cp "$WORK/six" "$FILE"; sleep 0.6; shot six; differ none six "290x100+$((PX + 10))+$((BOTTOM - 150))" 300; ok $? "and what is written there shows"
+key Escape; until_ is_closed
+
 # without the shelf
 kill $WM; wait $WM 2>/dev/null; ring 5; : >"$WORK/notes"; wm
 sed -i 's|<shelf>|<shelf><enabled>no</enabled>|; 0,/<enabled>yes</s//<enabled>no</' "$WORK/rc.xml"; kill -USR2 $WM; sleep 5

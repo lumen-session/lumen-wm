@@ -30,7 +30,8 @@ better.
   afterwards. The sound is `alarm-clock-elapsed` of the `freedesktop` sound theme,
   played with `paplay`, `pw-play` or `canberra-gtk-play`: one's own goes in
   `~/.local/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga`. The alarms are
-  in `~/.local/share/lumen/alarms.ini`.
+  in `~/.local/share/lumen/alarms.ini`. A second Lumen of the same person, on another
+  screen, has the same ones: one of the two rings, and either answers.
 
 
   The volume comes from the sound server (PipeWire or PulseAudio, through

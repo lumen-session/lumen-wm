@@ -18,19 +18,27 @@
 /* An alarm is done with when it is answered, not when it rings: what ends this
    program in the middle doesn't lose one. A timer doesn't count the time that
    the computer is suspended, nor know when the clock is set, so the clock is
-   looked at from time to time while there is an alarm on. */
+   looked at from time to time while there is an alarm on.
+
+   There may be another window manager with the same file, on another screen.
+   What it writes is read before anything is written here. Both know what is to
+   ring, and can answer it; the one that holds the lock shows it and sounds. */
 
 #include "alarms.h"
 #include "gettext.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <gio/gio.h>
 #include <glib/gstdio.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #define _(str) gettext(str)
+#define N_(str) str
 
 #define NAME  "org.freedesktop.Notifications"
 #define PATH_ "/org/freedesktop/Notifications"
@@ -42,8 +50,13 @@
 #ifndef RETRY_SECS
 #define RETRY_SECS  5       /* while nothing shows notifications */
 #endif
+#ifndef RETRY_SLOW
 #define RETRY_SLOW  60
+#endif
 #define PATIENCE    4       /* tries, before the bus starts one */
+/* What isn't seen here is left for another to ring, for a while */
+#define YIELD_SECS  RETRY_SECS
+#define YIELD_LATE  (6 * RETRY_SECS)    /* one that was missed is in no hurry */
 #define LOOK_SECS   30
 #define SNOOZE_SECS 600
 #define CALL_MS     10000
@@ -63,7 +76,13 @@ typedef struct {
 } Ring;
 
 static struct {
-    gboolean         running, bus, unsaved;
+    gboolean         running, bus, unsaved, lost;
+    gboolean         odd;       /* not all that the file says is known here */
+    gchar           *data;      /* what it says; NULL when there is none */
+    GFileMonitor    *monitor;
+    gint             lock;      /* or -1; while these are the ones to ring */
+    gint64           waiting;   /* for the lock, from when */
+    gboolean         server;    /* there is who shows notifications */
     void           (*changed)(void);
     GPtrArray       *all;
     GSList          *rings;
@@ -80,7 +99,8 @@ static struct {
 } A;
 
 static void look(void);
-static void save(void);
+static Ring *ring_of(guint id);
+static void ring_drop(Ring *r);
 
 #ifdef ALARMS_TEST_CLOCK
 gint64 ALARMS_TEST_CLOCK(void);
@@ -179,63 +199,122 @@ static ObAlarm *read_one(GKeyFile *f, const gchar *group, gint64 now)
     return NULL;
 }
 
-static void load(void)
+/* The alarms that data has; NULL when it is no such file. odd when there is
+   anything else in it. */
+static GPtrArray *parse(const gchar *data, gboolean *odd)
 {
     const gint64 now = alarms_now();
-    gchar *file = file_name(), *data = NULL, **groups;
+    GPtrArray *all = g_ptr_array_new_with_free_func(alarm_free);
     GKeyFile *f = g_key_file_new();
+    gchar **groups;
+    guint i, k, top = 0;
+
+    *odd = FALSE;
+    if (data && *data && !g_key_file_load_from_data(f, data, strlen(data),
+                                                    G_KEY_FILE_NONE, NULL)) {
+        *odd = TRUE;
+        g_ptr_array_free(all, TRUE);
+        g_key_file_free(f);
+        return NULL;
+    }
+    groups = g_key_file_get_groups(f, NULL);
+    for (i = 0; groups[i]; ++i) {
+        ObAlarm *a = all->len < ALARMS_MAX ? read_one(f, groups[i], now) : NULL;
+        if (!a) { *odd = TRUE; continue; }
+        /* the same for all who read it */
+        if (sscanf(groups[i], "alarm %u", &a->id) != 1 || a->id > 1000000)
+            a->id = 0;
+        for (k = 0; k < all->len; ++k)
+            if (((ObAlarm*)all->pdata[k])->id == a->id) a->id = 0;
+        top = MAX(top, a->id);
+        g_ptr_array_add(all, a);
+    }
+    for (k = 0; k < all->len; ++k) {
+        ObAlarm *a = all->pdata[k];
+        if (!a->id) a->id = ++top;
+    }
+    g_strfreev(groups);
+    g_key_file_free(f);
+    return all;
+}
+
+/* What another wrote, if it did. Every ObAlarm* from before is gone then. */
+static gboolean reload(void)
+{
+    const gint64 now = alarms_now();
+    gchar *file = file_name(), *data = NULL;
+    GPtrArray *all, *was = A.all;
     GError *err = NULL;
-    gboolean bad = FALSE;
-    gsize len;
+    GSList *it, *next;
+    gsize len = 0;
     guint i;
 
     if (!g_file_get_contents(file, &data, &len, &err)) {
-        if (!g_error_matches(err, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
+        const gboolean none = g_error_matches(err, G_FILE_ERROR,
+                                              G_FILE_ERROR_NOENT);
+        if (!none && !A.lost)
             g_message("Can't read the alarms: %s", err->message);
-            bad = TRUE;
+        g_error_free(err);
+        if (!none) {
+            A.lost = A.odd = TRUE;
+            g_free(file);
+            return FALSE;
         }
-    } else if (len && !g_key_file_load_from_data(f, data, len,
-                                                 G_KEY_FILE_NONE, &err)) {
-        g_message("Can't read the alarms in %s: %s", file, err->message);
-        bad = TRUE;
     }
-    g_clear_error(&err);
-    groups = g_key_file_get_groups(f, NULL);
-    for (i = 0; groups[i] && !(bad && !data) && A.all->len < ALARMS_MAX; ++i) {
-        ObAlarm *a = read_one(f, groups[i], now);
-        if (!a) { bad = TRUE; continue; }
-        a->id = A.all->len + 1;
-        g_ptr_array_add(A.all, a);
+    g_free(file);
+    if (!g_strcmp0(data, A.data)) { g_free(data); return FALSE; }
+    g_free(A.data);
+    A.data = data;
+    if (data && strlen(data) != len) {
+        all = NULL;
+        A.odd = TRUE;
+    } else all = parse(data, &A.odd);
+    if (A.odd) {
+        g_message("Not all of the file of alarms could be read");
+        A.lost = TRUE;
     }
-    if (groups[i]) bad = TRUE;
-    if (bad) {
-        /* what isn't understood is kept: this file is to be written over */
-        gchar *aside = g_strconcat(file, ".bad", NULL);
-        if (g_rename(file, aside) && errno != ENOENT)
-            g_message("Can't put %s aside: %s", file, g_strerror(errno));
-        g_free(aside);
+    if (!all) { changed(); return FALSE; }
+
+    A.all = all;
+    for (i = 0; i < all->len; ++i) {
+        ObAlarm *a = all->pdata[i];
+        guint k;
+        for (k = 0; k < was->len; ++k)
+            if (((ObAlarm*)was->pdata[k])->id == a->id)
+                a->behind = ((ObAlarm*)was->pdata[k])->behind;
+    }
+    g_ptr_array_free(was, TRUE);
+    /* those that were answered there */
+    for (it = A.rings; it; it = next) {
+        Ring *r = it->data;
+        ObAlarm *a = find(r->id);
+        next = it->next;
+        if (!a || !alarm_due(a, now)) ring_drop(r);
+        else a->ringing = !r->missed;
     }
     g_ptr_array_sort(A.all, compare);
-    if (bad && A.all->len) save();
-    g_strfreev(groups);
-    g_key_file_free(f);
-    g_free(data);
-    g_free(file);
+    changed();
+    return TRUE;
+}
+
+static void file_changed(GFileMonitor *m, GFile *a, GFile *b,
+                         GFileMonitorEvent event, gpointer data)
+{
+    if (reload()) look();
 }
 
 static void save(void)
 {
     static const gchar *names[] = { "mon", "tue", "wed", "thu", "fri", "sat",
                                     "sun" };
-    gchar *file = file_name(), *dir = g_path_get_dirname(file), *data;
+    gchar *file = file_name(), *data;
     GKeyFile *f = g_key_file_new();
     GError *err = NULL;
-    gsize len;
     guint i, k;
 
     for (i = 0; i < A.all->len; ++i) {
         const ObAlarm *a = A.all->pdata[i];
-        gchar *group = g_strdup_printf("alarm %u", i + 1);
+        gchar *group = g_strdup_printf("alarm %u", a->id);
         gchar *s = g_strdup_printf("%02d:%02d", a->hour, a->minute);
         const gchar *days[7];
 
@@ -261,15 +340,28 @@ static void save(void)
         if (a->snooze) g_key_file_set_int64(f, group, "snooze", a->snooze);
         g_free(group);
     }
-    data = g_key_file_to_data(f, &len, NULL);
-    g_mkdir_with_parents(dir, 0700);
-    A.unsaved = !g_file_set_contents(file, data, len, &err);
+    data = g_key_file_to_data(f, NULL, NULL);
+    if (A.odd) {
+        /* what isn't understood is kept, each time under another name */
+        gchar *aside = g_strconcat(file, ".bad", NULL);
+        for (i = 2; i < 100 && g_file_test(aside, G_FILE_TEST_EXISTS); ++i) {
+            g_free(aside);
+            aside = g_strdup_printf("%s.bad%u", file, i);
+        }
+        if (g_rename(file, aside) && errno != ENOENT)
+            g_message("Can't put %s aside: %s", file, g_strerror(errno));
+        g_free(aside);
+        A.odd = FALSE;
+    }
+    A.unsaved = !g_file_set_contents(file, data, -1, &err);
     if (A.unsaved) {
         g_message("Can't save the alarms: %s", err->message);
         g_error_free(err);
+        g_free(data);
+    } else {
+        g_free(A.data);
+        A.data = data;
     }
-    g_free(data);
-    g_free(dir);
     g_free(file);
     g_key_file_free(f);
 }
@@ -281,6 +373,36 @@ static void settled(void)
     save();
     changed();
     look();
+}
+
+/* ---- who rings ------------------------------------------------------------ */
+
+static void unlock(void)
+{
+    if (A.lock >= 0) close(A.lock);
+    A.lock = -1;
+    A.waiting = 0;
+}
+
+/* The kernel lets it go when who has it ends, however that is */
+static gboolean lock(void)
+{
+    gchar *file = g_build_filename(g_get_user_data_dir(), "lumen",
+                                   "alarms.lock", NULL);
+    const gint fd = open(file, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+
+    g_free(file);
+    if (fd < 0) {
+        /* twice is better than never */
+        A.lock = open("/dev/null", O_RDONLY | O_CLOEXEC);
+        return A.lock >= 0;
+    }
+    if (flock(fd, LOCK_EX | LOCK_NB) && errno == EWOULDBLOCK) {
+        close(fd);
+        return FALSE;
+    }
+    A.lock = fd;
+    return TRUE;
 }
 
 /* ---- the sound ------------------------------------------------------------ */
@@ -404,15 +526,20 @@ static void done(ObAlarm *a)
     if (!a->days && a->on && alarm_last(a, now)) a->on = FALSE;
     if (a->snooze <= now) a->snooze = 0;
     a->from = now;
+    a->behind = 0;
     a->ringing = FALSE;
 }
 
 static void answered(guint id, gboolean snooze)
 {
-    ObAlarm *a = find(id);
-    Ring *r = ring_of(id);
+    ObAlarm *a;
+    Ring *r;
 
-    if (!a || !r || r->missed) return;
+    reload();
+    a = find(id);
+    r = ring_of(id);
+
+    if (!a || !r || r->missed) { look(); return; }
     ring_drop(r);
     done(a);
     if (snooze) a->snooze = alarms_now() + SNOOZE_SECS;
@@ -459,10 +586,11 @@ static void showed(GObject *src, GAsyncResult *res, gpointer data)
     r->asked = 0;
     if (!note) later(r);
     else if (r->missed) {
-        ObAlarm *a = find(r->id);
-        r->note = 0;            /* it stays, and nobody answers it */
-        ring_drop(r);
-        done(a);
+        const guint id = r->id;
+        ObAlarm *a;
+        ring_drop(r);           /* the notification stays: it isn't known */
+        reload();
+        if ((a = find(id))) done(a);
         settled();
         return;
     } else {
@@ -485,6 +613,7 @@ static void bus_lost(void)
 
 static void bus_drop(void)
 {
+    A.server = FALSE;
     if (!A.conn) return;
     g_bus_unwatch_name(A.watch);
     g_dbus_connection_signal_unsubscribe(A.conn, A.sub);
@@ -504,14 +633,23 @@ static void bus_closed(GDBusConnection *c, gboolean remote, GError *err,
 static void gone(GDBusConnection *c, const gchar *name, gpointer data)
 {
     GSList *it;
-    gboolean any = FALSE;
 
+    A.server = FALSE;
     for (it = A.rings; it; it = it->next)
-        if (((Ring*)it->data)->note) {
-            later(it->data);
-            any = TRUE;
-        }
-    if (any) look();
+        if (((Ring*)it->data)->note) later(it->data);
+    look();
+}
+
+static void came(GDBusConnection *c, const gchar *name, const gchar *owner,
+                 gpointer data)
+{
+    GSList *it;
+
+    A.server = TRUE;
+    A.waiting = 0;
+    for (it = A.rings; it; it = it->next)
+        if (((Ring*)it->data)->retry) ((Ring*)it->data)->retry = 1;
+    look();
 }
 
 static void on_signal(GDBusConnection *c, const gchar *sender,
@@ -543,8 +681,6 @@ static void on_signal(GDBusConnection *c, const gchar *sender,
     else if (reason != 1) answered(id, FALSE);
 }
 
-static void show(Ring *r);
-
 static void connected(GObject *src, GAsyncResult *res, gpointer data)
 {
     GError *err = NULL;
@@ -569,8 +705,25 @@ static void connected(GObject *src, GAsyncResult *res, gpointer data)
         c, NAME, NAME, NULL, PATH_, NULL, G_DBUS_SIGNAL_FLAGS_NONE, on_signal,
         NULL, NULL);
     A.watch = g_bus_watch_name_on_connection(
-        c, NAME, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL, gone, NULL, NULL);
-    for (it = A.rings; it; it = it->next) show(it->data);
+        c, NAME, G_BUS_NAME_WATCHER_FLAGS_NONE, came, gone, NULL, NULL);
+    for (it = A.rings; it; it = it->next)
+        if (((Ring*)it->data)->retry) ((Ring*)it->data)->retry = 1;
+    look();
+}
+
+static void bus_connect(void)
+{
+    gchar *address;
+
+    if (!A.bus || A.conn || A.connecting) return;
+    address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+    if (!address) return;
+    A.connecting = TRUE;
+    g_dbus_connection_new_for_address(
+        address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
+        G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, A.cancel,
+        connected, A.cancel);
+    g_free(address);
 }
 
 static void show(Ring *r)
@@ -582,16 +735,8 @@ static void show(Ring *r)
     r->retry = 0;
     if (!A.bus) return;
     if (!A.conn) {
-        gchar *address = A.connecting ? NULL :
-            g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-        if (address) {
-            A.connecting = TRUE;
-            g_dbus_connection_new_for_address(
-                address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-                G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, A.cancel,
-                connected, A.cancel);
-            g_free(address);
-        } else if (!A.connecting) later(r);
+        bus_connect();
+        later(r);
         return;
     }
     r->asked = ++A.calls;
@@ -645,12 +790,43 @@ static gboolean timed(gpointer data)
     return FALSE;
 }
 
+/* Whether these are to ring now. If not, wait is until when to see again. */
+static gboolean hold(gint64 now, gint64 mono, gint64 *wait)
+{
+    gboolean fresh = FALSE;
+    gint64 left;
+    GSList *it;
+
+    if (!A.rings) { unlock(); return FALSE; }
+    if (A.lock >= 0) return TRUE;
+    for (it = A.rings; it; it = it->next)
+        fresh |= !((Ring*)it->data)->missed &&
+            now - ((Ring*)it->data)->at <= RING_SECS;
+    if (!A.waiting) A.waiting = mono;
+    bus_connect();
+    left = A.waiting - mono +
+        (A.server ? 0 : fresh ? YIELD_SECS : YIELD_LATE) * (gint64)SECOND;
+    if (left > 0) { *wait = left; return FALSE; }
+    if (!lock()) { *wait = RETRY_SECS * (gint64)SECOND; return FALSE; }
+    /* who had it may have just answered */
+    if (reload()) *wait = 0;
+    if (!A.rings) { unlock(); return FALSE; }
+    for (it = A.rings; it; it = it->next) {
+        Ring *r = it->data;
+        r->until = r->missed || now - r->at > RING_SECS ? 0 :
+            mono + RING_SECS * (gint64)SECOND;
+        r->retry = 1;
+        r->tries = fresh || A.server ? 0 : PATIENCE;
+    }
+    return TRUE;
+}
+
 /* Ring what is due, and see when to look again */
 static void look(void)
 {
     const gint64 now = alarms_now(), mono = g_get_monotonic_time();
-    gint64 wait = -1, wake;
-    gboolean sound = FALSE, rang = FALSE;
+    gint64 wait = -1, wake = -1;
+    gboolean sound = FALSE, rang = FALSE, asked = FALSE, held;
     GSList *it;
     guint i;
 
@@ -660,8 +836,9 @@ static void look(void)
         gint64 due;
         Ring *r;
 
-        /* the clock was wrong before, or is now */
-        if (a->from > now + 120) a->from = now;
+        /* the clock was wrong when it was answered, or is now */
+        if (a->from <= now + 120) a->behind = 0;
+        else if (!a->behind || a->behind > now + 120) a->behind = now;
         if (a->snooze > now + SNOOZE_SECS) a->snooze = now + SNOOZE_SECS;
         if ((due = alarm_due(a, now)) &&
             (!(r = ring_of(a->id)) || r->at < due)) {
@@ -672,52 +849,77 @@ static void look(void)
             }
             r->at = due;
             r->tries = 0;
+            r->retry = 1;
             r->missed = now - due > RING_SECS;
             r->until = r->missed ? 0 : mono + RING_SECS * (gint64)SECOND;
             a->ringing = !r->missed;
             rang = TRUE;
-            show(r);
-        }
-        if ((wake = alarm_wake(a, now))) {
-            wake = wake * SECOND - real_time();
-            if (wait < 0 || wake < wait) wait = wake;
         }
     }
     if (rang) {
         g_ptr_array_sort(A.all, compare);
         changed();
     }
-    for (it = A.rings; it; it = it->next) {
+    held = hold(now, mono, &wake);
+    if (wake >= 0) wait = wake;
+    for (i = 0; i < A.all->len; ++i)
+        if ((wake = alarm_wake(A.all->pdata[i], now))) {
+            /* it may have come since now was read */
+            wake = MAX(0, wake * SECOND - real_time());
+            if (wait < 0 || wake < wait) wait = wake;
+        }
+    for (it = A.rings; held && it; it = it->next) {
         Ring *r = it->data;
         if (r->retry && r->retry <= mono) show(r);
         if (r->retry && (wait < 0 || r->retry - mono < wait))
-            wait = r->retry - mono;
-        if (r->until > mono) {
+            wait = MAX(0, r->retry - mono);
+        asked |= r->asked != 0;
+        /* not for what was left of it before the computer was suspended */
+        if (r->until > mono && now - r->at <= 2 * RING_SECS) {
             sound = TRUE;
             if (wait < 0 || r->until - mono < wait) wait = r->until - mono;
         }
     }
     if (!sound) sound_stop();
     else if (!A.pid && !A.again) sound_play(NULL);
+    if (held && !sound && !asked && !A.server) {
+        /* nobody knows of it here: another may have who to tell */
+        unlock();
+        A.waiting = mono + (RETRY_SLOW - YIELD_LATE) * (gint64)SECOND;
+    }
 
     if (A.timer) g_source_remove(A.timer);
-    A.timer = wait < 0 ? 0 :
-        g_timeout_add(CLAMP(wait / 1000 + 1, 1, LOOK_SECS * 1000), timed,
-                      NULL);
+    A.timer = wait < 0 && !A.rings ? 0 :
+        g_timeout_add(wait < 0 ? LOOK_SECS * 1000 :
+                      CLAMP(wait / 1000 + 1, 1, LOOK_SECS * 1000), timed, NULL);
 }
 
 /* ---- for the others ------------------------------------------------------- */
 
 void alarms_startup(void (*tell)(void), gboolean bus)
 {
+    gchar *file, *dir;
+    GFile *f;
+
     if (A.running) return;
     memset(&A, 0, sizeof A);
     A.running = TRUE;
     A.changed = tell;
     A.bus = bus;
     A.cancel = g_cancellable_new();
+    A.lock = -1;
     A.all = g_ptr_array_new_with_free_func(alarm_free);
-    load();
+    file = file_name();
+    dir = g_path_get_dirname(file);
+    g_mkdir_with_parents(dir, 0700);
+    f = g_file_new_for_path(file);
+    A.monitor = g_file_monitor_file(f, G_FILE_MONITOR_NONE, NULL, NULL);
+    if (A.monitor)
+        g_signal_connect(A.monitor, "changed", G_CALLBACK(file_changed), NULL);
+    g_object_unref(f);
+    g_free(dir);
+    g_free(file);
+    reload();
     look();
 }
 
@@ -731,6 +933,12 @@ void alarms_shutdown(void)
     g_cancellable_cancel(A.cancel);
     g_object_unref(A.cancel);
     sound_stop();
+    unlock();
+    if (A.monitor) {
+        g_signal_handlers_disconnect_by_func(A.monitor, file_changed, NULL);
+        g_object_unref(A.monitor);
+    }
+    g_free(A.data);
     if (A.timer) g_source_remove(A.timer);
     if (A.idle) g_source_remove(A.idle);
     g_ptr_array_free(A.all, TRUE);
@@ -752,9 +960,10 @@ const ObAlarm *alarms_find(guint id)
     return find(id);
 }
 
-gboolean alarms_unsaved(void)
+const gchar *alarms_problem(void)
 {
-    return A.unsaved;
+    return A.unsaved ? N_("They can't be saved") :
+        A.lost ? N_("Some could not be read") : NULL;
 }
 
 /* Whatever it was doing, it starts anew */
@@ -765,16 +974,20 @@ static void afresh(ObAlarm *a)
     if (r) ring_drop(r);
     a->ringing = FALSE;
     a->snooze = 0;
+    a->behind = 0;
     a->from = alarms_now();
 }
 
 guint alarms_set(guint id, gint hour, gint minute, guint days, guint32 date,
                  const gchar *name)
 {
-    ObAlarm *a = id ? find(id) : NULL;
+    ObAlarm *a;
     guint i;
 
-    if (!A.running || (id ? !a : A.all->len >= ALARMS_MAX)) return 0;
+    if (!A.running) return 0;
+    reload();
+    a = id ? find(id) : NULL;
+    if (id ? !a : A.all->len >= ALARMS_MAX) return 0;
     if (!a) {
         a = g_new0(ObAlarm, 1);
         for (i = 0; i < A.all->len; ++i)
@@ -797,9 +1010,11 @@ guint alarms_set(guint id, gint hour, gint minute, guint days, guint32 date,
 
 void alarms_switch(guint id, gboolean on)
 {
-    ObAlarm *a = find(id);
+    ObAlarm *a;
 
-    if (!a) return;
+    if (!A.running) return;
+    reload();
+    if (!(a = find(id))) return;
     afresh(a);
     a->on = on;
     if (on && !a->days && !alarm_next(a, a->from)) {
@@ -811,9 +1026,11 @@ void alarms_switch(guint id, gboolean on)
 
 void alarms_remove(guint id)
 {
-    ObAlarm *a = find(id);
+    ObAlarm *a;
 
-    if (!a) return;
+    if (!A.running) return;
+    reload();
+    if (!(a = find(id))) return;
     afresh(a);
     g_ptr_array_remove(A.all, a);
     settled();

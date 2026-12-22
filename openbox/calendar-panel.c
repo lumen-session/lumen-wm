@@ -26,8 +26,13 @@
 
 gint64 alarm_time(guint32 day, gint hour, gint minute)
 {
+    /* what it says for an hour that is twice depends on what it was asked
+       before, unless it is told which */
+    static const gint isdst[] = { 1, 0, -1 };
     struct tm tm, asked;
-    time_t t;
+    gint64 found = 0, t = 0;
+    gboolean any = FALSE;
+    guint i;
     GDate d;
 
     g_date_clear(&d, 1);
@@ -38,16 +43,20 @@ gint64 alarm_time(guint32 day, gint hour, gint minute)
     asked.tm_mday = g_date_get_day(&d);
     asked.tm_hour = hour;
     asked.tm_min = minute;
-    asked.tm_isdst = -1;
-    tm = asked;
-    t = mktime(&tm);
-    if (tm.tm_hour != hour || tm.tm_min != minute) {
-        /* the clock goes over it: as if it had not, which is later */
+    for (i = 0; i < G_N_ELEMENTS(isdst); ++i) {
         tm = asked;
-        tm.tm_isdst = 0;
+        tm.tm_isdst = isdst[i];
         t = mktime(&tm);
+        if (tm.tm_hour == hour && tm.tm_min == minute && (!any || t < found)) {
+            found = t;
+            any = TRUE;
+        }
     }
-    return t;
+    if (any) return found;
+    /* the clock goes over it: as if it had not, which is later */
+    tm = asked;
+    tm.tm_isdst = 0;
+    return mktime(&tm);
 }
 
 guint32 alarm_day(gint64 time)
@@ -98,7 +107,7 @@ gint64 alarm_due(const ObAlarm *a, gint64 now)
 {
     const gint64 last = a->on ? alarm_last(a, now) : 0;
 
-    if (last > a->from) return last;
+    if (last > (a->behind ? a->behind : a->from)) return last;
     return a->snooze && a->snooze <= now ? a->snooze : 0;
 }
 
@@ -297,8 +306,15 @@ gint cal_rows(CalRow *rows, const CalView *v, gint max_h, gint *h)
     add(rows, &n, &y, CAL_ROW_RULE, 0, RULE_H);
     add(rows, &n, &y, CAL_ROW_HEAD, 0, HEAD_H);
 
-    shown = MIN(v->alarms, CAL_SHOWN);
-    first = MIN(v->first, v->alarms - shown);
+    room = max_h - rest;
+    /* the last ones, when it would be past them */
+    shown = 0;
+    for (first = v->alarms; first > 0 && shown < CAL_SHOWN; --first, ++shown) {
+        room -= ALARM_H + (first - 1 < v->ringing ? BUTTONS_H : 0);
+        if (shown && room < 0) break;
+    }
+    first = MIN(v->first, first);
+    shown = MIN(v->alarms - first, CAL_SHOWN);
     room = max_h - rest;
     for (a = first; a < first + shown; ++a) {
         const gint need = ALARM_H + (a < v->ringing ? BUTTONS_H : 0);

@@ -932,6 +932,10 @@ msgstr "Nueva alarma"
 msgid "Edit alarm"
 msgstr "Editar alarma"
 
-#: openbox/shelf.c
+#: openbox/alarms.c
 msgid "They can't be saved"
 msgstr "No se pueden guardar"
+
+#: openbox/alarms.c
+msgid "Some could not be read"
+msgstr "Algunas no se pudieron leer"

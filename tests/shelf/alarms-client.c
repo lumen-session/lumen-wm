@@ -25,7 +25,7 @@ static void show(void)
 {
     guint i;
 
-    printf("unsaved=%d", alarms_unsaved());
+    printf("%s:", alarms_problem() ? alarms_problem() : "well");
     for (i = 0; i < alarms_count(); ++i) {
         const ObAlarm *a = alarms_nth(i);
         gchar *w = alarm_when(a, today);
@@ -61,6 +61,7 @@ static gboolean command(GIOChannel *c, GIOCondition cond, gpointer data)
     if (!strcmp(w[0], "now")) {
         ahead = g_ascii_strtoll(w[1], NULL, 10) * G_USEC_PER_SEC;
         since = g_get_monotonic_time();
+        alarms_stop(0);         /* it looks at the clock */
     } else if (!strcmp(w[0], "set")) {
         sscanf(w[2], "%d:%d", &h, &m);
         alarms_set(strcmp(w[1], "0") ? named(w[1]) : 0, h, m,

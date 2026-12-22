@@ -5315,6 +5315,7 @@ static struct {
     gint       cell;        /* what of the row is under the pointer, or -1 */
     gboolean   editing;
     CalEdit    edit;
+    guint32    edit_day;    /* the one that shows */
 } C = { .cell = -1 };
 
 /* The first day of the week here, from Monday */
@@ -5525,11 +5526,13 @@ static void cal_draw_alarm(cairo_t *cr, const CalRow *r, gboolean hover,
                            const Material *m)
 {
     const ObAlarm *a = alarms_nth(r->n);
-    const gboolean armed = alarm_armed(a);
+    const gboolean armed = a && alarm_armed(a);
     const gdouble cy = r->y + r->h / 2.0, alpha = armed ? 1 : 0.5;
     const gint x = CAL_X + 78, w = CAL_W - 78 - 16 - SWITCH_W;
     gchar *when, s[8];
 
+    /* another window manager may have taken it from the file just now */
+    if (!a) return;
     if (hover) {
         rrect(cr, CAL_X, r->y + 1, CAL_W, r->h - 2, 8);
         set_rgb(cr, m->hover, m->hover_a);
@@ -5669,7 +5672,7 @@ static gchar *cal_edit_when(void)
     ObAlarm a = { 0 };
 
     a.days = C.edit.days;
-    a.date = cal_edit_day(&C.edit, alarms_now());
+    a.date = C.edit_day = cal_edit_day(&C.edit, alarms_now());
     return alarm_when(&a, C.today);
 }
 
@@ -5709,9 +5712,9 @@ static void cal_draw(cairo_t *cr, const Material *m)
             break;
         case CAL_ROW_HEAD:
             panel_small(cr, _("Alarms"), m, CAL_X + 8, r->y + r->h / 2.0, 120);
-            if (alarms_unsaved())
-                menu_text(cr, _("They can't be saved"), font, RR_JUSTIFY_RIGHT,
-                          CAL_X + 110, r->y, CAL_W - 118, r->h, m->ink, 1);
+            if (alarms_problem())
+                menu_text(cr, _(alarms_problem()), font, RR_JUSTIFY_RIGHT,
+                          CAL_X + 90, r->y, CAL_W - 98, r->h, m->ink, 1);
             break;
         case CAL_ROW_ALARM:
             cal_draw_alarm(cr, r, hover, m);
@@ -6058,10 +6061,13 @@ static void cal_panel_update(void)
     panel_update(&cal_panel);
 }
 
-/* The day may be another while it is open */
+/* The day may be another while it is open, or the first that an alarm can be
+   for */
 static void cal_tick(void)
 {
-    if (PN.win && PN.kind == &cal_panel && C.today != alarm_day(alarms_now()))
+    if (!PN.win || PN.kind != &cal_panel) return;
+    if (C.today != alarm_day(alarms_now()) ||
+        (C.editing && C.edit_day != cal_edit_day(&C.edit, alarms_now())))
         cal_panel_update();
 }
 

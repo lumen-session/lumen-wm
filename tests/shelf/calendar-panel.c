@@ -90,6 +90,30 @@ static void test_hour_changes(void)
     zone("America/Santiago");
 }
 
+/* The answer for an hour that is twice doesn't depend on the last question */
+static void test_twice(void)
+{
+    ObAlarm a = { 1, 23, 30, ALARM_EVERY_DAY, 0, TRUE, NULL, 0, 0, FALSE, 0 };
+    const guint32 d = day(2027, 4, 3);
+    gint64 t, first;
+    gint rings = 0;
+
+    alarm_time(d - 60, 12, 0);
+    first = alarm_time(d, 23, 30);
+    alarm_time(d + 60, 12, 0);
+    g_assert_cmpint(alarm_time(d, 23, 30), ==, first);
+    g_assert_cmpint(first, ==, 1806805800);
+    a.from = alarm_time(d, 12, 0);
+    for (t = a.from; t < alarm_time(d + 1, 12, 0); t += 30) {
+        alarm_time(d + 60, 12, 0);
+        if (alarm_due(&a, t)) { ++rings; a.from = t; }
+    }
+    g_assert_cmpint(rings, ==, 1);
+    /* one that isn't there is after it */
+    g_assert_cmpint(alarm_time(day(2027, 9, 5), 0, 30), ==,
+                    alarm_time(day(2027, 9, 5), 1, 30));
+}
+
 static void test_words(void)
 {
     ObAlarm a = { 1, 7, 30, 0x1f, 0, TRUE, NULL, 0, 0, FALSE };
@@ -189,6 +213,9 @@ static void test_rows(void)
                     }
                     g_assert_cmpint(alarms, >=, MIN(a, 1));
                     if (max > 800) g_assert_cmpint(h, <=, max);
+                    /* the wheel gets to the last one, and leaves no room */
+                    if (first >= a && a)
+                        g_assert_cmpint(r[n - 2].n, ==, a - 1);
                 }
     v.editing = TRUE;
     n = cal_rows(r, &v, 700, &h);
@@ -275,6 +302,7 @@ int main(int argc, char **argv)
     g_test_add_func("/calendar/once", test_once);
     g_test_add_func("/calendar/weekly", test_weekly);
     g_test_add_func("/calendar/hour-changes", test_hour_changes);
+    g_test_add_func("/calendar/twice", test_twice);
     g_test_add_func("/calendar/words", test_words);
     g_test_add_func("/calendar/month", test_month);
     g_test_add_func("/calendar/marks", test_marks);

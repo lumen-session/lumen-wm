@@ -71,7 +71,7 @@ dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS"
 sleep 0.3
 notes 0
 client "$(at 07:00)"
-[ "$(now)" = "unsaved=0" ]; ok $? "none at first"
+[ "$(now)" = "well:" ]; ok $? "none at first"
 [ ! -e "$FILE" ]; ok $? "and no file for that"
 
 # one for once
@@ -82,7 +82,7 @@ do_ now $(($(at 07:30) - 2)); sleep 0.6; do_ set 0 09:00 0x7f 0 Daily; until_ sa
 until_ says "ringing"; ok $? "it rings at its time by itself"
 until_ noted "[Take the bread] [07:30] urgency=2 for=0 default,snooze,stop"; ok $? "with a notification that stays, even in do not disturb"
 until_ count 1 "alarm-clock-elapsed.oga" played; grep -q "^paplay .*role=alarm" "$WORK/played"; ok $? "and a sound"
-says "unsaved=0 [Take the bread"; ok $? "it is the first of the list"
+says "well: [Take the bread"; ok $? "it is the first of the list"
 until_ count 2 "alarm-clock-elapsed.oga" played; ok $? "that is repeated"
 tell click snooze; until_ says "[Take the bread 07:30 Today off snoozed]"; ok $? "snoozed"
 silent; ok $? "it is silent"
@@ -134,7 +134,7 @@ do_ restart; sleep 0.5; count 2 show notes; ok $? "and not again"
 # nobody shows them
 clear_; kill $NT; wait $NT 2>/dev/null; do_ set 0 12:30 0 3 Tea; do_ now $((3 * 86400 + $(at 12:30))); do_ off Daily; until_ says ringing; until_ test -s "$WORK/played"; ok $? "with no notifications there is the sound"
 sleep 1.5; [ ! -e "$WORK/other" ]; ok $? "the bus isn't made to start another for them at once"
-for i in 1 2 3 4 5 6 7 8; do [ -e "$WORK/other" ] && break; sleep 1; done; [ -e "$WORK/other" ]; ok $? "but it is when none comes"
+for i in $(seq 16); do [ -e "$WORK/other" ] && break; sleep 1; done; [ -e "$WORK/other" ]; ok $? "but it is when none comes"
 notes 0; until_ noted "[Tea]"; ok $? "and the notification once it can be"
 r=$(grep -c ready "$WORK/notes"); kill $NT; wait $NT 2>/dev/null; notes "$r"; until_ count 2 "[Tea]" notes; ok $? "again when who showed it starts anew"
 do_ stop Tea; until_ says "Tea 12:30 Fri 25 Dec off"
@@ -146,18 +146,49 @@ do_ set Tea 12:50 0x7f 0 Tea; until_ says "Tea 12:50 Every day on"; do_ now $((9
 do_ now $((3 * 86400 + $(at 12:50))); do_ off Daily; until_ says "Tea 12:50 Every day on ringing"; ok $? "a clock that was years ahead doesn't silence it"
 do_ stop Tea; until_ says "Tea 12:50 Every day on]"; clear_; do_ now $((3 * 86400 + $(at 12:50) - 1)); sleep 1.3; do_ off Daily; sleep 0.3; ! says ringing; ok $? "nor does one a second behind ring it twice"
 
+# the computer is suspended while it rings
+do_ set Tea 13:00 0x7f 0 Tea; until_ says "13:00 Every day on]"; do_ now $((3 * 86400 + $(at 13:00))); do_ off Daily; until_ says "Tea 13:00 Every day on ringing"; until_ noted "13:00"; do_ now $((3 * 86400 + $(at 19:00))); do_ off Daily; sleep 0.3; silent; ok $? "it doesn't sound hours later"
+says "13:00 Every day on ringing"; ok $? "but it still shows"
+do_ stop Tea; until_ says "13:00 Every day on]"
+# the clock is behind when this starts, as it is with another system in the computer
+do_ quit; wait $CL; clear_; client $((3 * 86400 + $(at 16:00))); sleep 0.3; do_ now $((3 * 86400 + $(at 19:01))); do_ off Daily; sleep 1; ! noted Missed && ! says ringing; ok $? "one that was answered isn't missed when the clock is set right"
+do_ off Tea; until_ says "13:00 Every day off]"
+
+# another window manager, on another screen and with a bus of its own, has the same
+other() { ( unset DBUS_SESSION_BUS_ADDRESS; export XDG_RUNTIME_DIR=$WORK/none ${2:-X=1}
+    rm -f "$WORK/oin"; mkfifo "$WORK/oin"; NOW=$1 exec "$CLIENT" <"$WORK/oin" >"$WORK/oout" 2>>"$WORK/err" ) & OT=$!; until_ test -p "$WORK/oin"; exec 6>"$WORK/oin"; until_ test -s "$WORK/oout"; }
+o() { echo "$*" >&6; }
+osays() { [[ "$(tail -1 "$WORK/oout")" == *"$1"* ]]; }
+both() { do_ now $((3 * 86400 + $(at $1))); o now $((3 * 86400 + $(at $1))); do_ off none; o off none; }
+other $((3 * 86400 + $(at 19:02))); do_ now $((3 * 86400 + $(at 19:02)))
+do_ set 0 20:00 0x7f 0 Here; until_ osays "[Here 20:00 Every day on]"; ok $? "one that is set in one is in the other"
+o set 0 20:10 0x7f 0 There; until_ says "[There 20:10 Every day on]" && says "[Here 20:00"; ok $? "and the other way, with none lost"
+clear_; both 20:00; until_ says "Here 20:00 Every day on ringing" && until_ osays "Here 20:00 Every day on ringing"; ok $? "both know that it rings"
+until_ noted "[Here]"; sleep 1.5; p=$(wc -l <"$WORK/played"); [ "$p" -ge 1 ] && [ "$p" -le 3 ]; ok $? "it sounds once, where there is who shows it"
+do_ stop Here; until_ osays "Here 20:00 Every day on]"; ok $? "stopped in one it is in both"
+silent; ok $? "in silence"
+clear_; both 20:10; until_ noted "[There]"; o snooze There; until_ says "There 20:10 Every day on snoozed]"; until_ noted close; ok $? "and from the other"
+o off There; until_ says "There 20:10 Every day off"
+do_ set Here 20:20 0x7f 0 Here; until_ osays "Here 20:20"; clear_; kill -STOP $CL; o now $((3 * 86400 + $(at 20:20))); o off none; until_ osays ringing; until_ test -s "$WORK/played"; ok $? "alone, the one that nobody sees sounds"
+kill -CONT $CL; o stop Here; until_ says "Here 20:20 Every day on]"
+do_ set Here 20:30 0x7f 0 Here; until_ osays "Here 20:30"; clear_; both 20:30; until_ noted "[Here]"; do_ die; wait $CL; : >"$WORK/played"; until_ test -s "$WORK/played"; ok $? "when who rings it dies the other goes on"
+o stop Here; until_ osays "Here 20:30 Every day on]"; o quit; wait $OT; exec 6>&-
+client $((3 * 86400 + $(at 21:00)))
+
 # the file
 do_ quit; wait $CL
 printf '[alarm 1]\ntime=06:15\ndays=mon;sun\nname=By hand\non=true\n[alarm 2]\ntime=25:00\ndays=mon\n[alarm 3]\ntime=7:05\ndate=2026-02-31\n[alarm 4]\ntime=08:00\ndate=2027-01-02\n' >"$FILE"
-client "$(at 08:00)"; [ "$(now)" = "unsaved=0 [By hand 06:15 Mon, Sun on] [- 08:00 Sat 2 Jan 2027 off]" ]; ok $? "what is wrong in the file is left out"
+client "$(at 08:00)"; [ "$(now)" = "Some could not be read: [By hand 06:15 Mon, Sun on] [- 08:00 Sat 2 Jan 2027 off]" ]; ok $? "what is wrong in the file is left out, and it says so"
+do_ on "By hand"; do_ set 0 05:00 0x7f 0 New; until_ says "New"; sleep 0.2
 grep -q "25:00" "$FILE.bad" && ! grep -q "25:00" "$FILE" && grep -q "By hand" "$FILE"; ok $? "and kept aside"
 do_ quit; wait $CL; head -c 3000 /dev/urandom >"$FILE"; cp "$FILE" "$WORK/junk"
-client "$(at 08:00)"; [ "$(now)" = "unsaved=0" ]; cmp -s "$WORK/junk" "$FILE.bad"; ok $? "one that is no file of alarms is, too"
-do_ set 0 09:00 0x1f 0 "$(printf 'Caf\xc3\xa9; [x]=1 \\n')"; until_ says "Caf"; a=$(now); do_ restart; sleep 0.2; [ "$(now)" = "$a" ]; ok $? "any name is read as it was written"
-for i in $(seq 105); do do_ set 0 10:00 0x7f 0 "n$i"; done; until_ says "n99 "; sleep 0.3; [ "$(now | grep -o '\[' | wc -l)" = 101 ]; ok $? "there is an end to them"
+client "$(at 08:00)"; [ "$(now)" = "Some could not be read:" ] && cmp -s "$WORK/junk" "$FILE"; ok $? "one that is no file of alarms is left there"
+do_ set 0 09:00 0x1f 0 "$(printf 'Caf\xc3\xa9; [x]=1 \\n')"; until_ says "Caf"; a=$(now); cmp -s "$WORK/junk" "$FILE.bad2" && grep -q 25:00 "$FILE.bad"; ok $? "until one is set, and then kept beside the other"
+do_ restart; sleep 0.2; [ "$(now | cut -d: -f2-)" = "$(echo "$a" | cut -d: -f2-)" ]; ok $? "any name is read as it was written"
+for i in $(seq 105); do do_ set 0 10:00 0x7f 0 "n$i"; done; until_ says "n99 "; sleep 0.3; [ "$(now | grep -o ' \[' | wc -l)" = 101 ]; ok $? "there is an end to them"
 do_ quit; wait $CL; r=$?; [ $r = 0 ]; ok $? "it ends well"
 if [ "$(id -u)" != 0 ]; then chmod 500 "$WORK/data/lumen"; else rm -rf "$WORK/data/lumen"; : >"$WORK/data/lumen"; fi
-client "$(at 08:00)"; do_ set 0 09:00 0x1f 0 X; until_ says "unsaved=1"; ok $? "it tells when it can't be saved"
+client "$(at 08:00)"; do_ set 0 09:00 0x1f 0 X; until_ says "They can't be saved:"; ok $? "it tells when it can't be saved"
 do_ quit; wait $CL
 ! grep -E "CRITICAL|WARNING|runtime error|AddressSanitizer" "$WORK/err"; ok $? "without a complaint"
 echo "1..$n"

@@ -30,4 +30,8 @@ survives the window manager, but is one more daemon for something that sleeps al
 - Times are of the wall clock: a change of time zone or of the hour moves nothing.
 - The clock is looked at every 30 s at most while an alarm is on, since a timer
   doesn't count the time suspended. With none on there is no timer.
-- A file that can't be read is put aside, never written over.
+- A file that can't be read is put aside, never written over, and the panel says so.
+- Two window managers of one person (a session on each screen) share the file. Each
+  reads what the other wrote before it writes, and both know what rings. One holds a
+  lock and rings; the one with no notifications of its own waits before it takes it.
+- An hour that comes twice in a day is the first of them.

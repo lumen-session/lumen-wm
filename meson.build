@@ -444,7 +444,7 @@ executable('alarms-client', 'tests/shelf/alarms-client.c', 'openbox/alarms.c',
            'openbox/calendar-panel.c',
            include_directories: include_directories('.', 'openbox'),
            c_args: ['-DALARMS_TEST_CLOCK=test_clock', '-DRING_SECS=3',
-                    '-DRETRY_SECS=1'],       # for its tests
+                    '-DRETRY_SECS=1', '-DRETRY_SLOW=8'],       # for its tests
            dependencies: [glib, gio])
 executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
            'openbox/sysbus.c',

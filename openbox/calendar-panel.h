@@ -25,11 +25,13 @@ typedef struct {
     gint64    from;         /* what was to ring until then is done with */
     gint64    snooze;       /* when it rings again, or 0 */
     gboolean  ringing;      /* until it is answered */
+    gint64    behind;       /* the clock is before from, since then; or 0 */
 } ObAlarm;
 
 #define cal_weekday(day) (((day) - 1) % 7)
 
-/* The time of a day's hour. One that the clock skips is the one after. */
+/* The time of a day's hour: the first one, when it is twice that hour. One that
+   the clock skips is the one after. */
 gint64   alarm_time(guint32 day, gint hour, gint minute);
 guint32  alarm_day(gint64 time);
 /* The last it was to ring at, up to now, or the first after; 0 when none */
