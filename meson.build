@@ -351,6 +351,7 @@ executable('lumen-wm',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
   'openbox/volume-panel.c',
+  'openbox/bluetooth-panel.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -443,6 +444,11 @@ test('snap-geometry', executable('snap-geometry',
 
 test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
+test('bluetooth-panel', executable('bluetooth-panel',
+  'tests/shelf/bluetooth-panel.c', 'openbox/bluetooth-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 
