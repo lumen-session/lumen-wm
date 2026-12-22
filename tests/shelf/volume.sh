@@ -9,6 +9,8 @@
 # binary, PULSEAUDIO the server. Needs Xvfb, xdotool, ImageMagick, pactl and
 # pulseaudio; without the last two it is skipped. KEEP=dir keeps pictures.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 PREFIX=${1:-/usr/local}
 LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 PULSEAUDIO=${PULSEAUDIO:-pulseaudio}

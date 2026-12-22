@@ -8,6 +8,8 @@
 # PREFIX is where Lumen is installed (default /usr/local). LUMEN names another
 # binary. Needs Xvfb, xterm, xdotool and ImageMagick.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 PREFIX=${1:-/usr/local}
 LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)

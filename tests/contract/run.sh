@@ -9,6 +9,8 @@
 # contract-x11 binary (default: build/contract-x11, from `meson setup build`).
 # Needs Xvfb.
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 PREFIX=${1:-/usr/local}
 [ $# -gt 0 ] && shift
 HERE=$(cd "$(dirname "$0")" && pwd)

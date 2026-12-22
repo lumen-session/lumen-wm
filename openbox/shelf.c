@@ -19,6 +19,8 @@
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
+#include "bluetooth.h"
+#include "bluetooth-panel.h"
 #include "event.h"
 #include "grab.h"
 #include "openbox.h"
@@ -85,6 +87,7 @@
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
 #define ZOOM_MS     16       /* and of the volume's zoom */
+#define BEAT_US     1200000  /* between the zooms of what waits for a click */
 #define GUEST_US    5000000  /* then a missing desktop file is looked for anew */
 #define THUMB_W     224  /* a window's picture over its tile */
 #define THUMB_H     140
@@ -113,6 +116,7 @@
 #define HIT_POWER   (-92)
 #define HIT_BATT    (-93)
 #define HIT_LAN     (-94)
+#define HIT_BT      (-95)
 #define HIT_PREV    (-100)
 #define HIT_TRAY    (-200)   /* the first icon; the nth is HIT_TRAY - n */
 #define HIT_TOGGLE  (-101)
@@ -460,6 +464,12 @@ static struct {
     gboolean         volume_own; /* it was the sound server's */
     gint64           zoom;       /* when it last went up or down, or 0 */
     gint             zoom_dir;
+    gboolean         show_bt;    /* there is an adapter */
+    gdouble          bt_x;       /* the middle of its column */
+    guint            bt_n;       /* the connected devices, as last painted */
+    gboolean         bt_known;   /* they were counted before */
+    gint64           bt_zoom;    /* when one came or went, or 0 */
+    gint             bt_dir;
     gint             clock_w;
     gint             tray_n;     /* how many status icons are shown */
     gchar           *lan;        /* the wired interface in use, or NULL */
@@ -790,6 +800,28 @@ static void glyph_mic(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint(cr);
+}
+
+/* on: 0 it is off, 1 on, 2 with something connected */
+static void glyph_bluetooth(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
+                            Rgb accent, gint on)
+{
+    cairo_push_group(cr);
+    glyph_begin(cr, x, y, ink);
+    cairo_move_to(cr, 7, 7); cairo_line_to(cr, 17, 17);
+    cairo_line_to(cr, 12, 22); cairo_line_to(cr, 12, 2);
+    cairo_line_to(cr, 17, 7); cairo_line_to(cr, 7, 17);
+    cairo_stroke(cr);
+    if (!on) glyph_slash(cr);
+    if (on > 1) {
+        cairo_new_path(cr);
+        cairo_arc(cr, 21, 12, 3, 0, 2 * G_PI);
+        set_rgb(cr, accent, 1);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, on ? 1 : 0.5);
 }
 
 static void glyph_battery(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
@@ -1806,11 +1838,12 @@ static void layout(void)
     battery_poll();
     net_poll();
     lan_poll();
+    S.show_bt = config_shelf_bluetooth && bluetooth_present();
     S.tray_n = config_shelf_tray ? tray_count() : 0;
     S.clock_w = clock_width();
     S.status_w = 2 * PAD + S.clock_w + DIVIDER_W + tray_w() + battery_w() +
         lan_w() +
-        (S.show_net ? 3 : 2) * col_w();
+        (2 + !!S.show_net + !!S.show_bt) * col_w();
     row_w = S.dock_w + ISLAND_GAP + S.status_w;
     if (S.marked_w) row_w += ISLAND_GAP + S.marked_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
@@ -2309,6 +2342,57 @@ static gboolean draw_volume_frame(cairo_t *cr, gint64 now)
     return TRUE;
 }
 
+/* A device came or went since the last time */
+static void bt_follow(void)
+{
+    const guint n = bluetooth_connected();
+
+    if (S.show_bt && S.bt_known && n != S.bt_n) {
+        S.bt_zoom = g_get_monotonic_time();
+        S.bt_dir = n > S.bt_n ? 1 : -1;
+    }
+    S.bt_n = n;
+    S.bt_known = S.show_bt;
+}
+
+static gboolean bt_waits(void);
+
+static void draw_bt(cairo_t *cr)
+{
+    glyph_bluetooth(cr, S.bt_x - GLYPH / 2.0,
+                    S.island_y + (ISLAND_H - GLYPH) / 2.0, S.m->ink,
+                    S.m->accent, bluetooth_powered() ? 1 + !!S.bt_n : 0);
+}
+
+/* The same for Bluetooth, which also beats while a device waits for an answer.
+   When to draw it again, in ms, or 0. */
+static guint draw_bt_frame(cairo_t *cr, gint64 now)
+{
+    const gdouble cy = S.island_y + ISLAND_H / 2.0;
+    const gboolean waits = bt_waits();
+    gdouble scale, alpha;
+
+    if (!S.show_bt) return 0;
+    draw_bt(cr);
+    if (waits && now - S.bt_zoom >= BEAT_US) {
+        S.bt_zoom = now;
+        S.bt_dir = 1;
+    }
+    if (!S.bt_zoom || !volume_zoom(now - S.bt_zoom, S.bt_dir, &scale, &alpha))
+    {
+        if (!waits) S.bt_zoom = 0;
+        return waits ? PULSE_MS : 0;
+    }
+    cairo_push_group(cr);
+    cairo_translate(cr, S.bt_x, cy);
+    cairo_scale(cr, scale, scale);
+    cairo_translate(cr, -S.bt_x, -cy);
+    draw_bt(cr);
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, alpha);
+    return ZOOM_MS;
+}
+
 /* Not part of what paint() keeps */
 static gboolean moves(const Tile *t)
 {
@@ -2348,7 +2432,7 @@ static void paint_frame(void)
     cairo_surface_t *img;
     ObImage pic;
     cairo_t *cr;
-    guint i, next = 0;
+    guint i, next = 0, bt;
 
     if (!S.ready || !S.shown || !S.base) return;
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
@@ -2365,6 +2449,8 @@ static void paint_frame(void)
         else if (!next) next = PULSE_MS;
     }
     if (draw_volume_frame(cr, now)) next = ZOOM_MS;
+    bt = draw_bt_frame(cr, now);
+    if (bt && (!next || bt < next)) next = bt;
     cairo_destroy(cr);
     if (S.anim_id) g_source_remove(S.anim_id);
     S.anim_id = next ? g_timeout_add(next, anim_cb, NULL) : 0;
@@ -2397,6 +2483,7 @@ static void paint(void)
     y = S.island_y;
     update_art();
     volume_follow();
+    bt_follow();
 
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, S.ww, S.wh);
     cr = cairo_create(img);
@@ -2530,7 +2617,9 @@ static void paint(void)
                              y + 38, m->ink, 0.7);
             gx += cw;
         }
-        S.volume_x = gx + cw / 2.0;     /* paint_frame() draws it */
+        /* paint_frame() draws both */
+        if (S.show_bt) { S.bt_x = gx + cw / 2.0; gx += cw; }
+        S.volume_x = gx + cw / 2.0;
         gx += cw;
         glyph_power(cr, gx + (cw - GLYPH) / 2.0, gy_bare, m->ink);
         g_free(bt); g_free(nt);
@@ -2671,6 +2760,9 @@ static gchar *signature(void)
     lan_poll();
     if (S.lan)
         g_string_append_printf(g, "|l:%s %s %s", S.lan, S.lan_down, S.lan_up);
+    if (config_shelf_bluetooth && bluetooth_present())
+        g_string_append_printf(g, "|B:%d:%u:%d", bluetooth_powered(),
+                               bluetooth_connected(), !!bluetooth_question());
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
                                shelf_kitty_sprite());
@@ -2938,7 +3030,7 @@ static void kitty_changed(void)
     if (S.win) g_idle_add(kitty_changed_idle, NULL);
 }
 
-static void panel_update(void);
+static void volume_panel_update(void);
 
 static void volume_changed(void)
 {
@@ -2953,7 +3045,16 @@ static void volume_changed(void)
         if (!own) refresh_feed(&S.vol);
     }
     tick(NULL);
-    panel_update();
+    volume_panel_update();
+}
+
+static void bt_panel_update(void);
+
+static void bt_changed(void)
+{
+    if (!S.win) return;
+    tick(NULL);
+    bt_panel_update();
 }
 
 /* the command, while no sound server answers */
@@ -2988,6 +3089,8 @@ static void start_feeds(void)
     }
     if (config_shelf_volume && config_shelf_volume->fallback)
         audio_startup(volume_changed);
+    if (config_shelf_bluetooth) bluetooth_startup(bt_changed);
+    else bluetooth_shutdown();
     if (config_shelf_weather) {
         S.has_weather = TRUE;
         S.weather.command = config_shelf_weather->command;
@@ -2998,10 +3101,13 @@ static void start_feeds(void)
     }
 }
 
-static void stop_feeds(void)
+/* Bluetooth stays when only the configuration is read again: BlueZ would take
+   the agent for a new one, that goes before any other program's */
+static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
     audio_shutdown();
+    if (!reconfig) bluetooth_shutdown();
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
@@ -3504,33 +3610,48 @@ static void preview_client_gone(ObClient *c, gpointer data)
 
 static gint hit(gint x, gint y);
 
-/* ---- the volume's panel --------------------------------------------------- */
+/* ---- the panels ----------------------------------------------------------- */
+
+/* What opens over a glyph of the status island and stays while it is used.
+   There is one window for all of them: one is open at a time. */
+typedef struct {
+    gboolean (*available)(void);
+    gdouble  (*anchor)(void);        /* the middle of its glyph */
+    void     (*opening)(void);
+    void     (*layout)(gint max_h, gint *w, gint *h);
+    gint     (*row_at)(gint y);      /* or -1 */
+    void     (*draw)(cairo_t *cr, const Material *m);
+    /* the wheel comes from anywhere, the buttons only from inside; row is -1
+       when it is on none */
+    void     (*wheel)(const ObInputEvent *e, gint row, gint dir);
+    void     (*press)(const ObInputEvent *e, gint row);
+    gboolean (*motion)(const ObInputEvent *e);      /* TRUE: it is held */
+    void     (*release)(const ObInputEvent *e);
+    gboolean (*key)(const ObInputEvent *e);         /* TRUE: it was for it */
+    void     (*closed)(void);
+} PanelKind;
 
 static struct {
-    ObWindowId win;        /* 0 when it isn't open */
+    const PanelKind *kind;
+    ObWindowId win;        /* 0 when none is open */
     Rect       area;       /* on the screen, without the shadow */
     gint       margin;
-    VolumeRow  rows[VOLUME_ROWS_MAX];
-    gint       n;
     gint       hover;      /* a row, or -1 */
-    gint       drag;       /* the kind whose slider is held, or -1 */
-    gchar     *drag_name;  /* and its device */
-    gboolean   settings;   /* there is a program for them */
     guint      grab_id;
     cairo_surface_t *back; /* the empty panel */
-} V = { .hover = -1, .drag = -1 };
+} PN = { .hover = -1 };
 
 static cairo_surface_t *panel_back(gint ww, gint wh)
 {
-    const gint s = V.margin, w = V.area.width, h = V.area.height;
+    const gint s = PN.margin, w = PN.area.width, h = PN.area.height;
     const Material *m = S.m;
     cairo_t *cr;
 
-    if (V.back && cairo_image_surface_get_width(V.back) == ww &&
-        cairo_image_surface_get_height(V.back) == wh) return V.back;
-    if (V.back) cairo_surface_destroy(V.back);
-    V.back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
-    cr = cairo_create(V.back);
+    if (PN.back && cairo_image_surface_get_width(PN.back) == ww &&
+        cairo_image_surface_get_height(PN.back) == wh) return PN.back;
+    if (PN.back) cairo_surface_destroy(PN.back);
+    PN.back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(PN.back);
     if (s) {
         shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
         shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
@@ -3546,10 +3667,201 @@ static cairo_surface_t *panel_back(gint ww, gint wh)
     set_rgb(cr, m->stroke, m->stroke_a);
     cairo_stroke(cr);
     cairo_destroy(cr);
-    return V.back;
+    return PN.back;
 }
 
-static void panel_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
+static void panel_paint(void)
+{
+    const gint ww = PN.area.width + 2 * PN.margin;
+    const gint wh = PN.area.height + 2 * PN.margin;
+    cairo_surface_t *dst;
+    cairo_t *cr;
+    ObImage img;
+
+    /* what was just set may have found the shelf under a fullscreen window,
+       which closes it */
+    if (!PN.win) return;
+    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(dst);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    cairo_set_source_surface(cr, panel_back(ww, wh), 0, 0);
+    cairo_paint(cr);
+    cairo_translate(cr, PN.margin, PN.margin);
+    PN.kind->draw(cr, S.m);
+    cairo_destroy(cr);
+    cairo_surface_flush(dst);
+    img.data = (const guint32*)cairo_image_surface_get_data(dst);
+    img.width = ww;
+    img.height = wh;
+    img.stride = cairo_image_surface_get_stride(dst);
+    ob_backend->canvas_present(PN.win, &img, NULL);
+    cairo_surface_destroy(dst);
+    ob_backend->flush(FALSE);
+}
+
+/* Lay it out for what there is now, over its glyph */
+static void panel_place(void)
+{
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
+    const gint bottom = S.wy + S.island_y - MENU_GAP;
+    gint w;
+    Rect r;
+
+    PN.kind->layout(bottom - mon->y - 8, &w, &PN.area.height);
+    PN.area.width = w;
+    PN.area.x = CLAMP(S.wx + (gint)PN.kind->anchor() - w / 2, mon->x + 8,
+                     MAX(mon->x + 8, mon->x + mon->width - 8 - w));
+    PN.area.y = bottom - PN.area.height;
+    paint_place(PN.win, PN.area.x - PN.margin, PN.area.y - PN.margin,
+                PN.area.width + 2 * PN.margin, PN.area.height + 2 * PN.margin);
+    RECT_SET(r, PN.margin, PN.margin, PN.area.width, PN.area.height);
+    ob_backend->canvas_set_input(PN.win, &r, 1);
+}
+
+static void panel_close(void)
+{
+    const PanelKind *kind = PN.kind;
+    gulong ignore;
+
+    if (!PN.win) return;
+    if (PN.grab_id) g_source_remove(PN.grab_id);
+    PN.grab_id = 0;
+    ungrab_pointer();
+    if (grab_on_keyboard()) ungrab_keyboard();
+    /* what was under it gets no focus for that */
+    ignore = event_start_ignore_all_enters();
+    ob_backend->canvas_free(PN.win);
+    event_end_ignore_all_enters(ignore);
+    if (PN.back) cairo_surface_destroy(PN.back);
+    PN.back = NULL;
+    PN.win = 0;
+    PN.hover = -1;
+    PN.kind = NULL;
+    if (kind->closed) kind->closed();
+}
+
+static void panel_open(const PanelKind *kind)
+{
+    if (PN.win || !S.shown || !kind->available() || event_input_second())
+        return;
+    preview_close();
+    menu_frame_hide_all();
+    /* as the menus: every click comes here, and the ones outside close it */
+    if (!grab_pointer(TRUE, FALSE, OB_CURSOR_POINTER)) return;
+    if (!grab_keyboard()) { ungrab_pointer(); return; }
+
+    PN.kind = kind;
+    if (kind->opening) kind->opening();
+    PN.win = (ObWindowId)ob_backend->canvas_new(
+        OB_CANVAS_POPUP, OB_SURFACE_NONE, OB_CANVAS_INPUT_POINTER |
+        OB_CANVAS_ALPHA);
+    PN.margin = ob_backend->canvas_has_alpha(PN.win) ? CARD_SHADOW : 0;
+    panel_place();
+    panel_paint();
+    ob_backend->canvas_show(PN.win, TRUE);
+    ob_backend->flush(FALSE);
+}
+
+/* What this kind of panel shows is other than it was */
+static void panel_update(const PanelKind *kind)
+{
+    if (!PN.win || PN.kind != kind) return;
+    if (!kind->available()) { panel_close(); return; }
+    panel_place();
+    panel_paint();
+}
+
+/* The glyph it is over, or its monitor, may be elsewhere now */
+static void panel_follow(void)
+{
+    const Rect was = PN.area;
+
+    if (!PN.win) return;
+    panel_place();
+    if (!RECT_EQUAL(was, PN.area)) panel_paint();
+}
+
+/* The keys that leave the panel open: the volume's, the players' and the
+   brightness's */
+static gboolean sound_key(guint32 sym)
+{
+    switch (sym) {
+    case XKB_KEY_XF86AudioRaiseVolume:
+    case XKB_KEY_XF86AudioLowerVolume:
+    case XKB_KEY_XF86AudioMute:
+    case XKB_KEY_XF86AudioMicMute:
+    case XKB_KEY_XF86AudioPlay:
+    case XKB_KEY_XF86AudioPause:
+    case XKB_KEY_XF86AudioStop:
+    case XKB_KEY_XF86AudioNext:
+    case XKB_KEY_XF86AudioPrev:
+    case XKB_KEY_XF86MonBrightnessUp:
+    case XKB_KEY_XF86MonBrightnessDown:
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+/* The command of a key takes the keyboard from the panel */
+static gboolean panel_grab_again(gpointer data)
+{
+    PN.grab_id = 0;
+    if (!grab_on_keyboard() && !grab_keyboard()) panel_close();
+    return FALSE;
+}
+
+/* FALSE when it is for others too */
+static gboolean panel_input(const ObInputEvent *e)
+{
+    const gboolean inside = RECT_CONTAINS(PN.area, e->root_x, e->root_y);
+    const gint row = inside ? PN.kind->row_at(e->root_y - PN.area.y) : -1;
+
+    switch (e->type) {
+    case OB_INPUT_MOTION:
+        if (PN.kind->motion && PN.kind->motion(e)) return TRUE;
+        if (row != PN.hover) { PN.hover = row; panel_paint(); }
+        return TRUE;
+    case OB_INPUT_BUTTON_PRESS:
+        if (e->button == 4 || e->button == 5) {
+            if (PN.kind->wheel) PN.kind->wheel(e, row, e->button == 4 ? 1 : -1);
+        } else if (!inside)
+            panel_close();
+        else if (e->button == 1 && row >= 0)
+            PN.kind->press(e, row);
+        return TRUE;
+    case OB_INPUT_BUTTON_RELEASE:
+        if (e->button == 1 && PN.kind->release) PN.kind->release(e);
+        return TRUE;
+    case OB_INPUT_KEY_PRESS:
+        if (PN.kind->key && PN.kind->key(e)) return TRUE;
+        if (e->keysym == XKB_KEY_Escape) { panel_close(); return TRUE; }
+        if (e->key_mod) return TRUE;
+        /* any other may start what needs the pointer and the keyboard */
+        if (!sound_key(e->keysym)) panel_close();
+        else if (!PN.grab_id)
+            PN.grab_id = g_idle_add(panel_grab_again, NULL);
+        return FALSE;
+    case OB_INPUT_LEAVE:
+    case OB_INPUT_ENTER:
+        return e->over == (guintptr)PN.win;
+    default:
+        return FALSE;
+    }
+}
+
+/* ---- the volume's panel --------------------------------------------------- */
+
+static struct {
+    VolumeRow  rows[VOLUME_ROWS_MAX];
+    gint       n;
+    gint       drag;       /* the kind whose slider is held, or -1 */
+    gchar     *drag_name;  /* and its device */
+    gboolean   settings;   /* there is a program for them */
+} V = { .drag = -1 };
+
+static void volume_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
 {
     const ObAudioDevice *d = audio_default(r->kind);
     const gdouble cy = r->y + r->h / 2.0;
@@ -3588,33 +3900,17 @@ static void panel_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
     g_free(t);
 }
 
-static void panel_paint(void)
+static void volume_draw(cairo_t *cr, const Material *m)
 {
-    const gint ww = V.area.width + 2 * V.margin;
-    const gint wh = V.area.height + 2 * V.margin;
     const gint x = VOLUME_PANEL_PAD, w = VOLUME_PANEL_W - 2 * VOLUME_PANEL_PAD;
     const RrFont *font = ob_rr_theme->menu_font;
-    const Material *m = S.m;
-    cairo_surface_t *dst;
-    cairo_t *cr;
-    ObImage img;
     gint i;
-
-    /* a level that was just set may have found the shelf under a fullscreen
-       window, which closes it */
-    if (!V.win) return;
-    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
-    cr = cairo_create(dst);
-    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-    cairo_set_source_surface(cr, panel_back(ww, wh), 0, 0);
-    cairo_paint(cr);
-    cairo_translate(cr, V.margin, V.margin);
 
     for (i = 0; i < V.n; ++i) {
         const VolumeRow *r = &V.rows[i];
         const gdouble cy = r->y + r->h / 2.0;
 
-        if (V.hover == i && V.drag < 0 && (r->type == VOLUME_ROW_DEVICE ||
+        if (PN.hover == i && V.drag < 0 && (r->type == VOLUME_ROW_DEVICE ||
                                            r->type == VOLUME_ROW_SETTINGS)) {
             rrect(cr, x, r->y, w, r->h, 8);
             set_rgb(cr, m->hover, m->hover_a);
@@ -3627,7 +3923,7 @@ static void panel_paint(void)
                       w - 16, r->h, m->ink, 0.62);
             break;
         case VOLUME_ROW_SLIDER:
-            panel_slider(cr, r, m);
+            volume_slider(cr, r, m);
             break;
         case VOLUME_ROW_DEVICE: {
             const ObAudioDevice *d = audio_nth(r->kind, r->n);
@@ -3662,104 +3958,38 @@ static void panel_paint(void)
             break;
         }
     }
-    cairo_destroy(cr);
-    cairo_surface_flush(dst);
-    img.data = (const guint32*)cairo_image_surface_get_data(dst);
-    img.width = ww;
-    img.height = wh;
-    img.stride = cairo_image_surface_get_stride(dst);
-    ob_backend->canvas_present(V.win, &img, NULL);
-    cairo_surface_destroy(dst);
-    ob_backend->flush(FALSE);
 }
 
-/* Lay it out for the devices there are now, over the glyph */
-static void panel_place(void)
+static void volume_opening(void)
 {
-    const Rect *mon =
-        screen_physical_area_monitor(screen_monitor_primary(FALSE));
+    gchar *settings = g_find_program_in_path("lumen-settings");
+
+    V.settings = !!settings;
+    g_free(settings);
+}
+
+static void volume_layout(gint max_h, gint *w, gint *h)
+{
     const guint count[2] = { audio_count(OB_AUDIO_OUTPUT),
                              audio_count(OB_AUDIO_INPUT) };
     const gint chosen[2] = { audio_chosen(OB_AUDIO_OUTPUT),
                              audio_chosen(OB_AUDIO_INPUT) };
-    const gint bottom = S.wy + S.island_y - MENU_GAP;
-    Rect r;
 
-    V.n = volume_rows(V.rows, count, chosen, V.settings, bottom - mon->y - 8,
-                      &V.area.height);
-    V.area.width = VOLUME_PANEL_W;
-    V.area.x = CLAMP(S.wx + (gint)S.volume_x - VOLUME_PANEL_W / 2, mon->x + 8,
-                     MAX(mon->x + 8, mon->x + mon->width - 8 - VOLUME_PANEL_W));
-    V.area.y = bottom - V.area.height;
-    if (V.hover >= V.n) V.hover = -1;
-    paint_place(V.win, V.area.x - V.margin, V.area.y - V.margin,
-                V.area.width + 2 * V.margin, V.area.height + 2 * V.margin);
-    RECT_SET(r, V.margin, V.margin, V.area.width, V.area.height);
-    ob_backend->canvas_set_input(V.win, &r, 1);
+    V.n = volume_rows(V.rows, count, chosen, V.settings, max_h, h);
+    *w = VOLUME_PANEL_W;
+    if (PN.hover >= V.n) PN.hover = -1;
 }
 
-static void panel_close(void)
+static gint volume_at(gint y)
 {
-    gulong ignore;
+    const VolumeRow *r = volume_row_at(V.rows, V.n, y);
 
-    if (!V.win) return;
-    if (V.grab_id) g_source_remove(V.grab_id);
-    V.grab_id = 0;
-    ungrab_pointer();
-    if (grab_on_keyboard()) ungrab_keyboard();
-    /* what was under it gets no focus for that */
-    ignore = event_start_ignore_all_enters();
-    ob_backend->canvas_free(V.win);
-    event_end_ignore_all_enters(ignore);
-    if (V.back) cairo_surface_destroy(V.back);
-    V.back = NULL;
-    g_free(V.drag_name);
-    V.drag_name = NULL;
-    V.win = 0;
-    V.hover = V.drag = -1;
+    return r ? r - V.rows : -1;
 }
 
-static void panel_open(void)
+static gdouble volume_anchor(void)
 {
-    gchar *settings;
-
-    if (V.win || !S.shown || !own_volume() || event_input_second()) return;
-    preview_close();
-    menu_frame_hide_all();
-    /* as the menus: every click comes here, and the ones outside close it */
-    if (!grab_pointer(TRUE, FALSE, OB_CURSOR_POINTER)) return;
-    if (!grab_keyboard()) { ungrab_pointer(); return; }
-
-    settings = g_find_program_in_path("lumen-settings");
-    V.settings = !!settings;
-    g_free(settings);
-    V.win = (ObWindowId)ob_backend->canvas_new(
-        OB_CANVAS_POPUP, OB_SURFACE_NONE, OB_CANVAS_INPUT_POINTER |
-        OB_CANVAS_ALPHA);
-    V.margin = ob_backend->canvas_has_alpha(V.win) ? CARD_SHADOW : 0;
-    panel_place();
-    panel_paint();
-    ob_backend->canvas_show(V.win, TRUE);
-    ob_backend->flush(FALSE);
-}
-
-/* The devices, or what they say, are others */
-static void panel_update(void)
-{
-    if (!V.win) return;
-    if (!own_volume()) { panel_close(); return; }
-    panel_place();
-    panel_paint();
-}
-
-/* The glyph it is over, or its monitor, may be elsewhere now */
-static void panel_follow(void)
-{
-    const Rect was = V.area;
-
-    if (!V.win) return;
-    panel_place();
-    if (!RECT_EQUAL(was, V.area)) panel_paint();
+    return S.volume_x;
 }
 
 static void step_volume(ObAudioKind kind, gint by)
@@ -3774,61 +4004,27 @@ static void step_volume(ObAudioKind kind, gint by)
 static void slide_volume(gint root_x)
 {
     const ObAudioDevice *d = audio_default(V.drag);
-    const gint to = volume_slider_value(root_x - V.area.x);
+    const gint to = volume_slider_value(root_x - PN.area.x);
 
     /* the device went away: another one is not to jump to this level */
     if (!d || g_strcmp0(d->name, V.drag_name)) V.drag = -1;
     else if (to != d->volume) audio_set_volume(V.drag, to);
 }
 
-/* The keys that leave the panel open: the volume's, the players' and the
-   brightness's */
-static gboolean sound_key(guint32 sym)
+static void volume_wheel(const ObInputEvent *e, gint row, gint dir)
 {
-    switch (sym) {
-    case XKB_KEY_XF86AudioRaiseVolume:
-    case XKB_KEY_XF86AudioLowerVolume:
-    case XKB_KEY_XF86AudioMute:
-    case XKB_KEY_XF86AudioMicMute:
-    case XKB_KEY_XF86AudioPlay:
-    case XKB_KEY_XF86AudioPause:
-    case XKB_KEY_XF86AudioStop:
-    case XKB_KEY_XF86AudioNext:
-    case XKB_KEY_XF86AudioPrev:
-    case XKB_KEY_XF86MonBrightnessUp:
-    case XKB_KEY_XF86MonBrightnessDown:
-        return TRUE;
-    default:
-        return FALSE;
-    }
+    if (row >= 0 && V.rows[row].type <= VOLUME_ROW_DEVICE)
+        step_volume(V.rows[row].kind, 5 * dir);
+    else if (e->over == (guintptr)S.win && hit(e->x, e->y) == HIT_VOL)
+        step_volume(OB_AUDIO_OUTPUT, 5 * dir);
 }
 
-/* The command of a key takes the keyboard from the panel */
-static gboolean panel_grab_again(gpointer data)
+static void volume_press(const ObInputEvent *e, gint row)
 {
-    V.grab_id = 0;
-    if (!grab_on_keyboard() && !grab_keyboard()) panel_close();
-    return FALSE;
-}
+    const VolumeRow *r = &V.rows[row];
 
-static void panel_press(const ObInputEvent *e, const VolumeRow *r)
-{
-    const gint x = e->root_x - V.area.x;
-
-    if (e->button == 4 || e->button == 5) {
-        const gint by = e->button == 4 ? 5 : -5;
-        if (r && r->type <= VOLUME_ROW_DEVICE) step_volume(r->kind, by);
-        else if (e->over == (guintptr)S.win && hit(e->x, e->y) == HIT_VOL)
-            step_volume(OB_AUDIO_OUTPUT, by);
-        return;
-    }
-    if (!RECT_CONTAINS(V.area, e->root_x, e->root_y)) {
-        panel_close();
-        return;
-    }
-    if (e->button != 1 || !r) return;
     if (r->type == VOLUME_ROW_SLIDER) {
-        if (x < VOLUME_SLIDER_X - 10) {
+        if (e->root_x - PN.area.x < VOLUME_SLIDER_X - 10) {
             audio_toggle_mute(r->kind);
         } else if (audio_default(r->kind)) {
             V.drag = r->kind;
@@ -3845,39 +4041,475 @@ static void panel_press(const ObInputEvent *e, const VolumeRow *r)
     }
 }
 
-/* FALSE when it is for others too */
-static gboolean panel_input(const ObInputEvent *e)
+static gboolean volume_motion(const ObInputEvent *e)
 {
-    const VolumeRow *r = !RECT_CONTAINS(V.area, e->root_x, e->root_y) ? NULL :
-        volume_row_at(V.rows, V.n, e->root_y - V.area.y);
-    gint hover;
+    if (V.drag < 0) return FALSE;
+    slide_volume(e->root_x);
+    return TRUE;
+}
 
-    switch (e->type) {
-    case OB_INPUT_MOTION:
-        if (V.drag >= 0) { slide_volume(e->root_x); return TRUE; }
-        hover = r ? r - V.rows : -1;
-        if (hover != V.hover) { V.hover = hover; panel_paint(); }
-        return TRUE;
-    case OB_INPUT_BUTTON_PRESS:
-        panel_press(e, r);
-        return TRUE;
-    case OB_INPUT_BUTTON_RELEASE:
-        if (e->button == 1 && V.drag >= 0) { V.drag = -1; panel_paint(); }
-        return TRUE;
-    case OB_INPUT_KEY_PRESS:
-        if (e->keysym == XKB_KEY_Escape) { panel_close(); return TRUE; }
-        if (e->key_mod) return TRUE;
-        /* any other may start what needs the pointer and the keyboard */
-        if (!sound_key(e->keysym)) panel_close();
-        else if (!V.grab_id)
-            V.grab_id = g_idle_add(panel_grab_again, NULL);
-        return FALSE;
-    case OB_INPUT_LEAVE:
-    case OB_INPUT_ENTER:
-        return e->over == (guintptr)V.win;
-    default:
-        return FALSE;
+static void volume_release(const ObInputEvent *e)
+{
+    if (V.drag < 0) return;
+    V.drag = -1;
+    panel_paint();
+}
+
+static void volume_closed(void)
+{
+    g_free(V.drag_name);
+    V.drag_name = NULL;
+    V.drag = -1;
+}
+
+static const PanelKind volume_panel = {
+    own_volume, volume_anchor, volume_opening, volume_layout, volume_at,
+    volume_draw, volume_wheel, volume_press, volume_motion, volume_release,
+    NULL, volume_closed
+};
+
+/* ---- the Bluetooth panel -------------------------------------------------- */
+
+#define ANSWER_US   600000  /* a click sooner than this is for what was there */
+#define SWITCH_W    36
+#define SWITCH_H    20
+
+typedef struct {
+    BtRowType  type;
+    gint       y;
+    gchar     *name;
+    gint64     since;
+} BtSpot;
+
+static struct {
+    BtRow      rows[BT_ROWS_MAX];
+    gint       n;
+    gboolean   settings;    /* there is a program for them */
+    gint       button;      /* the answer under the pointer: 0, 1 or -1 */
+    GString   *typed;
+    guint      serial;      /* the question that shows, or 0 */
+    BtSpot     spots[BT_ROWS_MAX];
+} T = { .button = -1 };
+
+/* What a click on a row is for: NULL for no more than the row's type */
+static gchar *bt_spot_name(const BtRow *r)
+{
+    const ObBtDevice *d;
+
+    if (r->type == BT_ROW_DEVICE && (d = bluetooth_nth(r->n)))
+        return g_strdup(d->path);
+    if (r->type == BT_ROW_BUTTONS) return g_strdup_printf("%u", T.serial);
+    return NULL;
+}
+
+/* Remember since when each thing is where it is. The panel hangs from its
+   bottom, so that is what the places are counted from. */
+static void bt_mark_spots(gint old_n, gint height)
+{
+    BtSpot now[BT_ROWS_MAX];
+    const gint64 time = g_get_monotonic_time();
+    gint i, j;
+
+    for (i = 0; i < T.n; ++i) {
+        BtSpot *s = &now[i];
+        s->type = T.rows[i].type;
+        s->y = T.rows[i].y - height;
+        s->name = bt_spot_name(&T.rows[i]);
+        s->since = old_n ? time : 0;    /* nothing was there before */
+        for (j = 0; j < old_n; ++j)
+            if (T.spots[j].type == s->type && T.spots[j].y == s->y &&
+                !g_strcmp0(T.spots[j].name, s->name))
+                s->since = T.spots[j].since;
     }
+    for (j = 0; j < old_n; ++j) g_free(T.spots[j].name);
+    memcpy(T.spots, now, T.n * sizeof *now);
+}
+
+static gboolean bt_types(const ObBtQuestion *q)
+{
+    return q && (q->kind == OB_BT_ASK_DIGITS || q->kind == OB_BT_ASK_PIN);
+}
+
+/* Which of the answers is at x */
+static gint bt_button_at(gint x)
+{
+    return bluetooth_question()->kind == OB_BT_ASK_SHOW ? 0 :
+        x >= BT_PANEL_W / 2;
+}
+
+static void bt_draw_switch(cairo_t *cr, const Material *m, gdouble cy)
+{
+    const gboolean on = bluetooth_powered() != bluetooth_switching();
+    const gdouble x = BT_PANEL_W - BT_PANEL_PAD - 8 - SWITCH_W;
+    const gdouble r = SWITCH_H / 2.0;
+
+    rrect(cr, x, cy - r, SWITCH_W, SWITCH_H, r);
+    set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.25);
+    cairo_fill(cr);
+    cairo_new_path(cr);
+    cairo_arc(cr, on ? x + SWITCH_W - r : x + r, cy, r - 3, 0, 2 * G_PI);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+}
+
+/* A smaller line of text, that says why something failed */
+static void bt_draw_small(cairo_t *cr, const gchar *str, const Material *m,
+                          gdouble x, gdouble cy, gdouble w)
+{
+    PangoLayout *l = text(cr, str, 11, PANGO_WEIGHT_NORMAL);
+    PangoRectangle r;
+
+    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_set_width(l, (gint)(w * PANGO_SCALE));
+    pango_layout_get_pixel_extents(l, NULL, &r);
+    set_rgb(cr, m->ink, 0.62);
+    cairo_move_to(cr, x, cy - r.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    g_object_unref(l);
+}
+
+static void bt_draw_device(cairo_t *cr, const BtRow *r, gboolean hover,
+                           const Material *m)
+{
+    const ObBtDevice *d = bluetooth_nth(r->n);
+    const RrFont *font = ob_rr_theme->menu_font;
+    const gint x = BT_PANEL_PAD + 8, right = BT_PANEL_W - BT_PANEL_PAD - 8;
+    const gint state_w = 104, level_w = 44;
+    gdouble name_h = r->h;
+    const gchar *state;
+    gint w = right - x - state_w - 8;
+
+    if (!d) return;
+    state = d->busy == OB_BT_CONNECTING ? _("Connecting...") :
+        d->busy == OB_BT_DISCONNECTING ? _("Disconnecting...") :
+        d->busy == OB_BT_PAIRING ? _("Pairing...") :
+        d->connected ? hover ? _("Disconnect") : _("Connected") :
+        d->paired ? _("Connect") : _("Pair");
+    menu_text(cr, state, font, RR_JUSTIFY_RIGHT, right - state_w, r->y,
+              state_w, r->h, d->connected && !d->busy ? m->accent : m->ink,
+              d->connected || hover ? 1 : 0.62);
+    if (d->battery >= 0) {
+        gchar *t = g_strdup_printf("%d%%", d->battery);
+        w -= level_w;
+        menu_text(cr, t, font, RR_JUSTIFY_RIGHT, x + w, r->y, level_w, r->h,
+                  m->ink, 0.62);
+        g_free(t);
+    }
+    if (d->error) {
+        name_h = 20;
+        bt_draw_small(cr, _(d->error), m, x, r->y + 25, right - x - state_w);
+    }
+    menu_text(cr, d->label, font, RR_JUSTIFY_LEFT, x, r->y, w, name_h, m->ink,
+              1);
+}
+
+static void bt_draw_code(cairo_t *cr, const BtRow *r, const ObBtQuestion *q,
+                         const Material *m)
+{
+    const gdouble cx = BT_PANEL_W / 2.0, cy = r->y + r->h / 2.0;
+    const gboolean types = bt_types(q);
+    const gchar *code = types ? T.typed->str : q->code;
+    PangoLayout *l = text(cr, *code ? code : " ", 26, PANGO_WEIGHT_SEMIBOLD);
+    PangoRectangle p;
+
+    pango_layout_get_pixel_extents(l, NULL, &p);
+    if (types) {
+        rrect(cr, BT_PANEL_PAD + 20.5, r->y + 4.5,
+              BT_PANEL_W - 2 * BT_PANEL_PAD - 41, r->h - 9, 8);
+        cairo_set_line_width(cr, 1);
+        set_rgb(cr, m->accent, 1);
+        cairo_stroke(cr);
+        cairo_rectangle(cr, *code ? floor(cx + p.width / 2.0) + 2 : floor(cx),
+                        cy - 13, 1.5, 26);
+        set_rgb(cr, m->ink, 1);
+        cairo_fill(cr);
+        if (!*code) { g_object_unref(l); return; }
+    }
+    set_rgb(cr, m->ink, 1);
+    cairo_move_to(cr, cx - p.width / 2.0, cy - p.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    /* what was typed on the device already */
+    if (q->entered && q->entered <= strlen(code)) {
+        PangoRectangle upto;
+        pango_layout_index_to_pos(l, q->entered, &upto);
+        cairo_rectangle(cr, cx - p.width / 2.0, cy + p.height / 2.0 - 2,
+                        q->entered == strlen(code) ? p.width :
+                        upto.x / (gdouble)PANGO_SCALE, 2);
+        set_rgb(cr, m->accent, 1);
+        cairo_fill(cr);
+    }
+    g_object_unref(l);
+}
+
+static void bt_draw_buttons(cairo_t *cr, const BtRow *r,
+                            const ObBtQuestion *q, const Material *m)
+{
+    const gdouble gap = 8, w = BT_PANEL_W - 2 * BT_PANEL_PAD - 16;
+    const gint n = q->kind == OB_BT_ASK_SHOW ? 1 : 2;
+    const gdouble bw = (w - gap * (n - 1)) / n;
+    gint i;
+
+    for (i = 0; i < n; ++i) {
+        const gdouble x = BT_PANEL_PAD + 8 + i * (bw + gap);
+        const gboolean ready = !i || !bt_types(q) ||
+            bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS);
+        rrect(cr, x, r->y + 6, bw, r->h - 12, 8);
+        if (i) set_rgb(cr, m->accent, ready ? 1 : 0.35);
+        else set_rgb(cr, m->ink, 0.12);
+        cairo_fill_preserve(cr);
+        if (T.button == i) {
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill_preserve(cr);
+        }
+        cairo_new_path(cr);
+        menu_text(cr, !i ? _("Cancel") :
+                  q->kind == OB_BT_ASK_SERVICE ? _("Allow") : _("Pair"), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_CENTER, x, r->y + 6, bw, r->h - 12,
+                  i ? m->body : m->ink, 1);
+    }
+}
+
+static void bt_draw(cairo_t *cr, const Material *m)
+{
+    const gint x = BT_PANEL_PAD, w = BT_PANEL_W - 2 * BT_PANEL_PAD;
+    const RrFont *font = ob_rr_theme->menu_font;
+    const ObBtQuestion *q = bluetooth_question();
+    gint i;
+
+    for (i = 0; i < T.n; ++i) {
+        const BtRow *r = &T.rows[i];
+        const gboolean hover = PN.hover == i;
+
+        if (hover && (r->type == BT_ROW_DEVICE || r->type == BT_ROW_SETTINGS ||
+                      (r->type == BT_ROW_SEARCH && !bluetooth_searching()))) {
+            rrect(cr, x, r->y, w, r->h, 8);
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill(cr);
+        }
+        switch (r->type) {
+        case BT_ROW_POWER:
+            menu_text(cr, "Bluetooth", font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      90, r->h, m->ink, 1);
+            if (bluetooth_error())
+                bt_draw_small(cr, _(bluetooth_error()), m, x + 98,
+                              r->y + r->h / 2.0, w - 106 - SWITCH_W - 8);
+            bt_draw_switch(cr, m, r->y + r->h / 2.0);
+            break;
+        case BT_ROW_DEVICE:
+            bt_draw_device(cr, r, hover, m);
+            break;
+        case BT_ROW_NONE:
+            menu_text(cr, _("No devices"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 16, r->h, m->ink, 0.62);
+            break;
+        case BT_ROW_RULE:
+            cairo_rectangle(cr, x + 8, floor(r->y + r->h / 2.0), w - 16, 1);
+            set_rgb(cr, m->divider, m->divider_a);
+            cairo_fill(cr);
+            break;
+        case BT_ROW_SEARCH:
+            menu_text(cr, bluetooth_searching() ? _("Looking for devices...") :
+                      _("Look for devices"), font, RR_JUSTIFY_LEFT, x + 8,
+                      r->y, w - 16, r->h, m->ink,
+                      bluetooth_searching() ? 0.62 : 1);
+            break;
+        case BT_ROW_SETTINGS:
+            menu_text(cr, _("Bluetooth settings..."), font, RR_JUSTIFY_LEFT,
+                      x + 8, r->y, w - 16, r->h, m->ink, 1);
+            break;
+        case BT_ROW_NAME:
+            if (q) menu_text(cr, q->label, font, RR_JUSTIFY_CENTER, x + 8,
+                             r->y, w - 16, r->h, m->ink, 1);
+            break;
+        case BT_ROW_ASK:
+            if (q) menu_text(cr,
+                             q->kind == OB_BT_ASK_CONFIRM ?
+                             _("Does it show this code?") :
+                             q->kind == OB_BT_ASK_ALLOW ?
+                             _("It wants to pair with this computer") :
+                             q->kind == OB_BT_ASK_SERVICE ?
+                             _("It wants to use this computer") :
+                             q->kind == OB_BT_ASK_DIGITS ?
+                             _("Type the number it shows") :
+                             q->kind == OB_BT_ASK_PIN ?
+                             _("Type its code, often 0000") :
+                             _("Type this on it, then Enter"), font,
+                             RR_JUSTIFY_CENTER, x + 4, r->y, w - 8, r->h,
+                             m->ink, 0.62);
+            break;
+        case BT_ROW_CODE:
+            if (q) bt_draw_code(cr, r, q, m);
+            break;
+        case BT_ROW_BUTTONS:
+            if (q) bt_draw_buttons(cr, r, q, m);
+            break;
+        }
+    }
+}
+
+static gboolean bt_available(void)
+{
+    return config_shelf_bluetooth && bluetooth_present();
+}
+
+static gdouble bt_anchor(void)
+{
+    return S.bt_x;
+}
+
+static void bt_opening(void)
+{
+    gchar *settings = g_find_program_in_path("lumen-settings");
+
+    T.settings = !!settings;
+    g_free(settings);
+    T.typed = g_string_new(NULL);
+    T.serial = 0;
+    T.n = 0;
+    T.button = -1;
+}
+
+static void bt_layout(gint max_h, gint *w, gint *h)
+{
+    const ObBtQuestion *q = bluetooth_question();
+    const BtView v = { bluetooth_powered(), T.settings, !!q,
+                       q && q->kind != OB_BT_ASK_ALLOW &&
+                       q->kind != OB_BT_ASK_SERVICE, TRUE,
+                       bluetooth_count() };
+    const gint old_n = T.n;
+
+    if ((q ? q->serial : 0) != T.serial) {
+        T.serial = q ? q->serial : 0;
+        g_string_truncate(T.typed, 0);
+        T.button = -1;
+    }
+    T.n = bt_rows(T.rows, &v, max_h, h);
+    bt_mark_spots(old_n, *h);
+    *w = BT_PANEL_W;
+    if (PN.hover >= T.n) PN.hover = -1;
+}
+
+static gint bt_at(gint y)
+{
+    const BtRow *r = bt_row_at(T.rows, T.n, y);
+
+    return r ? r - T.rows : -1;
+}
+
+/* The one that shows: it may be gone, with another in its place, before that is
+   painted */
+static const ObBtQuestion *bt_question(void)
+{
+    const ObBtQuestion *q = bluetooth_question();
+
+    return q && q->serial == T.serial ? q : NULL;
+}
+
+static void bt_yes(void)
+{
+    const ObBtQuestion *q = bt_question();
+
+    if (!q) return;
+    if (!bt_types(q)) bluetooth_answer("");
+    else if (bt_code_ready(T.typed, q->kind == OB_BT_ASK_DIGITS))
+        bluetooth_answer(T.typed->str);
+}
+
+static void bt_press(const ObInputEvent *e, gint row)
+{
+    const BtRow *r = &T.rows[row];
+
+    /* it came up under a click that was for something else */
+    if (g_get_monotonic_time() - T.spots[row].since < ANSWER_US) return;
+    switch (r->type) {
+    case BT_ROW_POWER:
+        if (e->root_x - PN.area.x >= BT_PANEL_W - BT_PANEL_PAD - 16 - SWITCH_W)
+            bluetooth_set_powered(!bluetooth_powered());
+        break;
+    case BT_ROW_DEVICE:
+        /* not by its place: the list may be another one already */
+        if (T.spots[row].name) bluetooth_use(T.spots[row].name);
+        break;
+    case BT_ROW_SEARCH:
+        bluetooth_search();
+        break;
+    case BT_ROW_SETTINGS:
+        panel_close();
+        launch("lumen-settings bluetooth");
+        break;
+    case BT_ROW_BUTTONS:
+        if (!bt_question()) break;
+        if (bt_button_at(e->root_x - PN.area.x)) bt_yes();
+        else bluetooth_answer(NULL);
+        break;
+    default:
+        break;
+    }
+}
+
+static gboolean bt_motion(const ObInputEvent *e)
+{
+    const gint row = RECT_CONTAINS(PN.area, e->root_x, e->root_y) ?
+        bt_at(e->root_y - PN.area.y) : -1;
+    const gint button = bluetooth_question() && row >= 0 &&
+        T.rows[row].type == BT_ROW_BUTTONS ?
+        bt_button_at(e->root_x - PN.area.x) : -1;
+
+    if (button == T.button) return FALSE;
+    T.button = button;
+    PN.hover = row;
+    panel_paint();
+    return TRUE;
+}
+
+static gboolean bt_key(const ObInputEvent *e)
+{
+    const ObBtQuestion *q = bt_question();
+
+    if (!q || e->keysym == XKB_KEY_Escape || sound_key(e->keysym))
+        return FALSE;
+    if (e->keysym == XKB_KEY_Return || e->keysym == XKB_KEY_KP_Enter) {
+        /* who asks on its own is let in by a click only: the key may have been
+           for a window */
+        if (q->ours && q->kind != OB_BT_ASK_SHOW) bt_yes();
+    } else if (bt_types(q) &&
+               bt_code_key(T.typed, q->kind == OB_BT_ASK_DIGITS, e->text,
+                           e->keysym == XKB_KEY_BackSpace))
+        panel_paint();
+    return TRUE;    /* a key by mistake doesn't end the pairing */
+}
+
+static void bt_closed(void)
+{
+    gint i;
+
+    for (i = 0; i < T.n; ++i) g_free(T.spots[i].name);
+    T.n = 0;
+    if (bluetooth_question()) bluetooth_answer(NULL);
+    bluetooth_search_end();
+    if (T.typed) g_string_free(T.typed, TRUE);
+    T.typed = NULL;
+}
+
+static const PanelKind bt_panel = {
+    bt_available, bt_anchor, bt_opening, bt_layout, bt_at, bt_draw, NULL,
+    bt_press, bt_motion, NULL, bt_key, bt_closed
+};
+
+static void bt_panel_update(void)
+{
+    panel_update(&bt_panel);
+}
+
+/* A question that waits for the panel to be opened */
+static gboolean bt_waits(void)
+{
+    return bluetooth_question() && !(PN.win && PN.kind == &bt_panel);
+}
+
+static void volume_panel_update(void)
+{
+    panel_update(&volume_panel);
 }
 
 static const Material *chosen_material(void)
@@ -3913,6 +4545,7 @@ void shelf_startup(gboolean reconfig)
     if (!config_shelf_enabled) {
         tray_shutdown();
         notify_shutdown();
+        bluetooth_shutdown();
         return;
     }
 
@@ -3985,7 +4618,7 @@ void shelf_shutdown(gboolean reconfig)
     if (S.guests) g_hash_table_destroy(S.guests);
     if (S.tiles) g_array_free(S.tiles, TRUE);
     if (sys_cmds) { g_ptr_array_free(sys_cmds, TRUE); sys_cmds = NULL; }
-    stop_feeds();
+    stop_feeds(reconfig);
     unload_pin_icons();
     g_free(S.sig);
     STRUT_PARTIAL_SET(shelf_strut, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -4022,9 +4655,14 @@ static gint hit(gint x, gint y)
             if (x >= gx && x < gx + lan_w()) return HIT_LAN;
             gx += lan_w();
         }
-        for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw)
+        for (i = S.show_net ? 0 : 1; i < 3; ++i, gx += cw) {
+            if (i == 1 && S.show_bt) {
+                if (x >= gx && x < gx + cw) return HIT_BT;
+                gx += cw;
+            }
             if (x >= gx && x < gx + cw)
                 return HIT_NET - i;
+        }
     }
     if (y < S.island_y + PAD || y >= S.island_y + PAD + TILE) return -1;
     if (x >= S.dock_x + PAD && x < S.dock_x + PAD + TILE) return 0;
@@ -4811,7 +5449,7 @@ gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;
 
-    if (V.win && panel_input(e)) return TRUE;
+    if (PN.win && panel_input(e)) return TRUE;
     if (P.win && e->over == (guintptr)P.win) {
         preview_input(e);
         return TRUE;
@@ -4879,6 +5517,8 @@ gboolean shelf_input(const ObInputEvent *e)
         } else if (h == 0 && (e->button == 1 || e->button == 3)) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
+        } else if (h == HIT_BT) {
+            if (e->button == 1 || e->button == 3) panel_open(&bt_panel);
         } else if (h <= HIT_NET && h >= HIT_LAN) {
             guint b = e->button;
             if (h == HIT_VOL && config_shelf_volume) {
@@ -4886,7 +5526,7 @@ gboolean shelf_input(const ObInputEvent *e)
                                    b == 4 ? config_shelf_volume->up :
                                    b == 5 ? config_shelf_volume->down : NULL;
                 if (own_volume()) {
-                    if (b == 1 || b == 3) panel_open();
+                    if (b == 1 || b == 3) panel_open(&volume_panel);
                     else if (b == 2) audio_toggle_mute(OB_AUDIO_OUTPUT);
                     else if (b == 4) step_volume(OB_AUDIO_OUTPUT, 5);
                     else if (b == 5) step_volume(OB_AUDIO_OUTPUT, -5);

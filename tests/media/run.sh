@@ -7,6 +7,8 @@
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb,
 # dbus-run-session, xdotool, xrandr and GTK 3 for Python (python3-gi).
 set -u
+# not the computer's own Bluetooth
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 if [ -z "${DESKTOP_TEST_BUS:-}" ]; then
     # a bus that starts nothing by itself: no portals, no notifications
     conf=$(mktemp)

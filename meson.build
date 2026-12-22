@@ -351,6 +351,8 @@ executable('lumen-wm',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
   'openbox/volume-panel.c',
+  'openbox/bluetooth-panel.c',
+  'openbox/bluetooth.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -424,6 +426,11 @@ executable('obxprop', 'tools/obxprop/obxprop.c',
 
 # an application with a status icon, for tests/tray/run.sh
 executable('tray-item', 'tests/tray/item.c', dependencies: gio)
+executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
+           'openbox/bluetooth-panel.c',
+           include_directories: include_directories('.', 'openbox'),
+           c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests
+           dependencies: gio)
 
 rendertest = executable('rendertest', 'obrender/test.c',
   c_args: '-DG_LOG_DOMAIN="RenderTest"',
@@ -443,6 +450,11 @@ test('snap-geometry', executable('snap-geometry',
 
 test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
+test('bluetooth-panel', executable('bluetooth-panel',
+  'tests/shelf/bluetooth-panel.c', 'openbox/bluetooth-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 

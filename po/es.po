@@ -530,6 +530,114 @@ msgid "Sound settings..."
 msgstr "Ajustes de sonido..."
 
 #: openbox/shelf.c
+msgid "Connecting..."
+msgstr "Conectando..."
+
+#: openbox/shelf.c
+msgid "Disconnecting..."
+msgstr "Desconectando..."
+
+#: openbox/shelf.c
+msgid "Pairing..."
+msgstr "Emparejando..."
+
+#: openbox/shelf.c
+msgid "Connected"
+msgstr "Conectado"
+
+#: openbox/shelf.c
+msgid "Connect"
+msgstr "Conectar"
+
+#: openbox/shelf.c
+msgid "Pair"
+msgstr "Emparejar"
+
+#: openbox/shelf.c
+msgid "No devices"
+msgstr "No hay dispositivos"
+
+#: openbox/shelf.c
+msgid "Looking for devices..."
+msgstr "Buscando dispositivos..."
+
+#: openbox/shelf.c
+msgid "Look for devices"
+msgstr "Buscar dispositivos"
+
+#: openbox/shelf.c
+msgid "Bluetooth settings..."
+msgstr "Ajustes de Bluetooth..."
+
+#: openbox/shelf.c
+msgid "Does it show this code?"
+msgstr "¿Muestra este código?"
+
+#: openbox/shelf.c
+msgid "It wants to pair with this computer"
+msgstr "Quiere emparejarse con este equipo"
+
+#: openbox/shelf.c
+msgid "It wants to use this computer"
+msgstr "Quiere usar este equipo"
+
+#: openbox/shelf.c
+msgid "Allow"
+msgstr "Permitir"
+
+#: openbox/shelf.c
+msgid "Type the number it shows"
+msgstr "Escribe el número que muestra"
+
+#: openbox/shelf.c
+msgid "Type its code, often 0000"
+msgstr "Escribe su código, suele ser 0000"
+
+#: openbox/shelf.c
+msgid "Type this on it, then Enter"
+msgstr "Escribe esto en él y pulsa Intro"
+
+#: openbox/bluetooth-panel.c
+msgid "Forget it and pair it again"
+msgstr "Olvídalo y emparéjalo de nuevo"
+
+#: openbox/bluetooth-panel.c
+msgid "There is nothing to connect it to"
+msgstr "No hay a qué conectarlo"
+
+#: openbox/bluetooth-panel.c
+msgid "It is off or too far away"
+msgstr "Apagado o demasiado lejos"
+
+#: openbox/bluetooth-panel.c
+msgid "The device refused"
+msgstr "El dispositivo lo rechazó"
+
+#: openbox/bluetooth-panel.c
+msgid "Blocked: airplane mode or a switch"
+msgstr "Bloqueado: modo avión o interruptor"
+
+#: openbox/bluetooth-panel.c
+msgid "Busy: try again"
+msgstr "Ocupado: prueba otra vez"
+
+#: openbox/bluetooth-panel.c
+msgid "The code was not right"
+msgstr "El código no era correcto"
+
+#: openbox/bluetooth-panel.c
+msgid "The device did not answer"
+msgstr "El dispositivo no respondió"
+
+#: openbox/bluetooth-panel.c
+msgid "Bluetooth is off"
+msgstr "El Bluetooth está apagado"
+
+#: openbox/bluetooth-panel.c
+msgid "It did not work"
+msgstr "No funcionó"
+
+#: openbox/shelf.c
 msgid "Stop task"
 msgstr "Detener tarea"
 
