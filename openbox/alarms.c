@@ -81,6 +81,7 @@ static struct {
     gchar           *data;      /* what it says; NULL when there is none */
     GFileMonitor    *monitor;
     gint             lock;      /* or -1; while these are the ones to ring */
+    gint        writing;    /* while one is changed: that lock, or -1 */
     gint64           waiting;   /* for the lock, from when */
     gboolean         server;    /* there is who shows notifications */
     void           (*changed)(void);
@@ -366,11 +367,37 @@ static void save(void)
     g_key_file_free(f);
 }
 
+static void change_end(void)
+{
+    if (A.writing >= 0) close(A.writing);
+    A.writing = -1;
+}
+
+/* Before any change to one: what is there now, and nobody else changes it until
+   change_end() or settled(). One who has it and doesn't go on (stopped, a disk
+   that hangs) isn't waited for, since the desktop stands still meanwhile. */
+static void change_begin(void)
+{
+    gchar *file = g_build_filename(g_get_user_data_dir(), "lumen",
+                                   "alarms.write", NULL);
+    const gint64 end = g_get_monotonic_time() + SECOND / 2;
+
+    change_end();
+    A.writing = open(file, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    g_free(file);
+    while (A.writing >= 0 && flock(A.writing, LOCK_EX | LOCK_NB) &&
+           (errno == EWOULDBLOCK || errno == EINTR) &&
+           g_get_monotonic_time() < end)
+        g_usleep(1000);
+    reload();
+}
+
 /* After any change to one */
 static void settled(void)
 {
     g_ptr_array_sort(A.all, compare);
     save();
+    change_end();
     changed();
     look();
 }
@@ -535,11 +562,12 @@ static void answered(guint id, gboolean snooze)
     ObAlarm *a;
     Ring *r;
 
-    reload();
+    if (!A.running) return;
+    change_begin();
     a = find(id);
     r = ring_of(id);
 
-    if (!a || !r || r->missed) { look(); return; }
+    if (!a || !r || r->missed) { change_end(); look(); return; }
     ring_drop(r);
     done(a);
     if (snooze) a->snooze = alarms_now() + SNOOZE_SECS;
@@ -589,7 +617,7 @@ static void showed(GObject *src, GAsyncResult *res, gpointer data)
         const guint id = r->id;
         ObAlarm *a;
         ring_drop(r);           /* the notification stays: it isn't known */
-        reload();
+        change_begin();
         if ((a = find(id))) done(a);
         settled();
         return;
@@ -907,7 +935,7 @@ void alarms_startup(void (*tell)(void), gboolean bus)
     A.changed = tell;
     A.bus = bus;
     A.cancel = g_cancellable_new();
-    A.lock = -1;
+    A.lock = A.writing = -1;
     A.all = g_ptr_array_new_with_free_func(alarm_free);
     file = file_name();
     dir = g_path_get_dirname(file);
@@ -985,9 +1013,9 @@ guint alarms_set(guint id, gint hour, gint minute, guint days, guint32 date,
     guint i;
 
     if (!A.running) return 0;
-    reload();
+    change_begin();
     a = id ? find(id) : NULL;
-    if (id ? !a : A.all->len >= ALARMS_MAX) return 0;
+    if (id ? !a : A.all->len >= ALARMS_MAX) { change_end(); return 0; }
     if (!a) {
         a = g_new0(ObAlarm, 1);
         for (i = 0; i < A.all->len; ++i)
@@ -1013,8 +1041,8 @@ void alarms_switch(guint id, gboolean on)
     ObAlarm *a;
 
     if (!A.running) return;
-    reload();
-    if (!(a = find(id))) return;
+    change_begin();
+    if (!(a = find(id))) { change_end(); return; }
     afresh(a);
     a->on = on;
     if (on && !a->days && !alarm_next(a, a->from)) {
@@ -1029,8 +1057,8 @@ void alarms_remove(guint id)
     ObAlarm *a;
 
     if (!A.running) return;
-    reload();
-    if (!(a = find(id))) return;
+    change_begin();
+    if (!(a = find(id))) { change_end(); return; }
     afresh(a);
     g_ptr_array_remove(A.all, a);
     settled();

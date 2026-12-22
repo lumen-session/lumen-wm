@@ -178,7 +178,12 @@ ObCanvasId x11_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
     w = XCreateWindow(obt_display, obt_root(ob_screen), 0, 0, 1, 1, 0,
                       depth, InputOutput, visual, mask, &attrib);
     /* so compositors can tell what it is */
-    if (layer == OB_CANVAS_MENU)
+    if (layer == OB_CANVAS_MENU ||
+        /* the shelf's panels and cards draw their shadow as the menus do.
+           picom with rules in its configuration goes by the type, and not by
+           the property below */
+        (layer == OB_CANVAS_POPUP && depth == 32 &&
+         (flags & OB_CANVAS_ALPHA)))
         OBT_PROP_SET32(w, NET_WM_WINDOW_TYPE, ATOM,
                        OBT_PROP_ATOM(NET_WM_WINDOW_TYPE_POPUP_MENU));
     else if (layer == OB_CANVAS_DIALOG)
