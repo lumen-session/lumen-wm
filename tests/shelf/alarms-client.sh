@@ -187,7 +187,7 @@ do_ set 0 09:00 0x1f 0 "$(printf 'Caf\xc3\xa9; [x]=1 \\n')"; until_ says "Caf"; 
 do_ restart; sleep 0.2; [ "$(now | cut -d: -f2-)" = "$(echo "$a" | cut -d: -f2-)" ]; ok $? "any name is read as it was written"
 for i in $(seq 105); do do_ set 0 10:00 0x7f 0 "n$i"; done; until_ says "n99 "; sleep 0.3; [ "$(now | grep -o ' \[' | wc -l)" = 101 ]; ok $? "there is an end to them"
 do_ quit; wait $CL; r=$?; [ $r = 0 ]; ok $? "it ends well"
-if [ "$(id -u)" != 0 ]; then chmod 500 "$WORK/data/lumen"; else rm -rf "$WORK/data/lumen"; : >"$WORK/data/lumen"; fi
+rm -rf "$WORK/data/lumen"; : >"$WORK/data/lumen"         # not a directory: nobody can write there, root neither
 client "$(at 08:00)"; do_ set 0 09:00 0x1f 0 X; until_ says "They can't be saved:"; ok $? "it tells when it can't be saved"
 do_ quit; wait $CL
 ! grep -E "CRITICAL|WARNING|runtime error|AddressSanitizer" "$WORK/err"; ok $? "without a complaint"
