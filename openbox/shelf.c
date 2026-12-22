@@ -3444,6 +3444,12 @@ static ObMenu *shelf_menu;
 static ObShelfPin *menu_pin;     /* the tile the menu was opened on */
 static ObClient   *menu_client;
 
+/* the menu stays up when its window closes: forget the window then */
+static void menu_client_gone(ObClient *c, gpointer data)
+{
+    if (menu_client == c) menu_client = NULL;
+}
+
 /* One pin per line: name|icon|command|class. '|' and newlines can not be
    part of a field. */
 static void clean_field(GString *g, const gchar *f)
@@ -3915,6 +3921,8 @@ void shelf_menu_startup(void)
     shelf_menu = menu_new(SHELF_MENU_NAME, "Dock", FALSE, NULL);
     menu_set_execute_func(shelf_menu, shelf_menu_execute);
     menu_set_place_func(shelf_menu, shelf_menu_place);
+    client_remove_destroy_notify(menu_client_gone);  /* once, on reconfigure too */
+    client_add_destroy_notify(menu_client_gone, NULL);
 }
 
 /* ---- the status glyphs' menus --------------------------------------------- */

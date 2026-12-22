@@ -56,7 +56,8 @@ xterm -name hostile -class 'x;>pwned;' -geometry 20x4+50+50 -e sleep 999 &
 hostile=$!
 sleep 1
 xprop -id "$(win hostile)" -remove _NET_WM_PID
-(cd "$WORK" && exec "$PREFIX/bin/lumen-wm" --sm-disable \
+# freed memory is filled with junk, so that using it shows
+(cd "$WORK" && MALLOC_PERTURB_=165 exec "$PREFIX/bin/lumen-wm" --sm-disable \
     --config-file "$WORK/rc.xml" 2>"$WORK/wm.log") &
 wm=$!
 sleep 2
@@ -121,6 +122,18 @@ xdotool mousemove "$(tile)" 656 click 3; sleep 0.5
 xdotool key Escape; xdotool mousemove 5 5; sleep 0.5
 kill -0 $wm 2>/dev/null; ok $? "nor one too large to count in 32 bits"
 kill $wide
+
+# the window goes while its tile's menu is open (a use of its freed memory is
+# sure to show only in a build with -Db_sanitize=address)
+rm -f "$WORK/pins"; "$PREFIX/bin/lumen-wm" --reconfigure; sleep 1.5
+xterm -name gone -class Gone -geometry 20x4+50+50 -e sleep 999 &
+gone=$!
+sleep 1.5
+xdotool mousemove "$(tile)" 656 click 3; sleep 0.5
+kill $gone; sleep 1
+xdotool key Down; sleep 0.1; xdotool key Down; sleep 0.1; xdotool key Return; sleep 1
+kill -0 $wm 2>/dev/null; ok $? "\"Pin to dock\" for a window that has closed doesn't bring it down"
+! grep -qi gone "$WORK/pins" 2>/dev/null; ok $? "nor pins anything"
 
 echo "1..$n"
 if [ $fails != 0 ]; then
