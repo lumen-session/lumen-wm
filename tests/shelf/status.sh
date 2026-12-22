@@ -1,6 +1,7 @@
 #!/bin/bash
 # Test that the commands behind the islands never stall the window manager: a
-# slow network list or volume level while their menus open.
+# slow network list or volume level while their menus open, and a script that
+# hangs, which is stopped so that its island is asked again.
 #
 #   tests/shelf/status.sh [PREFIX]
 #
@@ -12,7 +13,7 @@ LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export DISPLAY=${DISP:-:93}
 WORK=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; pkill -f "$WORK/" 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config
 
@@ -37,10 +38,15 @@ for c in net vol; do
 [ $c = net ] && printf ' :70:--:Slowfi\n' || echo 40
 END
 done
-chmod +x "$WORK/net" "$WORK/vol"
+cat >"$WORK/weather" <<END
+#!/bin/sh
+echo run >>$WORK/weather.runs
+sleep 600
+END
+chmod +x "$WORK/net" "$WORK/vol" "$WORK/weather"
 sed "0,/<enabled>no</s//<enabled>yes</
      s|<material>theme<|<material>dark<|
-     s|</shelf>|<lan>no</lan><battery>no</battery><tray>no</tray><network><list>$WORK/net</list><connect>echo %s >$WORK/connected</connect></network><volume><level>$WORK/vol</level><up>touch $WORK/louder</up></volume></shelf>|" \
+     s|</shelf>|<lan>no</lan><battery>no</battery><tray>no</tray><weather><command>$WORK/weather</command><interval>1</interval></weather><network><list>$WORK/net</list><connect>echo %s >$WORK/connected</connect></network><volume><level>$WORK/vol</level><up>touch $WORK/louder</up></volume></shelf>|" \
     "$ROOT/data/rc.xml" >"$WORK/rc.xml"
 
 Xvfb "$DISPLAY" -screen 0 1000x420x24 -nolisten tcp >/dev/null 2>&1 &
@@ -70,5 +76,12 @@ until_ grep -qs Slowfi "$WORK/connected"; ok $? "the network menu lists what was
 try 578 volprobe
 until_ test -e "$WORK/louder"; ok $? "the volume menu works while the level is read"
 
+# the script that hangs is stopped and run again
+for i in $(seq 300); do
+    [ "$(wc -l <"$WORK/weather.runs")" -ge 2 ] && break
+    sleep 0.1
+done
+[ "$(wc -l <"$WORK/weather.runs")" -ge 2 ]; ok $? "a hung island script is stopped and asked again"
+[ "$(pgrep -cf "^/bin/sh $WORK/weather")" -le 1 ]; ok $? "and does not pile up"
 echo "1..$n"
 [ "$fails" = 0 ]
