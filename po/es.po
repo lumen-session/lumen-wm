@@ -510,6 +510,26 @@ msgid "Unpin from dock"
 msgstr "Quitar de la barra"
 
 #: openbox/shelf.c
+msgid "Output"
+msgstr "Salida"
+
+#: openbox/shelf.c
+msgid "Microphone"
+msgstr "Micrófono"
+
+#: openbox/shelf.c
+msgid "No outputs"
+msgstr "No hay salidas"
+
+#: openbox/shelf.c
+msgid "No microphones"
+msgstr "No hay micrófonos"
+
+#: openbox/shelf.c
+msgid "Sound settings..."
+msgstr "Ajustes de sonido..."
+
+#: openbox/shelf.c
 msgid "Stop task"
 msgstr "Detener tarea"
 

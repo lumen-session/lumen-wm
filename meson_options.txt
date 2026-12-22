@@ -10,6 +10,8 @@ option('imlib2', type: 'feature', value: 'auto',
        description: 'load icons with Imlib2')
 option('librsvg', type: 'feature', value: 'auto',
        description: 'load SVG icons with librsvg')
+option('audio', type: 'feature', value: 'auto',
+       description: 'the volume of the shelf from the sound server (libpulse)')
 option('session', type: 'feature', value: 'auto',
        description: 'X session management (libSM/libICE)')
 option('nls', type: 'boolean', value: true,

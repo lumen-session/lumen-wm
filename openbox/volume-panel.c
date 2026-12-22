@@ -23,8 +23,10 @@
 #define RULE_H    13
 #define KIND_MAX  20      /* devices listed of each kind, however tall it may be */
 
-#define ZOOM_UP   2.0     /* how large the copy ends when the volume goes up */
-#define ZOOM_DOWN 0.35    /* and how small when it goes down */
+/* The copy grows from its place when the volume goes up. When it goes down it
+   falls into it from as large: shrinking inside the glyph would hardly show. */
+#define ZOOM_LARGE 2.0
+#define ZOOM_SMALL 0.6
 
 gint volume_step(gint now, gint by)
 {
@@ -39,7 +41,8 @@ gboolean volume_zoom(gint64 elapsed, gint dir, gdouble *scale, gdouble *alpha)
     if (elapsed < 0 || elapsed >= VOLUME_ZOOM_US) return FALSE;
     t = (gdouble)elapsed / VOLUME_ZOOM_US;
     e = 1 - (1 - t) * (1 - t);     /* fast at first */
-    *scale = 1 + ((dir > 0 ? ZOOM_UP : ZOOM_DOWN) - 1) * e;
+    *scale = dir > 0 ? 1 + (ZOOM_LARGE - 1) * e :
+        ZOOM_LARGE + (ZOOM_SMALL - ZOOM_LARGE) * e;
     *alpha = 1 - t;
     return TRUE;
 }

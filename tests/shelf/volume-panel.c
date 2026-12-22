@@ -18,15 +18,19 @@ static void test_zoom(void)
 
     g_assert_true(volume_zoom(0, 1, &s0, &a0));
     g_assert_true(volume_zoom(150000, 1, &s1, &a1));
+    g_assert_cmpfloat(s0, ==, 1);
     g_assert_cmpfloat(s1, >, s0);
     g_assert_cmpfloat(a1, <, a0);
     g_assert_true(volume_zoom(0, -1, &s0, &a0));
     g_assert_true(volume_zoom(150000, -1, &s1, &a1));
+    /* it falls from around its place, where it is seen */
+    g_assert_cmpfloat(s0, >, 1.5);
     g_assert_cmpfloat(s1, <, s0);
     g_assert_cmpfloat(a1, <, a0);
     g_assert_true(volume_zoom(299999, -1, &s1, &a1));
     g_assert_cmpfloat(a1, <, 0.01);
     g_assert_cmpfloat(s1, >, 0);
+    g_assert_cmpfloat(s1, <, 1);
     g_assert_false(volume_zoom(300000, 1, &s1, &a1));
 }
 
