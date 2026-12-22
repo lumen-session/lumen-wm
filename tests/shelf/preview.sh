@@ -5,7 +5,7 @@
 #   tests/shelf/preview.sh [PREFIX]
 #
 # PREFIX is where Lumen is installed (default /usr/local). Needs Xvfb, picom,
-# xterm, xdotool and ImageMagick.
+# xterm, xdotool, xprop, xwininfo and ImageMagick.
 set -u
 # not the computer's own Bluetooth
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
@@ -41,6 +41,24 @@ spot() {
         -format '%@ %[fx:mean*w*h]' info: 2>/dev/null |
         awk -F'[x+ ]' '$5 > 400 { printf "%d %d\n", $3 + $1 / 2,
                                   $4 + $2 / 2 + 380 }'
+}
+# What draws its own shadow says so with a property, which picom doesn't look at
+# when its configuration has rules: those go by the type of the window. There
+# is one at least above the shelf, and each has a type.
+typed() {
+    local w i some=1
+    for w in $(xwininfo -root -children | awk '/^ +0x/ { print $1 }'); do
+        i=$(xwininfo -id "$w" 2>/dev/null)
+        # the menus are not override-redirect, and they always had one
+        [[ "$i" == *IsViewable* && "$i" == *"Redirect State: yes"* ]] ||
+            continue
+        i=$(xprop -id "$w" _COMPTON_SHADOW _NET_WM_WINDOW_TYPE WM_CLASS 2>/dev/null)
+        [[ "$i" == *"SHADOW(CARDINAL) = 0"* ]] || continue
+        [[ "$i" == *lumen-backdrop* || "$i" == *TYPE_DOCK* ]] && continue
+        [[ "$i" == *TYPE_POPUP_MENU* ]] || return 1
+        some=0
+    done
+    return $some
 }
 see() { [ -n "$(spot "$1")" ]; }
 gone() { [ -z "$(spot "$1")" ]; }
@@ -85,6 +103,7 @@ away() { xdotool mousemove 5 5; }
 point $tile
 until_ see '#c01010' && until_ see '#10a010'
 ok $? "the pointer on a tile shows its windows, also the covered one"
+typed; ok $? "a compositor can tell what they are, and gives them no shadow more"
 away
 until_ gone '#c01010'; ok $? "and they go when it leaves"
 
@@ -114,7 +133,11 @@ away; until_ gone '#10a010'
 
 point $tile; sleep 0.1; xdotool click 1; sleep 0.8
 gone '#10a010'; ok $? "a click on the tile is enough: no windows then"
-away; sleep 0.3
+away; sleep 0.3; ! typed; ok $? "with none of them there is none to tell"
+# the clock is at the left end of the next island
+xdotool mousemove $((left + 171)) 656 click 1
+until_ typed; ok $? "nor has the panel of the clock"
+xdotool key Escape; until_ eval '! typed'
 xdotool windowactivate --sync "$(win green)"
 config no
 "$PREFIX/bin/lumen-wm" --reconfigure; sleep 1.5
