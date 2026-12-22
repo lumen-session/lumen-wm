@@ -353,6 +353,7 @@ executable('lumen-wm',
   'openbox/volume-panel.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
+  'openbox/sysbus.c',
   'openbox/event.c',
   'openbox/focus.c',
   'openbox/focus_cycle.c',
@@ -427,6 +428,7 @@ executable('obxprop', 'tools/obxprop/obxprop.c',
 # an application with a status icon, for tests/tray/run.sh
 executable('tray-item', 'tests/tray/item.c', dependencies: gio)
 executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
+           'openbox/sysbus.c',
            'openbox/bluetooth-panel.c',
            include_directories: include_directories('.', 'openbox'),
            c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests

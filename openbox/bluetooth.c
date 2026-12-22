@@ -17,7 +17,7 @@
 
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
-#include <gio/gio.h>
+#include "sysbus.h"
 #include <string.h>
 
 #define BLUEZ     "org.bluez"
@@ -27,13 +27,8 @@
 #define AGENT     "org.bluez.Agent1"
 #define AGENTS    "org.bluez.AgentManager1"
 #define AGENT_PATH "/org/lumen/wm/bluetooth"
-#define PROPS     "org.freedesktop.DBus.Properties"
-#define OBJECTS   "org.freedesktop.DBus.ObjectManager"
 
 #define SEARCH_SECS     30
-#ifndef RECONNECT_SECS
-#define RECONNECT_SECS  5
-#endif
 #ifndef QUESTION_SECS
 #define QUESTION_SECS   60      /* as long as BlueZ waits */
 #endif
@@ -56,11 +51,8 @@ typedef struct {
 
 static struct {
     void          (*changed)(void);
-    GDBusConnection *conn;
-    GCancellable    *cancel;
-    guint            watch, subs[3];
-    gulong           closed;
-    guint            retry, idle, search_timer;
+    SysBus          *bus;
+    guint            idle, search_timer;
     GHashTable      *adapters;  /* path: Adapter */
     GHashTable      *devices;   /* path: Device */
     GPtrArray       *shown;     /* of Device, in order */
@@ -79,7 +71,6 @@ static struct {
     GDBusMethodInvocation *waiting;     /* NULL when nothing is to be said */
 } B;
 
-static void bus_connect(void);
 static void agent_start(void);
 static void question_end(void);
 static void question_end_of(const gchar *path);
@@ -301,187 +292,51 @@ static void forget(void)
 
 /* ---- the bus -------------------------------------------------------------- */
 
-static void interfaces_added(GDBusConnection *c, const gchar *sender,
-                             const gchar *path, const gchar *iface,
-                             const gchar *name, GVariant *params, gpointer data)
+static void dropped(const gchar *path, const gchar *iface)
 {
-    const gchar *object;
-    GVariant *ifaces;
-
-    if (!g_variant_is_of_type(params, G_VARIANT_TYPE("(oa{sa{sv}})"))) return;
-    g_variant_get(params, "(&o@a{sa{sv}})", &object, &ifaces);
-    take_object(object, ifaces);
-    g_variant_unref(ifaces);
-}
-
-static void interfaces_removed(GDBusConnection *c, const gchar *sender,
-                               const gchar *path, const gchar *iface,
-                               const gchar *name, GVariant *params,
-                               gpointer data)
-{
-    const gchar *object, **gone;
-    guint i;
-
-    if (!g_variant_is_of_type(params, G_VARIANT_TYPE("(oas)"))) return;
-    g_variant_get(params, "(&o^a&s)", &object, &gone);
-    for (i = 0; gone[i]; ++i) {
-        if (!strcmp(gone[i], DEVICE)) drop_device(object);
-        else if (!strcmp(gone[i], BATTERY)) {
-            Device *d = g_hash_table_lookup(B.devices, object);
-            if (d) { d->d.battery = -1; changed(); }
-        } else if (!strcmp(gone[i], ADAPTER)) {
-            const gboolean used = !g_strcmp0(adapter_path(), object);
-            if (!g_hash_table_remove(B.adapters, object)) continue;
-            if (!g_strcmp0(B.search_on, object)) {
-                search_stopped();
-                B.starting = FALSE;
-            }
-            if (used) {
-                B.switching = B.listing = FALSE;
-                B.error = NULL;
-            }
-            changed();
+    if (!strcmp(iface, DEVICE)) drop_device(path);
+    else if (!strcmp(iface, BATTERY)) {
+        Device *d = g_hash_table_lookup(B.devices, path);
+        if (d) { d->d.battery = -1; changed(); }
+    } else if (!strcmp(iface, ADAPTER)) {
+        const gboolean used = !g_strcmp0(adapter_path(), path);
+        if (!g_hash_table_remove(B.adapters, path)) return;
+        if (!g_strcmp0(B.search_on, path)) {
+            search_stopped();
+            B.starting = FALSE;
         }
-    }
-    g_free(gone);
-}
-
-static void properties_changed(GDBusConnection *c, const gchar *sender,
-                               const gchar *path, const gchar *iface,
-                               const gchar *name, GVariant *params,
-                               gpointer data)
-{
-    const gchar *which;
-    GVariant *props;
-
-    if (!g_variant_is_of_type(params, G_VARIANT_TYPE("(sa{sv}as)"))) return;
-    g_variant_get(params, "(&s@a{sv}@as)", &which, &props, NULL);
-    /* of those that were announced only */
-    if ((!strcmp(which, ADAPTER) ? g_hash_table_contains(B.adapters, path) :
-         g_hash_table_contains(B.devices, path)) && take(path, which, props))
+        if (used) {
+            B.switching = B.listing = FALSE;
+            B.error = NULL;
+        }
         changed();
-    g_variant_unref(props);
-}
-
-static void got_objects(GObject *src, GAsyncResult *res, gpointer data)
-{
-    GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res,
-                                                NULL);
-    GVariant *ifaces;
-    GVariantIter *it;
-    const gchar *path;
-
-    /* cancelled too: B may be another one by now */
-    if (!r) return;
-    if (g_cancellable_is_cancelled(data)) { g_variant_unref(r); return; }
-    g_variant_get(r, "(a{oa{sa{sv}}})", &it);
-    while (g_variant_iter_next(it, "{&o@a{sa{sv}}}", &path, &ifaces)) {
-        take_object(path, ifaces);
-        g_variant_unref(ifaces);
     }
-    g_variant_iter_free(it);
-    g_variant_unref(r);
 }
 
-static void appeared(GDBusConnection *c, const gchar *name, const gchar *owner,
-                     gpointer data)
+static void props_changed(const gchar *path, const gchar *iface,
+                          GVariant *props)
+{
+    /* of those that were announced only */
+    if ((!strcmp(iface, ADAPTER) ? g_hash_table_contains(B.adapters, path) :
+         g_hash_table_contains(B.devices, path)) && take(path, iface, props))
+        changed();
+}
+
+static void here(const gchar *owner)
 {
     g_free(B.owner);
     B.owner = g_strdup(owner);
     agent_start();
-    g_dbus_connection_call(c, BLUEZ, "/", OBJECTS, "GetManagedObjects", NULL,
-                           G_VARIANT_TYPE("(a{oa{sa{sv}}})"),
-                           G_DBUS_CALL_FLAGS_NO_AUTO_START, CALL_MS, B.cancel,
-                           got_objects, B.cancel);
 }
 
-static void vanished(GDBusConnection *c, const gchar *name, gpointer data)
+static void gone(void)
 {
-    g_free(B.owner);
-    B.owner = NULL;
     forget();
-}
-
-static void bus_leave(void)
-{
-    guint i;
-
-    if (B.cancel) {
-        g_cancellable_cancel(B.cancel);
-        g_clear_object(&B.cancel);
-    }
-    if (!B.conn) return;
-    question_end();
-    if (B.agent) g_dbus_connection_unregister_object(B.conn, B.agent);
+    if (B.agent)
+        g_dbus_connection_unregister_object(sysbus_connection(B.bus), B.agent);
     B.agent = 0;
     g_free(B.owner);
     B.owner = NULL;
-    g_bus_unwatch_name(B.watch);
-    for (i = 0; i < G_N_ELEMENTS(B.subs); ++i)
-        g_dbus_connection_signal_unsubscribe(B.conn, B.subs[i]);
-    g_signal_handler_disconnect(B.conn, B.closed);
-    g_clear_object(&B.conn);
-}
-
-static gboolean bus_again(gpointer data)
-{
-    B.retry = 0;
-    bus_connect();
-    return FALSE;
-}
-
-static void bus_closed(GDBusConnection *c, gboolean vanished, GError *e,
-                       gpointer data)
-{
-    bus_leave();
-    forget();
-    if (!B.retry)
-        B.retry = g_timeout_add_seconds(RECONNECT_SECS, bus_again, NULL);
-}
-
-static void bus_connected(GObject *src, GAsyncResult *res, gpointer data)
-{
-    GError *err = NULL;
-    GDBusConnection *c = g_dbus_connection_new_for_address_finish(res, &err);
-
-    if (!c) {
-        if (!g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
-            !B.retry)
-            B.retry = g_timeout_add_seconds(RECONNECT_SECS, bus_again, NULL);
-        if (B.cancel == data) g_clear_object(&B.cancel);
-        g_error_free(err);
-        return;
-    }
-    if (g_cancellable_is_cancelled(data)) { g_object_unref(c); return; }
-    B.conn = c;
-    B.closed = g_signal_connect(c, "closed", G_CALLBACK(bus_closed), NULL);
-    B.subs[0] = g_dbus_connection_signal_subscribe(
-        c, BLUEZ, OBJECTS, "InterfacesAdded", NULL, NULL,
-        G_DBUS_SIGNAL_FLAGS_NONE, interfaces_added, NULL, NULL);
-    B.subs[1] = g_dbus_connection_signal_subscribe(
-        c, BLUEZ, OBJECTS, "InterfacesRemoved", NULL, NULL,
-        G_DBUS_SIGNAL_FLAGS_NONE, interfaces_removed, NULL, NULL);
-    B.subs[2] = g_dbus_connection_signal_subscribe(
-        c, BLUEZ, PROPS, "PropertiesChanged", NULL, NULL,
-        G_DBUS_SIGNAL_FLAGS_NONE, properties_changed, NULL, NULL);
-    B.watch = g_bus_watch_name_on_connection(
-        c, BLUEZ, G_BUS_NAME_WATCHER_FLAGS_NONE, appeared, vanished, NULL,
-        NULL);
-}
-
-/* Not g_bus_get(): its connection ends the program when the bus goes */
-static void bus_connect(void)
-{
-    gchar *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SYSTEM, NULL,
-                                                     NULL);
-
-    if (!address) return;
-    B.cancel = g_cancellable_new();
-    g_dbus_connection_new_for_address(
-        address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-        G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION, NULL, B.cancel,
-        bus_connected, B.cancel);
-    g_free(address);
 }
 
 /* ---- what is asked -------------------------------------------------------- */
@@ -490,14 +345,7 @@ static void ask(const gchar *path, const gchar *iface, const gchar *method,
                 GVariant *args, gint ms, GAsyncReadyCallback done,
                 gpointer data)
 {
-    g_dbus_connection_call(B.conn, BLUEZ, path, iface, method, args, NULL,
-                           G_DBUS_CALL_FLAGS_NO_AUTO_START, ms, B.cancel, done,
-                           data);
-}
-
-static GVariant *set_bool(const gchar *iface, const gchar *name, gboolean v)
-{
-    return g_variant_new("(ssv)", iface, name, g_variant_new_boolean(v));
+    sysbus_call(B.bus, path, iface, method, args, ms, done, data);
 }
 
 /* How a call ended. FALSE when nobody is to know: this was shut down, or left
@@ -505,27 +353,17 @@ static GVariant *set_bool(const gchar *iface, const gchar *name, gboolean v)
 static gboolean ended(GObject *src, GAsyncResult *res, gboolean *ok,
                       const gchar **error)
 {
-    GError *err = NULL;
-    GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res,
-                                                &err);
+    gchar *name, *message;
 
+    if (!sysbus_finish(src, res, NULL, &name, &message)) return FALSE;
     *error = NULL;
     *ok = TRUE;
-    if (r) {
-        g_variant_unref(r);
-    } else {
-        gchar *name;
-        if (g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-            g_error_free(err);
-            return FALSE;
-        }
-        name = g_dbus_error_get_remote_error(err);
-        g_dbus_error_strip_remote_error(err);
-        *error = bt_error_text(name, err->message);
+    if (name) {
+        *error = bt_error_text(name, message);
         /* it was so already, or it was given up */
-        *ok = name && g_str_has_suffix(name, ".AlreadyExists");
+        *ok = g_str_has_suffix(name, ".AlreadyExists");
         g_free(name);
-        g_error_free(err);
+        g_free(message);
     }
     return TRUE;
 }
@@ -576,8 +414,7 @@ static void pair_done(GObject *src, GAsyncResult *res, gpointer data)
     question_end_of(d->d.path);
     if (ok && !d->gave_up) {
         /* so that it connects by itself the next time */
-        ask(d->d.path, PROPS, "Set", set_bool(DEVICE, "Trusted", TRUE),
-            CALL_MS, NULL, NULL);
+        sysbus_set_bool(B.bus, d->d.path, DEVICE, "Trusted", TRUE, NULL, NULL);
         device_connect(d);
     } else {
         d->d.busy = OB_BT_IDLE;
@@ -598,7 +435,7 @@ static void search_stop(void)
 
 void bluetooth_use(const gchar *path)
 {
-    Device *d = B.conn ? g_hash_table_lookup(B.devices, path) : NULL;
+    Device *d = sysbus_here(B.bus) ? g_hash_table_lookup(B.devices, path) : NULL;
 
     if (!d || d->gave_up) return;
     d->d.error = NULL;
@@ -642,12 +479,11 @@ void bluetooth_set_powered(gboolean on)
 {
     const gchar *adapter = adapter_path();
 
-    if (!B.conn || !adapter || B.switching) return;
+    if (!sysbus_here(B.bus) || !adapter || B.switching) return;
     if (!on) search_stopped();      /* BlueZ stops by itself */
     B.switching = TRUE;
     B.error = NULL;
-    ask(adapter, PROPS, "Set", set_bool(ADAPTER, "Powered", on), CALL_MS,
-        adapter_done, NULL);
+    sysbus_set_bool(B.bus, adapter, ADAPTER, "Powered", on, adapter_done, NULL);
     changed();
 }
 
@@ -682,7 +518,7 @@ void bluetooth_search(void)
 {
     const gchar *adapter = adapter_path();
 
-    if (!B.conn || !adapter || B.searching || !bluetooth_powered()) return;
+    if (!sysbus_here(B.bus) || !adapter || B.searching || !bluetooth_powered()) return;
     B.searching = B.listing = TRUE;
     B.error = NULL;
     B.search_timer = g_timeout_add_seconds(SEARCH_SECS, search_over, NULL);
@@ -696,7 +532,7 @@ void bluetooth_search(void)
 
 void bluetooth_search_end(void)
 {
-    if (!B.conn || !B.listing) return;
+    if (!sysbus_here(B.bus) || !B.listing) return;
     search_stop();
     B.listing = FALSE;
     changed();
@@ -841,12 +677,14 @@ static void agent_call(GDBusConnection *c, const gchar *sender,
 
 static void agent_registered(GObject *src, GAsyncResult *res, gpointer data)
 {
-    GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res,
-                                                NULL);
+    gchar *name, *message;
+    gboolean ok;
 
-    if (!r) return;
-    g_variant_unref(r);
-    if (g_cancellable_is_cancelled(data)) return;
+    if (!sysbus_finish(src, res, NULL, &name, &message)) return;
+    ok = !name;
+    g_free(name);
+    g_free(message);
+    if (!ok || !sysbus_here(B.bus)) return;
     /* for the devices that ask on their own; the last to say so is it, and the
        one before comes back when that one goes */
     ask("/org/bluez", AGENTS, "RequestDefaultAgent",
@@ -861,13 +699,13 @@ static void agent_start(void)
     if (!B.agent) {
         info = g_dbus_node_info_new_for_xml(agent_xml, NULL);
         B.agent = g_dbus_connection_register_object(
-            B.conn, AGENT_PATH, info->interfaces[0], &calls, NULL, NULL, NULL);
+            sysbus_connection(B.bus), AGENT_PATH, info->interfaces[0], &calls, NULL, NULL, NULL);
         g_dbus_node_info_unref(info);
     }
     if (B.agent)
         ask("/org/bluez", AGENTS, "RegisterAgent",
             g_variant_new("(os)", AGENT_PATH, "KeyboardDisplay"), CALL_MS,
-            agent_registered, B.cancel);
+            agent_registered, NULL);
 }
 
 const ObBtQuestion *bluetooth_question(void)
@@ -913,6 +751,10 @@ void bluetooth_answer(const gchar *text)
 
 void bluetooth_startup(void (*changed_)(void))
 {
+    static const SysBusCalls calls = {
+        here, gone, take_object, dropped, props_changed, NULL, NULL
+    };
+
     if (B.changed) return;
     B.changed = changed_;
     B.adapters = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
@@ -920,15 +762,14 @@ void bluetooth_startup(void (*changed_)(void))
     B.devices = g_hash_table_new_full(g_str_hash, g_str_equal, NULL,
                                       device_free);
     B.shown = g_ptr_array_new();
-    bus_connect();
+    B.bus = sysbus_new(BLUEZ, "/", &calls);
 }
 
 void bluetooth_shutdown(void)
 {
     if (!B.changed) return;
-    bus_leave();
+    sysbus_free(B.bus);
     search_stopped();
-    if (B.retry) g_source_remove(B.retry);
     if (B.idle) g_source_remove(B.idle);
     g_ptr_array_free(B.shown, TRUE);
     g_hash_table_destroy(B.devices);
