@@ -16,6 +16,24 @@ better.
   Before them, the applications' status icons (StatusNotifierItem).
   With a network cable connected, its download and upload rates.
 
+  A click on the time or the date opens the month, and the alarms under it. The
+  arrows, the wheel and the arrow keys go to other months, the title comes back to
+  today. *New alarm* is for the day that was clicked, or for the next time that it is
+  that hour: once, or every week on the days that are chosen. The hour is typed, or
+  set with the arrows and the wheel. A click on an alarm changes or deletes it. The
+  days with an alarm of their own have a dot, and those of weekly ones a faint one.
+
+  An alarm rings with a notification that waits for an answer, also in *do not
+  disturb*, and a sound that is repeated for five minutes. *Snooze* is for ten
+  minutes. The panel can answer too, if nothing shows notifications. It needs
+  the computer to be on and the session open: those that were missed are told of
+  afterwards. The sound is `alarm-clock-elapsed` of the `freedesktop` sound theme,
+  played with `paplay`, `pw-play` or `canberra-gtk-play`: one's own goes in
+  `~/.local/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga`. The alarms are
+  in `~/.local/share/lumen/alarms.ini`. A second Lumen of the same person, on another
+  screen, has the same ones: one of the two rings, and either answers.
+
+
   The volume comes from the sound server (PipeWire or PulseAudio, through
   libpulse) and follows it at once: a copy of the glyph grows out of it when the
   volume goes up, and falls into it when it goes down. The wheel steps 5 %, the

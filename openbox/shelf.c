@@ -23,6 +23,8 @@
 #include "bluetooth-panel.h"
 #include "network.h"
 #include "network-panel.h"
+#include "calendar-panel.h"
+#include "alarms.h"
 #include "compose.h"
 #include "panel-common.h"
 #include "event.h"
@@ -43,6 +45,7 @@
 #include "obrender/theme.h"
 
 #include <arpa/inet.h>
+#include <langinfo.h>
 #include <ifaddrs.h>
 #include <netinet/in.h>
 #include <cairo.h>
@@ -128,6 +131,7 @@
 #define HIT_BATT    (-93)
 #define HIT_LAN     (-94)
 #define HIT_BT      (-95)
+#define HIT_CLOCK   (-96)
 #define HIT_PREV    (-100)
 #define HIT_TRAY    (-200)   /* the first icon; the nth is HIT_TRAY - n */
 #define HIT_TOGGLE  (-101)
@@ -2659,6 +2663,11 @@ static void paint(void)
     clock_text(tbuf, sizeof tbuf, &tm);
     date_text(dbuf, sizeof dbuf, &tm);
     cx = S.status_x + PAD + S.clock_w / 2.0;
+    if (S.hover == HIT_CLOCK) {
+        rrect(cr, S.status_x + 6, y + 6, PAD + S.clock_w - 6, ISLAND_H - 12, 8);
+        set_rgb(cr, m->ink, 0.08);
+        cairo_fill(cr);
+    }
     set_rgb(cr, m->ink, 1);
     {
         Lines at = island_lines(cr, y);
@@ -2889,12 +2898,15 @@ static gchar *signature(void)
 
 static void panel_close(void);
 
+static void cal_tick(void);
+
 static gboolean tick(gpointer data)
 {
     gchar *sig;
     gboolean fs;
 
     if (!S.ready) return TRUE;
+    cal_tick();
     alerts_sync();
     starts_sync();
     sig = signature();
@@ -3159,6 +3171,7 @@ static void bt_changed(void)
 }
 
 static void net_panel_update(void);
+static void cal_panel_update(void);
 
 static void net_changed(void)
 {
@@ -3232,6 +3245,7 @@ static gboolean volume_timer(gpointer data)
 
 static void start_feeds(void)
 {
+    alarms_startup(cal_panel_update, tray_have_bus());
     if (config_shelf_kitty) shelf_kitty_start(kitty_changed);
     if (config_shelf_media) {
         S.has_media = TRUE;
@@ -3277,7 +3291,11 @@ static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
     audio_shutdown();
-    if (!reconfig) { bluetooth_shutdown(); network_shutdown(); }
+    if (!reconfig) {
+        bluetooth_shutdown();
+        network_shutdown();
+        alarms_shutdown();
+    }
     links_stop();
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
@@ -4303,6 +4321,39 @@ static void panel_rule(cairo_t *cr, const Material *m, gdouble x, gdouble cy,
     cairo_fill(cr);
 }
 
+/* Which of all are the ones that show, beside them */
+static void panel_bar(cairo_t *cr, const Material *m, gdouble x, gdouble y,
+                      gdouble room, guint first, guint shown, guint all)
+{
+    gdouble h;
+
+    if (shown >= all) return;
+    room -= 8;
+    h = MAX(12, room * shown / all);
+    rrect(cr, x, y + 4 + (room - h) * first / (all - shown), 3, h, 1.5);
+    set_rgb(cr, m->ink, 0.35);
+    cairo_fill(cr);
+}
+
+/* What a key types, with the dead ones before it; nothing for a shortcut */
+static guint panel_text(const ObInputEvent *e, gunichar *typed, guint max)
+{
+    const guint combined = OB_MOD_CONTROL |
+        ob_backend->modkey_mask(OB_MODKEY_SUPER) |
+        ob_backend->modkey_mask(OB_MODKEY_ALT);
+    const gchar *made;
+    guint n = 0;
+
+    if (e->mods & combined) return 0;
+    if (!(made = compose_feed(e->typed))) {
+        typed[0] = e->text;
+        return !!e->text;
+    }
+    for (; *made && n < max; made = g_utf8_next_char(made))
+        typed[n++] = g_utf8_get_char(made);
+    return n;
+}
+
 /* ---- the Bluetooth panel -------------------------------------------------- */
 
 static struct {
@@ -4886,13 +4937,9 @@ static void net_draw_network(cairo_t *cr, const NetRow *r, gboolean hover,
               1);
 }
 
-/* Where the networks that show are among all of them */
 static void net_draw_bar(cairo_t *cr, const Material *m)
 {
-    const gdouble x = NET_PANEL_W - NET_PANEL_PAD + 2;
     const NetRow *top = NULL, *end = NULL;
-    const guint all = network_count();
-    gdouble y, h, room;
     gint i;
 
     for (i = 0; i < E.n; ++i)
@@ -4900,13 +4947,10 @@ static void net_draw_bar(cairo_t *cr, const Material *m)
             if (!top) top = &E.rows[i];
             end = &E.rows[i];
         }
-    if (!top || (guint)(end - top) + 1 >= all) return;
-    room = end->y + end->h - top->y - 8;
-    h = MAX(12, room * (end - top + 1) / all);
-    y = top->y + 4 + (room - h) * top->n / (all - (end - top + 1));
-    rrect(cr, x, y, 3, h, 1.5);
-    set_rgb(cr, m->ink, 0.35);
-    cairo_fill(cr);
+    if (top)
+        panel_bar(cr, m, NET_PANEL_W - NET_PANEL_PAD + 2, top->y,
+                  end->y + end->h - top->y, top->n, end - top + 1,
+                  network_count());
 }
 
 /* The password: what doesn't fit goes out at the left */
@@ -5212,21 +5256,16 @@ static gboolean net_motion(const ObInputEvent *e)
 /* FALSE when what was typed is the same */
 static gboolean net_type(const ObInputEvent *e)
 {
-    const guint combined = OB_MOD_CONTROL |
-        ob_backend->modkey_mask(OB_MODKEY_SUPER) |
-        ob_backend->modkey_mask(OB_MODKEY_ALT);
-    const gchar *made;
+    gunichar typed[8];
     gboolean any = FALSE;
+    guint i, n;
 
     if (e->keysym == XKB_KEY_BackSpace) {
         compose_reset();
         return net_key(E.typed, 0, TRUE);
     }
-    if (e->mods & combined) return FALSE;       /* a shortcut, not a letter */
-    if (!(made = compose_feed(e->typed))) return net_key(E.typed, e->text,
-                                                         FALSE);
-    for (; *made; made = g_utf8_next_char(made))
-        any |= net_key(E.typed, g_utf8_get_char(made), FALSE);
+    n = panel_text(e, typed, G_N_ELEMENTS(typed));
+    for (i = 0; i < n; ++i) any |= net_key(E.typed, typed[i], FALSE);
     return any;
 }
 
@@ -5260,6 +5299,776 @@ static const PanelKind net_panel = {
 static void net_panel_update(void)
 {
     panel_update(&net_panel);
+}
+
+/* ---- the clock's panel ---------------------------------------------------- */
+
+static struct {
+    CalRow     rows[CAL_ROWS_MAX];
+    gint       n;
+    PanelSpot  spots[CAL_ROWS_MAX];
+    gint       year, month;
+    guint32    today;
+    guint32    chosen;      /* a day, or 0 */
+    gint       week_start;
+    guint      first;       /* the alarm at the top */
+    gint       cell;        /* what of the row is under the pointer, or -1 */
+    gboolean   editing;
+    CalEdit    edit;
+    guint32    edit_day;    /* the one that shows */
+} C = { .cell = -1 };
+
+/* The first day of the week here, from Monday */
+static gint week_start(void)
+{
+#ifdef __GLIBC__
+    union { const gchar *s; guint word; } base;
+    const gint first = nl_langinfo(_NL_TIME_FIRST_WEEKDAY)[0];
+
+    /* it counts from this day, which is a Sunday or a Monday */
+    base.s = nl_langinfo(_NL_TIME_WEEK_1STDAY);
+    return (first - 1 + (base.word == 19971130 ? 6 : 0)) % 7;
+#else
+    return 0;
+#endif
+}
+
+static gboolean cal_available(void)
+{
+    return TRUE;
+}
+
+static gdouble cal_anchor(void)
+{
+    return S.status_x + PAD + S.clock_w / 2.0;
+}
+
+static void cal_go(guint32 day)
+{
+    GDate d;
+
+    g_date_clear(&d, 1);
+    g_date_set_julian(&d, day);
+    C.year = g_date_get_year(&d);
+    C.month = g_date_get_month(&d);
+}
+
+static void cal_opening(void)
+{
+    C.today = alarm_day(alarms_now());
+    cal_go(C.today);
+    C.week_start = week_start();
+    C.chosen = 0;
+    C.first = 0;
+    C.n = 0;
+    C.cell = -1;
+}
+
+static void cal_layout(gint max_h, gint *w, gint *h)
+{
+    PanelSpot now[CAL_ROWS_MAX];
+    const gint old_n = C.n;
+    CalView v = { C.editing, alarms_count(), 0, C.first,
+                  alarms_count() >= ALARMS_MAX };
+    gint i;
+
+    while (v.ringing < v.alarms && alarms_nth(v.ringing)->ringing) ++v.ringing;
+    C.today = alarm_day(alarms_now());
+    C.n = cal_rows(C.rows, &v, max_h, h);
+    for (i = 0; i < C.n; ++i) {
+        const CalRow *r = &C.rows[i];
+        const gboolean one = r->type == CAL_ROW_ALARM ||
+            r->type == CAL_ROW_RING;
+        if (r->type == CAL_ROW_ALARM &&
+            C.rows[i - 1].type == CAL_ROW_HEAD) C.first = r->n;
+        now[i].type = r->type;
+        now[i].y = r->y - *h;
+        now[i].name = one ?
+            g_strdup_printf("%u", alarms_nth(r->n)->id) : NULL;
+    }
+    panel_spots(C.spots, old_n, now, C.n);
+    *w = CAL_PANEL_W;
+    if (PN.hover >= C.n) PN.hover = -1;
+}
+
+static gint cal_at(gint y)
+{
+    const CalRow *r = cal_row_at(C.rows, C.n, y);
+
+    return r ? r - C.rows : -1;
+}
+
+#define CAL_X       CAL_PANEL_PAD
+#define CAL_W       (CAL_PANEL_W - 2 * CAL_PANEL_PAD)
+#define CAL_COL     (CAL_W / 7.0)
+#define TIME_DX     46          /* from the middle to each number's */
+#define TIME_BOX_W  66
+#define TIME_BOX_H  46
+
+static gint cal_buttons(void)
+{
+    return C.edit.id ? 3 : 2;
+}
+
+/* What of a row is at a place of the panel, or -1 */
+static gint cal_cell(gint row, gint x, gint y)
+{
+    const CalRow *r = row < 0 ? NULL : &C.rows[row];
+
+    x -= CAL_X;
+    if (!r || x < 0 || x >= CAL_W) return -1;
+    switch (r->type) {
+    case CAL_ROW_TITLE:
+    case CAL_ROW_DATE:
+        return x < 44 ? 0 : x >= CAL_W - 44 ? 2 : 1;
+    case CAL_ROW_WEEK:
+    case CAL_ROW_DAYS:
+        return MIN(6, (gint)(x / CAL_COL));
+    case CAL_ROW_ALARM:
+        return x >= CAL_W - 16 - SWITCH_W;
+    case CAL_ROW_RING:
+        return x >= CAL_W / 2;
+    case CAL_ROW_TIME:
+        y -= r->y + r->h / 2;
+        return (x >= CAL_W / 2 ? 3 : 0) +
+            (y < -TIME_BOX_H / 2 ? 0 : y >= TIME_BOX_H / 2 ? 2 : 1);
+    case CAL_ROW_BUTTONS:
+        return MIN(cal_buttons() - 1, x * cal_buttons() / CAL_W);
+    default:
+        return -1;
+    }
+}
+
+/* dx, dy: where it points to */
+static void chevron(cairo_t *cr, gdouble cx, gdouble cy, gint dx, gint dy,
+                    Rgb c, gdouble alpha)
+{
+    const gdouble a = 4.5, b = 2.5;
+
+    cairo_new_path(cr);
+    cairo_move_to(cr, cx - dx * b - dy * a, cy - dy * b - dx * a);
+    cairo_line_to(cr, cx + dx * b, cy + dy * b);
+    cairo_line_to(cr, cx - dx * b + dy * a, cy - dy * b + dx * a);
+    cairo_set_line_width(cr, 1.8);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    set_rgb(cr, c, alpha);
+    cairo_stroke(cr);
+}
+
+/* The arrows at both ends of a row, around what they change */
+static void cal_draw_ends(cairo_t *cr, const CalRow *r, gint cell,
+                          const gchar *label, const Material *m)
+{
+    const gdouble cy = r->y + r->h / 2.0;
+
+    menu_text(cr, label, ob_rr_theme->menu_font, RR_JUSTIFY_CENTER, CAL_X + 44,
+              r->y, CAL_W - 88, r->h, m->ink, 1);
+    chevron(cr, CAL_X + CAL_COL / 2, cy, -1, 0, m->ink, cell == 0 ? 1 : 0.62);
+    chevron(cr, CAL_X + CAL_W - CAL_COL / 2, cy, 1, 0, m->ink,
+            cell == 2 ? 1 : 0.62);
+}
+
+static void cal_draw_week(cairo_t *cr, const CalRow *r, gint cell,
+                          const Material *m)
+{
+    const guint32 first = cal_first(C.year, C.month, C.week_start) + 7 * r->n;
+    const gdouble cy = r->y + r->h / 2.0, radius = 14;
+    gint i;
+
+    for (i = 0; i < 7; ++i) {
+        const guint32 day = first + i;
+        const gdouble cx = CAL_X + (i + 0.5) * CAL_COL;
+        const gboolean today = day == C.today;
+        gchar s[4];
+        gint mark = 0;
+        gdouble alpha;
+        guint k;
+        GDate d;
+
+        g_date_clear(&d, 1);
+        g_date_set_julian(&d, day);
+        alpha = (gint)g_date_get_month(&d) == C.month ? 1 : 0.35;
+        g_snprintf(s, sizeof s, "%u", g_date_get_day(&d));
+        cairo_new_path(cr);
+        cairo_arc(cr, cx, cy, radius, 0, 2 * G_PI);
+        if (today) {
+            set_rgb(cr, m->accent, alpha);
+            cairo_fill_preserve(cr);
+        }
+        if (cell == i) {
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill_preserve(cr);
+        }
+        cairo_new_path(cr);
+        if (day == C.chosen) {
+            cairo_arc(cr, cx, cy, radius + (today ? 2 : -0.75), 0, 2 * G_PI);
+            cairo_set_line_width(cr, 1.5);
+            set_rgb(cr, m->accent, 1);
+            cairo_stroke(cr);
+        }
+        centred_text(cr, s, 13, today ? PANGO_WEIGHT_SEMIBOLD :
+                     PANGO_WEIGHT_NORMAL, cx, cy, today ? m->body : m->ink,
+                     today ? 1 : alpha);
+        for (k = 0; k < alarms_count(); ++k)
+            mark = MAX(mark, cal_mark(alarms_nth(k), day, C.today));
+        if (mark) {
+            cairo_new_path(cr);
+            cairo_arc(cr, cx, cy + 10, mark == 2 ? 2 : 1.5, 0, 2 * G_PI);
+            set_rgb(cr, today ? m->body : mark == 2 ? m->accent : m->ink,
+                    mark == 2 ? 1 : 0.4);
+            cairo_fill(cr);
+        }
+    }
+}
+
+static void cal_draw_alarm(cairo_t *cr, const CalRow *r, gboolean hover,
+                           const Material *m)
+{
+    const ObAlarm *a = alarms_nth(r->n);
+    const gboolean armed = a && alarm_armed(a);
+    const gdouble cy = r->y + r->h / 2.0, alpha = armed ? 1 : 0.5;
+    const gint x = CAL_X + 78, w = CAL_W - 78 - 16 - SWITCH_W;
+    gchar *when, s[8];
+
+    /* another window manager may have taken it from the file just now */
+    if (!a) return;
+    if (hover) {
+        rrect(cr, CAL_X, r->y + 1, CAL_W, r->h - 2, 8);
+        set_rgb(cr, m->hover, m->hover_a);
+        cairo_fill(cr);
+    }
+    g_snprintf(s, sizeof s, "%02d:%02d", a->hour, a->minute);
+    set_rgb(cr, m->ink, alpha);
+    steady_text(cr, s, 18, PANGO_WEIGHT_MEDIUM, CAL_X + 8, cy, TRUE);
+    if (a->ringing) when = g_strdup(_("Ringing"));
+    else if (a->snooze) {
+        const time_t t = a->snooze;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        when = g_strdup_printf(_("Snoozed until %02d:%02d"), tm.tm_hour,
+                               tm.tm_min);
+    } else when = alarm_when(a, C.today);
+    if (a->name) {
+        menu_text(cr, a->name, ob_rr_theme->menu_font, RR_JUSTIFY_LEFT, x,
+                  r->y + 4, w, 20, m->ink, alpha);
+        panel_small(cr, when, m, x, r->y + 31, w);
+    } else
+        menu_text(cr, when, ob_rr_theme->menu_font, RR_JUSTIFY_LEFT, x, r->y,
+                  w, r->h, m->ink, armed ? 0.8 : 0.5);
+    g_free(when);
+    panel_switch(cr, m, CAL_X + CAL_W - 8, cy, armed);
+}
+
+static void cal_draw_time(cairo_t *cr, const CalRow *r, gint cell,
+                          const Material *m)
+{
+    const gdouble cy = r->y + r->h / 2.0;
+    gint i;
+
+    for (i = 0; i < 2; ++i) {
+        const gdouble cx = CAL_PANEL_W / 2.0 + (i ? TIME_DX : -TIME_DX);
+        const gboolean here = C.edit.field == (i ? CAL_MINUTE : CAL_HOUR);
+        gchar s[8];
+
+        rrect(cr, cx - TIME_BOX_W / 2.0 + 0.5, cy - TIME_BOX_H / 2.0 + 0.5,
+              TIME_BOX_W - 1, TIME_BOX_H - 1, 8);
+        set_rgb(cr, m->ink, cell == 3 * i + 1 ? 0.12 : 0.06);
+        cairo_fill_preserve(cr);
+        if (here) {
+            cairo_set_line_width(cr, 1.5);
+            set_rgb(cr, m->accent, 1);
+            cairo_stroke(cr);
+        }
+        cairo_new_path(cr);
+        g_snprintf(s, sizeof s, "%02d", i ? C.edit.minute : C.edit.hour);
+        centred_text(cr, s, 30, PANGO_WEIGHT_MEDIUM, cx, cy, m->ink, 1);
+        chevron(cr, cx, cy - TIME_BOX_H / 2.0 - 11, 0, -1, m->ink,
+                cell == 3 * i ? 1 : 0.5);
+        chevron(cr, cx, cy + TIME_BOX_H / 2.0 + 11, 0, 1, m->ink,
+                cell == 3 * i + 2 ? 1 : 0.5);
+    }
+    centred_text(cr, ":", 28, PANGO_WEIGHT_MEDIUM, CAL_PANEL_W / 2.0, cy - 2,
+                 m->ink, 0.62);
+}
+
+static void cal_draw_days(cairo_t *cr, const CalRow *r, gint cell,
+                          const Material *m)
+{
+    const gdouble cy = r->y + r->h / 2.0;
+    gint i;
+
+    for (i = 0; i < 7; ++i) {
+        const gint day = (C.week_start + i) % 7;
+        const gboolean on = C.edit.days & 1 << day;
+        gchar *s = cal_day_name(day);
+
+        cairo_new_path(cr);
+        cairo_arc(cr, CAL_X + (i + 0.5) * CAL_COL, cy, 16, 0, 2 * G_PI);
+        set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.08);
+        cairo_fill_preserve(cr);
+        if (cell == i) {
+            set_rgb(cr, m->hover, m->hover_a);
+            cairo_fill_preserve(cr);
+        }
+        cairo_new_path(cr);
+        centred_text(cr, s, 12, PANGO_WEIGHT_MEDIUM,
+                     CAL_X + (i + 0.5) * CAL_COL, cy, on ? m->body : m->ink,
+                     on ? 1 : 0.8);
+        g_free(s);
+    }
+}
+
+static void cal_draw_label(cairo_t *cr, const CalRow *r, const Material *m)
+{
+    const gint x = CAL_X + 4, w = CAL_W - 8, in = x + 10, in_w = w - 20;
+    const gdouble cy = r->y + r->h / 2.0;
+    const gboolean here = C.edit.field == CAL_LABEL;
+    PangoLayout *l;
+    PangoRectangle p;
+    gdouble at;
+
+    rrect(cr, x + 0.5, r->y + 6.5, w - 1, r->h - 13, 8);
+    cairo_set_line_width(cr, 1);
+    set_rgb(cr, here ? m->accent : m->ink, here ? 1 : 0.2);
+    cairo_stroke(cr);
+
+    l = text(cr, C.edit.name->str, 14, PANGO_WEIGHT_NORMAL);
+    pango_layout_set_single_paragraph_mode(l, TRUE);
+    pango_layout_get_pixel_extents(l, NULL, &p);
+    at = in + MIN(0, in_w - p.width);
+    cairo_save(cr);
+    cairo_rectangle(cr, in, r->y + 7, in_w + 2, r->h - 14);
+    cairo_clip(cr);
+    set_rgb(cr, m->ink, 1);
+    cairo_move_to(cr, at, cy - p.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    if (here) {
+        cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
+        cairo_fill(cr);
+    }
+    cairo_restore(cr);
+    g_object_unref(l);
+    if (!C.edit.name->len)
+        menu_text(cr, _("Name (optional)"), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_LEFT, in + 6, r->y, in_w - 6, r->h, m->ink, 0.45);
+}
+
+static void cal_draw_buttons(cairo_t *cr, const CalRow *r, gint cell, gint n,
+                             const gchar *const *labels, const Material *m)
+{
+    const gdouble gap = 8, x = CAL_X + 4;
+    const gdouble bw = (CAL_W - 8 - (n - 1) * gap) / n;
+    gint i;
+
+    for (i = 0; i < n; ++i)
+        panel_button(cr, m, labels[i], x + i * (bw + gap), r->y + 6, bw,
+                     r->h - 12, i == n - 1, TRUE, cell == i);
+}
+
+/* When what is being set would ring */
+static gchar *cal_edit_when(void)
+{
+    ObAlarm a = { 0 };
+
+    a.days = C.edit.days;
+    a.date = C.edit_day = cal_edit_day(&C.edit, alarms_now());
+    return alarm_when(&a, C.today);
+}
+
+static void cal_draw(cairo_t *cr, const Material *m)
+{
+    const RrFont *font = ob_rr_theme->menu_font;
+    const gchar *ring[] = { _("Snooze 10 min"), _("Stop") };
+    const gchar *edit[] = { _("Delete"), _("Cancel"), _("Save") };
+    gchar *s;
+    gint i, k;
+
+    for (i = 0; i < C.n; ++i) {
+        const CalRow *r = &C.rows[i];
+        const gboolean hover = PN.hover == i;
+        const gint cell = hover ? C.cell : -1;
+
+        switch (r->type) {
+        case CAL_ROW_TITLE:
+            s = cal_title(C.year, C.month);
+            cal_draw_ends(cr, r, cell, s, m);
+            g_free(s);
+            break;
+        case CAL_ROW_NAMES:
+            for (k = 0; k < 7; ++k) {
+                s = cal_day_name((C.week_start + k) % 7);
+                centred_text(cr, s, 11, PANGO_WEIGHT_MEDIUM,
+                             CAL_X + (k + 0.5) * CAL_COL, r->y + r->h / 2.0,
+                             m->ink, 0.5);
+                g_free(s);
+            }
+            break;
+        case CAL_ROW_WEEK:
+            cal_draw_week(cr, r, cell, m);
+            break;
+        case CAL_ROW_RULE:
+            panel_rule(cr, m, CAL_X + 8, r->y + r->h / 2.0, CAL_W - 16);
+            break;
+        case CAL_ROW_HEAD:
+            panel_small(cr, _("Alarms"), m, CAL_X + 8, r->y + r->h / 2.0, 120);
+            if (alarms_problem())
+                menu_text(cr, _(alarms_problem()), font, RR_JUSTIFY_RIGHT,
+                          CAL_X + 90, r->y, CAL_W - 98, r->h, m->ink, 1);
+            break;
+        case CAL_ROW_ALARM:
+            cal_draw_alarm(cr, r, hover, m);
+            break;
+        case CAL_ROW_RING:
+            cal_draw_buttons(cr, r, cell, 2, ring, m);
+            break;
+        case CAL_ROW_NEW:
+            if (hover) {
+                rrect(cr, CAL_X, r->y, CAL_W, r->h, 8);
+                set_rgb(cr, m->hover, m->hover_a);
+                cairo_fill(cr);
+            }
+            if (C.chosen > C.today) {
+                gchar *day = alarm_when_day(C.chosen, C.today);
+                s = g_strdup_printf("+  %s: %s", _("New alarm"), day);
+                g_free(day);
+            } else s = g_strdup_printf("+  %s", _("New alarm"));
+            menu_text(cr, s, font, RR_JUSTIFY_LEFT, CAL_X + 8, r->y,
+                      CAL_W - 16, r->h, m->ink, 1);
+            g_free(s);
+            break;
+        case CAL_ROW_EDIT:
+            menu_text(cr, C.edit.id ? _("Edit alarm") : _("New alarm"), font,
+                      RR_JUSTIFY_CENTER, CAL_X + 8, r->y, CAL_W - 16, r->h,
+                      m->ink, 1);
+            break;
+        case CAL_ROW_TIME:
+            cal_draw_time(cr, r, cell, m);
+            break;
+        case CAL_ROW_DAYS:
+            cal_draw_days(cr, r, cell, m);
+            break;
+        case CAL_ROW_DATE:
+            s = cal_edit_when();
+            if (C.edit.days)
+                menu_text(cr, s, font, RR_JUSTIFY_CENTER, CAL_X + 8, r->y,
+                          CAL_W - 16, r->h, m->ink, 0.8);
+            else cal_draw_ends(cr, r, cell, s, m);
+            g_free(s);
+            break;
+        case CAL_ROW_LABEL:
+            cal_draw_label(cr, r, m);
+            break;
+        case CAL_ROW_BUTTONS:
+            cal_draw_buttons(cr, r, cell, cal_buttons(),
+                             edit + 3 - cal_buttons(), m);
+            break;
+        }
+    }
+    if (!C.editing) {
+        const CalRow *top = NULL, *end = NULL;
+        guint shown = 0;
+        for (i = 0; i < C.n; ++i)
+            if (C.rows[i].type == CAL_ROW_ALARM) {
+                if (!top) top = &C.rows[i];
+                end = &C.rows[i];
+                ++shown;
+            }
+        if (top)
+            panel_bar(cr, m, CAL_PANEL_W - CAL_PANEL_PAD + 2, top->y,
+                      end->y + end->h - top->y, top->n, shown, alarms_count());
+    }
+}
+
+/* The other view was asked for: only the second of a double click is not for
+   what is there now */
+static void cal_turn(void)
+{
+    const gint64 since = g_get_monotonic_time() - PANEL_ANSWER_US + 350000;
+    gint i;
+
+    panel_place();
+    for (i = 0; i < C.n; ++i) C.spots[i].since = since;
+    panel_paint();
+}
+
+static void cal_edit_end(void)
+{
+    if (!C.editing) return;
+    C.editing = FALSE;
+    g_string_free(C.edit.name, TRUE);
+    C.edit.name = NULL;
+    C.cell = -1;
+    compose_reset();
+}
+
+/* Of an alarm, or a new one for the chosen day */
+static void cal_edit_begin(const ObAlarm *a)
+{
+    const time_t now = alarms_now();
+    struct tm tm;
+
+    memset(&C.edit, 0, sizeof C.edit);
+    C.edit.name = g_string_new(a && a->name ? a->name : NULL);
+    if (a) {
+        C.edit.id = a->id;
+        C.edit.hour = a->hour;
+        C.edit.minute = a->minute;
+        C.edit.days = a->days;
+        C.edit.date = a->date;
+    } else {
+        /* the next o'clock */
+        localtime_r(&now, &tm);
+        C.edit.hour = (tm.tm_hour + 1) % 24;
+        C.edit.date = MAX(C.chosen, C.today);
+    }
+    C.editing = TRUE;
+    C.cell = -1;
+    cal_turn();
+}
+
+static void cal_edit_save(void)
+{
+    const CalEdit *e = &C.edit;
+
+    alarms_set(e->id, e->hour, e->minute, e->days,
+               cal_edit_day(e, alarms_now()), e->name->str);
+    cal_edit_end();
+    cal_turn();
+}
+
+static void cal_month(gint by)
+{
+    cal_step(&C.year, &C.month, by);
+    panel_paint();
+}
+
+static void cal_wheel(const ObInputEvent *e, gint row, gint dir)
+{
+    const gint cell = cal_cell(row, e->root_x - PN.area.x,
+                               e->root_y - PN.area.y);
+    const guint was = C.first;
+    gint i;
+
+    if (row < 0) return;
+    switch (C.rows[row].type) {
+    case CAL_ROW_TITLE:
+    case CAL_ROW_NAMES:
+    case CAL_ROW_WEEK:
+        cal_month(-dir);
+        break;
+    case CAL_ROW_TIME:
+        if (cell < 0) break;
+        cal_edit_step(&C.edit, cell < 3 ? CAL_HOUR : CAL_MINUTE,
+                      cell < 3 ? dir : 5 * dir);
+        panel_paint();
+        break;
+    case CAL_ROW_DATE:
+        if (C.edit.days) break;
+        cal_edit_day_step(&C.edit, alarms_now(), dir);
+        panel_paint();
+        break;
+    case CAL_ROW_HEAD:
+    case CAL_ROW_ALARM:
+    case CAL_ROW_RING:
+    case CAL_ROW_NEW:
+        if (dir > 0 && !C.first) break;
+        C.first -= dir;
+        panel_place();
+        if (C.first == was) break;
+        /* they moved because it was wanted */
+        for (i = 0; i < C.n; ++i) C.spots[i].since = 0;
+        panel_paint();
+        break;
+    default:
+        break;
+    }
+}
+
+static void cal_press_edit(const CalRow *r, gint cell)
+{
+    switch (r->type) {
+    case CAL_ROW_TIME:
+        C.edit.field = cell < 3 ? CAL_HOUR : CAL_MINUTE;
+        C.edit.digits = 0;
+        if (cell % 3 != 1)
+            cal_edit_step(&C.edit, C.edit.field,
+                          (cell % 3 ? -1 : 1) * (cell < 3 ? 1 : 5));
+        break;
+    case CAL_ROW_DAYS:
+        C.edit.days ^= 1 << (C.week_start + cell) % 7;
+        break;
+    case CAL_ROW_DATE:
+        if (!C.edit.days && cell != 1)
+            cal_edit_day_step(&C.edit, alarms_now(), cell - 1);
+        break;
+    case CAL_ROW_LABEL:
+        C.edit.field = CAL_LABEL;
+        C.edit.digits = 0;
+        break;
+    case CAL_ROW_BUTTONS:
+        cell += 3 - cal_buttons();
+        if (cell == 2) cal_edit_save();
+        else {
+            if (cell == 0) alarms_remove(C.edit.id);
+            cal_edit_end();
+            cal_turn();
+        }
+        return;
+    default:
+        return;
+    }
+    panel_paint();
+}
+
+static void cal_press(const ObInputEvent *e, gint row)
+{
+    const CalRow *r = &C.rows[row];
+    const gint cell = cal_cell(row, e->root_x - PN.area.x,
+                               e->root_y - PN.area.y);
+    const guint id = C.spots[row].name ? atoi(C.spots[row].name) : 0;
+    const ObAlarm *a = id ? alarms_find(id) : NULL;
+
+    /* it came up under a click that was for something else */
+    if (!panel_settled(&C.spots[row])) return;
+    if (cell < 0 && r->type != CAL_ROW_NEW && r->type != CAL_ROW_LABEL) return;
+    if (C.editing) {
+        cal_press_edit(r, cell);
+        return;
+    }
+    switch (r->type) {
+    case CAL_ROW_TITLE:
+        if (cell != 1) cal_month(cell - 1);
+        else {
+            C.chosen = 0;
+            cal_go(C.today);
+            panel_paint();
+        }
+        break;
+    case CAL_ROW_WEEK:
+        C.chosen = cal_first(C.year, C.month, C.week_start) + 7 * r->n + cell;
+        cal_go(C.chosen);
+        panel_paint();
+        break;
+    case CAL_ROW_ALARM:
+        if (!a) break;
+        if (cell) alarms_switch(id, !alarm_armed(a));
+        else cal_edit_begin(a);
+        break;
+    case CAL_ROW_RING:
+        if (!a) break;
+        if (cell) alarms_stop(id);
+        else alarms_snooze(id);
+        break;
+    case CAL_ROW_NEW:
+        cal_edit_begin(NULL);
+        break;
+    default:
+        break;
+    }
+}
+
+static gboolean cal_motion(const ObInputEvent *e)
+{
+    const gint row = RECT_CONTAINS(PN.area, e->root_x, e->root_y) ?
+        cal_at(e->root_y - PN.area.y) : -1;
+    const gint cell = cal_cell(row, e->root_x - PN.area.x,
+                               e->root_y - PN.area.y);
+
+    if (row != PN.hover || cell != C.cell) {
+        PN.hover = row;
+        C.cell = cell;
+        panel_paint();
+    }
+    return TRUE;
+}
+
+static gboolean cal_key_edit(const ObInputEvent *e)
+{
+    gunichar typed[8];
+    gboolean any = FALSE;
+    guint i, n;
+
+    switch (e->keysym) {
+    case XKB_KEY_Escape:
+        cal_edit_end();
+        cal_turn();
+        return TRUE;
+    case XKB_KEY_Return:
+    case XKB_KEY_KP_Enter:
+        cal_edit_save();
+        return TRUE;
+    case XKB_KEY_Tab:
+    case XKB_KEY_ISO_Left_Tab:
+        compose_reset();
+        cal_edit_field(&C.edit, e->keysym == XKB_KEY_Tab &&
+                       !(e->mods & OB_MOD_SHIFT) ? 1 : -1);
+        any = TRUE;
+        break;
+    case XKB_KEY_Up:
+    case XKB_KEY_Down:
+        cal_edit_step(&C.edit, C.edit.field, e->keysym == XKB_KEY_Up ? 1 : -1);
+        any = TRUE;
+        break;
+    case XKB_KEY_BackSpace:
+        compose_reset();
+        any = cal_edit_back(&C.edit);
+        break;
+    default:
+        n = panel_text(e, typed, G_N_ELEMENTS(typed));
+        for (i = 0; i < n; ++i) any |= cal_edit_type(&C.edit, typed[i]);
+    }
+    if (any) panel_paint();
+    return TRUE;
+}
+
+static gboolean cal_key_pressed(const ObInputEvent *e)
+{
+    if (sound_key(e->keysym)) return FALSE;
+    if (C.editing) return cal_key_edit(e);
+    switch (e->keysym) {
+    case XKB_KEY_Left:
+    case XKB_KEY_Page_Up:
+        cal_month(-1);
+        return TRUE;
+    case XKB_KEY_Right:
+    case XKB_KEY_Page_Down:
+        cal_month(1);
+        return TRUE;
+    case XKB_KEY_Home:
+        cal_go(C.today);
+        panel_paint();
+        return TRUE;
+    default:
+        return FALSE;
+    }
+}
+
+static void cal_closed(void)
+{
+    cal_edit_end();
+    panel_spots_clear(C.spots, C.n);
+    C.n = 0;
+}
+
+static const PanelKind cal_panel = {
+    cal_available, cal_anchor, cal_opening, cal_layout, cal_at, cal_draw,
+    cal_wheel, cal_press, cal_motion, NULL, cal_key_pressed, cal_closed
+};
+
+static void cal_panel_update(void)
+{
+    panel_update(&cal_panel);
+}
+
+/* The day may be another while it is open, or the first that an alarm can be
+   for */
+static void cal_tick(void)
+{
+    if (!PN.win || PN.kind != &cal_panel) return;
+    if (C.today != alarm_day(alarms_now()) ||
+        (C.editing && C.edit_day != cal_edit_day(&C.edit, alarms_now())))
+        cal_panel_update();
 }
 
 static void volume_panel_update(void)
@@ -5302,6 +6111,7 @@ void shelf_startup(gboolean reconfig)
         notify_shutdown();
         bluetooth_shutdown();
         network_shutdown();
+        alarms_shutdown();
         return;
     }
 
@@ -5397,6 +6207,8 @@ static gint hit(gint x, gint y)
                 x < bx + i * (BTN + BTN_GAP) + BTN)
                 return HIT_PREV - i;
     }
+    if (y >= S.island_y && y < S.island_y + ISLAND_H && x >= S.status_x &&
+        x < S.status_x + PAD + S.clock_w + 4) return HIT_CLOCK;
     if (y >= S.island_y + PAD && y < S.island_y + PAD + TILE) {
         gint cw = col_w();
         gint gx = S.status_x + PAD + S.clock_w + DIVIDER_W;
@@ -6244,6 +7056,8 @@ gboolean shelf_input(const ObInputEvent *e)
         } else if (h == 0 && (e->button == 1 || e->button == 3)) {
             show_menu("root-menu", S.wx + S.dock_x,
                       S.wy + S.island_y - MENU_GAP, NULL);
+        } else if (h == HIT_CLOCK) {
+            if (e->button == 1 || e->button == 3) panel_open(&cal_panel);
         } else if (h == HIT_BT) {
             if (e->button == 1 || e->button == 3) panel_open(&bt_panel);
         } else if (h == HIT_LAN || (h == HIT_NET && own_network())) {
