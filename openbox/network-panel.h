@@ -82,6 +82,7 @@ const gchar *net_reason_text(guint reason);
 const gchar *net_error_text(const gchar *error, const gchar *message);
 /* The password may have been wrong */
 gboolean     net_reason_password(guint reason, NetSecurity security);
+gboolean     net_error_password(const gchar *error, const gchar *message);
 
 /* A key while a password is typed. FALSE when it changes nothing. */
 gboolean net_key(GString *typed, gunichar c, gboolean backspace);

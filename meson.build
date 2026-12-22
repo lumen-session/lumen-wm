@@ -353,6 +353,7 @@ executable('lumen-wm',
   'openbox/volume-panel.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
+  'openbox/compose.c',
   'openbox/network.c',
   'openbox/network-panel.c',
   'openbox/panel-common.c',
@@ -441,7 +442,7 @@ executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
            'openbox/sysbus.c',
            'openbox/network-panel.c', 'openbox/panel-common.c',
            include_directories: include_directories('.', 'openbox'),
-           c_args: ['-DRECONNECT_SECS=1'],  # for its tests
+           c_args: ['-DRECONNECT_SECS=1', '-DSWITCH_SECS=2'],  # for its tests
            dependencies: gio)
 
 rendertest = executable('rendertest', 'obrender/test.c',

@@ -27,17 +27,21 @@
 #define AP        NM ".AccessPoint"
 #define ACTIVE    NM ".Connection.Active"
 #define PROFILE   NM ".Settings.Connection"
+#define SETTINGS  NM ".settings"      /* the permissions' */
 #define SECURITY  "802-11-wireless-security"
 
 #define CALL_MS   10000
 /* somebody may have to type a password to be allowed */
 #define JOIN_MS   120000
 #define SCAN_SECS 10
+#ifndef SWITCH_SECS
+#define SWITCH_SECS 15
+#endif
 /* a connection ended, and its device says why a moment before or after */
 #define WHY_MS    500
 
 enum { STATE_PREPARE = 40, STATE_ACTIVATED = 100, STATE_FAILED = 120 };
-enum { ACTIVE_DEACTIVATED = 4 };
+enum { ACTIVE_ACTIVATED = 2, ACTIVE_DEACTIVATED = 4 };
 enum { ACTIVE_WHY_USER = 2, ACTIVE_WHY_NO_SECRETS = 9, ACTIVE_WHY_LOGIN = 10 };
 
 typedef struct {
@@ -72,6 +76,9 @@ typedef struct {
     NetSecurity  security;
     gchar       *active;        /* once it is known */
     gchar       *created;       /* the profile made for it */
+    GVariant    *before;        /* the saved one's settings, and its secrets or */
+    GVariant    *secrets;       /* NULL, until the new password is known good */
+    gboolean     updated;       /* they are to be put back if it isn't */
     guint        why;           /* waits for the reason */
     gboolean     connected;     /* it went well */
 } Join;
@@ -90,11 +97,13 @@ static struct {
     Join        *join;          /* the one that counts */
     gchar       *leaving;       /* the key of the one being disconnected */
     gboolean     search, searching;
-    guint        idle, scan;
+    gboolean     own_only;      /* may save connections for this user alone */
+    guint        idle, scan, slow;
 } N;
 
 static void join_end(const gchar *error, gboolean password);
 static void join_give_up(void);
+static void join_done(void);
 
 /* ---- what NetworkManager tells -------------------------------------------- */
 
@@ -269,6 +278,7 @@ static void keep_order(GPtrArray *nets)
     GPtrArray *was = g_ptr_array_new();
     guint i, j;
 
+    g_ptr_array_sort(nets, net_compare);
     for (i = 0; N.nets && i < N.nets->len; ++i) {
         Net *n = net_find(nets, ((Net*)g_ptr_array_index(N.nets, i))->n.key);
         if (n) g_ptr_array_add(was, n);
@@ -344,11 +354,7 @@ static void rebuild(void)
         n->n.error = NULL;
         g_hash_table_remove(N.errors, now);
         g_hash_table_remove(N.wrong, now);
-        if (N.join && !strcmp(N.join->key, now)) {
-            /* its call may not have answered yet */
-            N.join->connected = TRUE;
-            join_end(NULL, FALSE);
-        }
+        if (N.join && !strcmp(N.join->key, now)) join_done();
     } else if (n && !N.join) n->n.busy = OB_NET_CONNECTING;
     if (N.join && (n = net_find(nets, N.join->key)))
         n->n.busy = OB_NET_CONNECTING;
@@ -439,11 +445,18 @@ static void take_ap(const gchar *path, GVariant *props)
     }
 }
 
+static void switch_end(void)
+{
+    N.switching = FALSE;
+    if (N.slow) g_source_remove(N.slow);
+    N.slow = 0;
+}
+
 static void take_manager(GVariant *props)
 {
     g_variant_lookup(props, "WirelessHardwareEnabled", "b", &N.hardware);
     if (g_variant_lookup(props, "WirelessEnabled", "b", &N.powered)) {
-        if (N.switching && N.powered == N.want) N.switching = FALSE;
+        if (N.switching && N.powered == N.want) switch_end();
         N.error = NULL;
     }
 }
@@ -500,9 +513,39 @@ static void read_profile(const gchar *path)
                     got_profile, g_strdup(path));
 }
 
+/* Who may not save a connection for everybody may do it for themselves,
+   without the password of an administrator */
+static void got_permissions(GObject *src, GAsyncResult *res, gpointer data)
+{
+    gchar *name, *message, *all = NULL, *own = NULL;
+    GVariant *r, *dict;
+
+    if (!sysbus_finish(src, res, &r, &name, &message)) return;
+    g_free(name);
+    g_free(message);
+    if (r && g_variant_is_of_type(r, G_VARIANT_TYPE("(a{ss})"))) {
+        dict = g_variant_get_child_value(r, 0);
+        g_variant_lookup(dict, SETTINGS ".modify.system", "s", &all);
+        g_variant_lookup(dict, SETTINGS ".modify.own", "s", &own);
+        N.own_only = g_strcmp0(all, "yes") && !g_strcmp0(own, "yes");
+        g_variant_unref(dict);
+        g_free(all);
+        g_free(own);
+    }
+    if (r) g_variant_unref(r);
+}
+
+static void read_permissions(void)
+{
+    sysbus_call(N.bus, NM_PATH, NM, "GetPermissions", NULL, CALL_MS,
+                got_permissions, NULL);
+}
+
 static void here(const gchar *owner)
 {
     N.powered = N.hardware = TRUE;
+    N.own_only = FALSE;
+    read_permissions();
 }
 
 static void gone(void)
@@ -516,7 +559,8 @@ static void gone(void)
     g_hash_table_remove_all(N.wrong);
     g_clear_pointer(&N.dev, g_free);
     g_clear_pointer(&N.leaving, g_free);
-    N.switching = N.searching = FALSE;
+    switch_end();
+    N.searching = FALSE;
     N.error = NULL;
     changed();
 }
@@ -578,11 +622,73 @@ static void join_unref(Join *j)
     }
     g_free(j->key); g_free(j->device); g_free(j->ap); g_free(j->profile);
     g_free(j->active); g_free(j->created);
+    if (j->before) g_variant_unref(j->before);
+    if (j->secrets) g_variant_unref(j->secrets);
     g_slice_free(Join, j);
 }
 
+/* The secret as NetworkManager is to keep it: with the connection, for there
+   may be no program to ask for it */
+static void add_secret(GVariantBuilder *b, const Join *j)
+{
+    const gboolean wep = j->security == NET_WEP;
+
+    g_variant_builder_add(b, "{sv}", wep ? "wep-key0" : "psk",
+                          g_variant_new_string(j->password));
+    g_variant_builder_add(b, "{sv}", wep ? "wep-key-flags" : "psk-flags",
+                          g_variant_new_uint32(0));
+}
+
+/* Its settings as they were, but for the password: the new one, or those there
+   were when it is to be put back */
+static GVariant *join_settings(const Join *j, gboolean back)
+{
+    static const gchar *skip[] = { "psk", "psk-flags", "wep-key0",
+                                   "wep-key-flags", NULL };
+    GVariantBuilder all, one;
+    GVariantIter it, in;
+    const gchar *section, *name;
+    GVariant *props, *v, *old = back && j->secrets ?
+        g_variant_lookup_value(j->secrets, SECURITY, NULL) : NULL;
+
+    g_variant_builder_init(&all, G_VARIANT_TYPE("a{sa{sv}}"));
+    g_variant_iter_init(&it, j->before);
+    while (g_variant_iter_next(&it, "{&s@a{sv}}", &section, &props)) {
+        const gboolean its = !strcmp(section, SECURITY);
+        g_variant_builder_init(&one, G_VARIANT_TYPE("a{sv}"));
+        g_variant_iter_init(&in, props);
+        while (g_variant_iter_next(&in, "{&sv}", &name, &v)) {
+            if (back ? !its || !old || !g_variant_lookup(old, name, "*", NULL)
+                : !its || !g_strv_contains(skip, name))
+                g_variant_builder_add(&one, "{sv}", name, v);
+            g_variant_unref(v);
+        }
+        if (its && old) {
+            g_variant_iter_init(&in, old);
+            while (g_variant_iter_next(&in, "{&sv}", &name, &v)) {
+                g_variant_builder_add(&one, "{sv}", name, v);
+                g_variant_unref(v);
+            }
+        }
+        if (its && !back) add_secret(&one, j);
+        g_variant_builder_add(&all, "{sa{sv}}", section, &one);
+        g_variant_unref(props);
+    }
+    if (old) g_variant_unref(old);
+    return g_variant_new("(a{sa{sv}})", &all);
+}
+
+/* The password that was saved is the one to keep */
+static void join_restore(Join *j)
+{
+    if (!j->updated) return;
+    j->updated = FALSE;
+    sysbus_call(N.bus, j->profile, PROFILE, "Update", join_settings(j, TRUE),
+                JOIN_MS, NULL, NULL);
+}
+
 /* What was made or begun for one that isn't wanted any more */
-static void join_undo(const Join *j)
+static void join_undo(Join *j)
 {
     if (!sysbus_here(N.bus)) return;
     if (j->created)
@@ -591,6 +697,7 @@ static void join_undo(const Join *j)
     else if (j->active)
         sysbus_call(N.bus, NM_PATH, NM, "DeactivateConnection",
                     g_variant_new("(o)", j->active), CALL_MS, NULL, NULL);
+    join_restore(j);
 }
 
 /* It is over: with a reason when it failed. A profile that was made for it is
@@ -605,6 +712,7 @@ static void join_end(const gchar *error, gboolean password)
     if (error) {
         g_hash_table_replace(N.errors, g_strdup(j->key), (gpointer)error);
         if (j->created) join_undo(j);
+        else if (sysbus_here(N.bus)) join_restore(j);
     }
     if (password) g_hash_table_add(N.wrong, g_strdup(j->key));
     join_unref(j);
@@ -618,14 +726,20 @@ static void join_give_up(void)
     join_end(NULL, FALSE);
 }
 
+/* It is connected. Its call may not have answered yet. */
+static void join_done(void)
+{
+    N.join->connected = TRUE;
+    g_hash_table_remove(N.wrong, N.join->key);
+    join_end(NULL, FALSE);
+}
+
 static void join_failed(guint reason)
 {
-    const gboolean password = net_reason_password(reason, N.join->security);
-    /* what a WEP network says is about anything else */
-    const gchar *text = net_reason_text(password ? 7 : reason);
+    const gchar *text = net_reason_text(reason);
 
     if (!text) join_give_up();
-    else join_end(text, password);
+    else join_end(text, net_reason_password(reason, N.join->security));
 }
 
 /* No reason came: something else took its place */
@@ -645,6 +759,8 @@ static void on_signal(const gchar *path, const gchar *iface, const gchar *name,
         if (g_hash_table_contains(N.profiles, path)) read_profile(path);
         return;
     }
+    if (!strcmp(iface, NM) && !strcmp(name, "CheckPermissions"))
+        read_permissions();
     if (!N.join || strcmp(name, "StateChanged")) return;
     if (!strcmp(iface, DEVICE) && !strcmp(path, N.join->device) &&
         g_variant_is_of_type(args, G_VARIANT_TYPE("(uuu)"))) {
@@ -655,6 +771,9 @@ static void on_signal(const gchar *path, const gchar *iface, const gchar *name,
     } else if (!strcmp(iface, ACTIVE) && !g_strcmp0(path, N.join->active) &&
                g_variant_is_of_type(args, G_VARIANT_TYPE("(uu)"))) {
         g_variant_get(args, "(uu)", &now, &reason);
+        /* whatever the access point is called: an open network may have an
+           encrypted one of another name behind */
+        if (now == ACTIVE_ACTIVATED) join_done();
         if (now != ACTIVE_DEACTIVATED) return;
         if (reason == ACTIVE_WHY_USER) join_give_up();
         else if (reason == ACTIVE_WHY_NO_SECRETS || reason == ACTIVE_WHY_LOGIN)
@@ -690,7 +809,7 @@ static gboolean join_goes(Join *j, GObject *src, GAsyncResult *res,
     if (name && N.join == j) {
         text = net_error_text(name, message);
         /* the password can be given again */
-        join_end(text, j->password && text == net_reason_text(7));
+        join_end(text, net_error_password(name, message));
     }
     if (name) { g_free(name); g_free(message); return FALSE; }
     return TRUE;
@@ -706,8 +825,13 @@ static void joined(GObject *src, GAsyncResult *res, gpointer data)
             g_variant_get(r, "(oo)", &j->created, &j->active);
         else if (g_variant_is_of_type(r, G_VARIANT_TYPE("(o)")))
             g_variant_get(r, "(o)", &j->active);
-        if (N.join != j && !j->connected) join_undo(j);
-        else changed();
+        if (N.join == j) {
+            const Dev *d = device();
+            /* the signal may have come before this */
+            if (d && d->state == STATE_ACTIVATED &&
+                !g_strcmp0(d->active, j->active)) join_done();
+        } else if (!j->connected) join_undo(j);
+        changed();
     }
     if (r) g_variant_unref(r);
     join_unref(j);
@@ -721,61 +845,54 @@ static void join_activate(Join *j)
                 joined, j);
 }
 
-/* The secret as NetworkManager is to keep it: with the connection, for there
-   may be no program to ask for it */
-static void add_secret(GVariantBuilder *b, const Join *j)
-{
-    const gboolean wep = j->security == NET_WEP;
-
-    g_variant_builder_add(b, "{sv}", wep ? "wep-key0" : "psk",
-                          g_variant_new_string(j->password));
-    g_variant_builder_add(b, "{sv}", wep ? "wep-key-flags" : "psk-flags",
-                          g_variant_new_uint32(0));
-}
-
 static void updated(GObject *src, GAsyncResult *res, gpointer data)
 {
     Join *j = data;
     GVariant *r;
 
-    if (join_goes(j, src, res, &r) && N.join == j) join_activate(j);
+    if (join_goes(j, src, res, &r)) {
+        j->updated = TRUE;
+        if (N.join == j) join_activate(j);
+        else join_undo(j);
+    }
     if (r) g_variant_unref(r);
+    join_unref(j);
+}
+
+/* The password there was, when NetworkManager keeps it and tells */
+static void got_secrets(GObject *src, GAsyncResult *res, gpointer data)
+{
+    Join *j = data;
+    gchar *name, *message;
+    GVariant *r;
+
+    if (sysbus_finish(src, res, &r, &name, &message)) {
+        g_free(name);
+        g_free(message);
+        if (r && g_variant_is_of_type(r, G_VARIANT_TYPE("(a{sa{sv}})")))
+            j->secrets = g_variant_get_child_value(r, 0);
+        if (r) g_variant_unref(r);
+        if (N.join == j) {
+            ++j->refs;
+            sysbus_call(N.bus, j->profile, PROFILE, "Update",
+                        join_settings(j, FALSE), JOIN_MS, updated, j);
+        }
+    }
     join_unref(j);
 }
 
 /* A saved connection's settings, to put the new password in them */
 static void got_settings(GObject *src, GAsyncResult *res, gpointer data)
 {
-    static const gchar *skip[] = { "psk", "psk-flags", "wep-key0",
-                                   "wep-key-flags", NULL };
     Join *j = data;
-    const gchar *section, *name;
-    GVariant *r, *props, *v;
-    GVariantBuilder all, one;
-    GVariantIter *it;
-    GVariantIter in;
+    GVariant *r;
 
     if (join_goes(j, src, res, &r) && N.join == j &&
         g_variant_is_of_type(r, G_VARIANT_TYPE("(a{sa{sv}})"))) {
-        g_variant_builder_init(&all, G_VARIANT_TYPE("a{sa{sv}}"));
-        g_variant_get(r, "(a{sa{sv}})", &it);
-        while (g_variant_iter_next(it, "{&s@a{sv}}", &section, &props)) {
-            const gboolean its = !strcmp(section, SECURITY);
-            g_variant_builder_init(&one, G_VARIANT_TYPE("a{sv}"));
-            g_variant_iter_init(&in, props);
-            while (g_variant_iter_next(&in, "{&sv}", &name, &v)) {
-                if (!its || !g_strv_contains(skip, name))
-                    g_variant_builder_add(&one, "{sv}", name, v);
-                g_variant_unref(v);
-            }
-            if (its) add_secret(&one, j);
-            g_variant_builder_add(&all, "{sa{sv}}", section, &one);
-            g_variant_unref(props);
-        }
-        g_variant_iter_free(it);
+        j->before = g_variant_get_child_value(r, 0);
         ++j->refs;
-        sysbus_call(N.bus, j->profile, PROFILE, "Update",
-                    g_variant_new("(a{sa{sv}})", &all), JOIN_MS, updated, j);
+        sysbus_call(N.bus, j->profile, PROFILE, "GetSecrets",
+                    g_variant_new("(s)", SECURITY), JOIN_MS, got_secrets, j);
     }
     if (r) g_variant_unref(r);
     join_unref(j);
@@ -802,6 +919,15 @@ static void join(const Net *n, const gchar *password)
             g_variant_builder_init(&one, G_VARIANT_TYPE("a{sv}"));
             add_secret(&one, j);
             g_variant_builder_add(&all, "{sa{sv}}", SECURITY, &one);
+        }
+        if (N.own_only) {
+            gchar *who[] = { g_strdup_printf("user:%s:", g_get_user_name()),
+                             NULL };
+            g_variant_builder_init(&one, G_VARIANT_TYPE("a{sv}"));
+            g_variant_builder_add(&one, "{sv}", "permissions",
+                g_variant_new_strv((const gchar *const*)who, 1));
+            g_variant_builder_add(&all, "{sa{sv}}", "connection", &one);
+            g_free(who[0]);
         }
         ++j->refs;
         sysbus_call(N.bus, NM_PATH, NM, "AddAndActivateConnection",
@@ -834,6 +960,8 @@ gboolean network_use(const gchar *key, const gchar *password)
     const Net *n = net_find(N.nets, key);
 
     if (!n || !device() || !sysbus_here(N.bus)) return FALSE;
+    /* what was typed for it is late: it connected, or is about to */
+    if (password && (n->n.connected || n->n.busy != OB_NET_IDLE)) return TRUE;
     if (N.join && !strcmp(N.join->key, key)) join_give_up();
     else if (n->n.connected || n->n.busy == OB_NET_CONNECTING) {
         if (N.leaving) return TRUE;
@@ -841,11 +969,11 @@ gboolean network_use(const gchar *key, const gchar *password)
         N.leaving = g_strdup(key);
         sysbus_call(N.bus, N.dev, DEVICE, "Disconnect", NULL, CALL_MS, left,
                     NULL);
-    } else if ((n->n.asks && !password) ||
+    } else if ((n->n.asks && (!password || (!*password && !n->n.saved))) ||
                (n->n.security == NET_SETUP && !n->n.saved)) return FALSE;
     else {
         g_hash_table_remove_all(N.errors);
-        join(n, n->n.asks ? password : NULL);
+        join(n, n->n.asks && *password ? password : NULL);
     }
     changed();
     return TRUE;
@@ -859,11 +987,20 @@ static void switched(GObject *src, GAsyncResult *res, gpointer data)
 
     if (!sysbus_finish(src, res, NULL, &name, &message)) return;
     if (!name) return;      /* the property tells when it is */
-    N.switching = FALSE;
+    switch_end();
     N.error = net_error_text(name, message);
     g_free(name);
     g_free(message);
     changed();
+}
+
+static gboolean switch_slow(gpointer data)
+{
+    N.slow = 0;
+    switch_end();
+    N.error = net_error_text(NULL, NULL);
+    changed();
+    return FALSE;
 }
 
 void network_set_powered(gboolean on)
@@ -875,6 +1012,7 @@ void network_set_powered(gboolean on)
         return;
     }
     N.switching = TRUE;
+    N.slow = g_timeout_add_seconds(SWITCH_SECS, switch_slow, NULL);
     N.want = !!on;
     N.error = NULL;
     sysbus_set_bool(N.bus, NM_PATH, NM, "WirelessEnabled", on, switched, NULL);

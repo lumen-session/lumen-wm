@@ -44,6 +44,7 @@ static gboolean command(GIOChannel *c, GIOCondition cond, gpointer data)
     w = g_strsplit(g_strstrip(l), " ", 3);
     inside = TRUE;
     if (!strcmp(w[0], "use")) {
+        if (w[1] && w[2] && !strcmp(w[2], "\"\"")) *w[2] = 0;
         gboolean ok = FALSE;
         for (i = 0; i < network_count(); ++i)
             if (!strcmp(network_nth(i)->label, w[1])) {

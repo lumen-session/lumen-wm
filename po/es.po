@@ -825,8 +825,16 @@ msgid "It is out of reach"
 msgstr "Está fuera de alcance"
 
 #: openbox/network-panel.c
-msgid "The password was not right"
-msgstr "La contraseña no es correcta"
+msgid "Wrong password, or a weak signal"
+msgstr "Contraseña incorrecta o poca señal"
+
+#: openbox/network-panel.c
+msgid "That can't be its password"
+msgstr "Esa no puede ser su contraseña"
+
+#: openbox/shelf.c
+msgid "The saved one"
+msgstr "La guardada"
 
 #: openbox/network-panel.c
 msgid "It did not let this computer in"

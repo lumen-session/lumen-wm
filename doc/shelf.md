@@ -42,7 +42,9 @@ better.
   connected. A click on a network connects or disconnects it; the password of a
   new one is typed right there, and goes to NetworkManager without passing by a
   command line. While it connects, another click gives up; when it fails the row
-  says why, and nothing of a new network is kept. Those that need more than a
+  says why, and nothing of a new network is kept. A saved one that failed asks for
+  its password, and with nothing typed tries the one it has; a new one replaces it
+  only if it connects. Those that need more than a
   password, hidden ones, and forgetting one are for `nm-connection-editor`, which
   the panel opens when it is installed. Without NetworkManager the panel only
   informs, and touches nothing. A `<network>` section in `rc.xml` replaces all of

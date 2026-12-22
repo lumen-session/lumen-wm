@@ -92,22 +92,37 @@ asked "Add Far"; ok $? "with nothing to say"
 until_ says "[Far 95 open saved connected]"; ok $? "and is saved"
 do_ use Near; until_ grep -q "refused Near" "$WORK/out"; ok $? "one with a password isn't tried without it"
 do_ use Near wrongpass; until_ says "[Near 90 password saved connecting]"; ok $? "with one it connects"
-until_ says "[Near 90 password asks !The password was not right]"; ok $? "a wrong one says so"
+until_ says "[Near 90 password asks !Wrong password, or a weak signal]"; ok $? "a wrong one says so"
 until_ asked "Delete Near"; ok $? "and nothing of it is kept"
-do_ use Near invalid1; until_ says "connecting" ; until_ says "[Near 90 password asks !The password was not right]"; ok $? "nor of one that can't be"
+do_ use Near invalid1; until_ says "connecting" ; until_ says "[Near 90 password asks !That can't be its password]"; ok $? "nor of one that can't be"
 do_ use Near rightpass; until_ says "connected=Near "; ok $? "the right one connects"
 says "[Near 90 password saved connected]"; ok $? "and the network is saved, without the error"
 times 1 "Delete Near"; ok $? "it stays"
 
 # a saved one whose password was changed
 do_ use Near; until_ says "connected=- "; tell set Near password=newpass99
-do_ use Near; until_ says "[Near 90 password saved asks !The password was not right]"; ok $? "a saved one with an old password asks again"
+do_ use Near; until_ says "[Near 90 password saved asks !Wrong password, or a weak signal]"; ok $? "a saved one with an old password asks again"
+do_ use Near typo12345; until_ asked "Update Near typo12345 keeps"; until_ asked "Update Near rightpass keeps"; ok $? "a new one that is wrong isn't kept: the one there was is"
+until_ says "[Near 90 password saved asks !Wrong"; tell set Near password=rightpass; do_ use Near '""'; until_ says "connected=Near "; ok $? "and may be tried again as it is"
+times 1 "Update Near rightpass keeps"; ok $? "without a change"
+do_ use Near; until_ says "connected=- "; tell set Near connect=7; do_ use Near; until_ says "[Near 90 password saved asks !Wrong"
+tell set Near connect=slow; do_ use Near typo12345; until_ says "[Near 90 password saved asks connecting]"; until_ asked "Activate Near Near"; sleep 0.3; do_ use Near
+until_ times 2 "Update Near rightpass keeps"; ok $? "nor when it is given up"
+tell set Near connect=ok password=newpass99
 do_ use Near newpass99; until_ says "connected=Near "; ok $? "and connects with the new one"
+sleep 0.3; times 2 "Update Near rightpass keeps"; ok $? "which stays"
 asked "Update Near newpass99 keeps"; ok $? "the rest of its settings are kept"
 times 1 "Delete Near"; ok $? "a saved one is never deleted"
 
-do_ use Old 54321; until_ says "[Old 5 wep asks !The password was not right]"; ok $? "a wrong WEP key says so too"
+do_ use Old 54321; until_ says "[Old 5 wep asks !It gave no address]"; ok $? "a wrong WEP key is asked for again"
 do_ use Old 12345; until_ says "connected=Old "; ok $? "the right one connects"
+
+# an open one with an encrypted twin of another name
+tell ap Twin sec=owe strength=3; tell ap Open strength=4 twin=Twin; until_ says "[Twin"; do_ use Open; until_ says "connected=Twin "; ok $? "it may end in an access point of another name"
+quiet connecting; ok $? "and that is the end of it"
+do_ use Far; until_ says "connected=Far "; ! asked "Delete Open"; ok $? "its profile stays"
+tell del Twin; tell del Open; tell perm auth; sleep 0.3; tell ap Mine; until_ says "[Mine"; do_ use Mine; until_ asked "Add Mine for user:$(id -un):"; ok $? "who may not save it for everybody does it for themselves"
+until_ says "connected=Mine "; tell perm yes; sleep 0.2; tell del Mine
 
 # failures and giving up
 tell ap Dhcp connect=17; until_ says "[Dhcp"; do_ use Dhcp; until_ says "[Dhcp 50 open !It gave no address]"; ok $? "another failure says why"
@@ -133,6 +148,8 @@ do_ use Slow; until_ says "connected=- "; do_ use Slow; until_ says "[Slow 50 op
 says "[Slow 50 open saved]"; ok $? "one that another program takes over ends without an error"
 
 # the order while it is looked at
+tell power off; until_ says powered=0; do_ search; tell power on; until_ says "[Home"; [ "$(now | grep -o "\[Far 95.*\[Dhcp 50.*\[Work 10" | wc -l)" = 1 ]; ok $? "those that come together are in order"
+do_ end
 do_ search; until_ asked Scan; ok $? "it looks for networks"
 until_ says searching=0; ok $? "and tells when it did"
 order() { now | grep -o '\[[A-Za-z]*' | tr -d '[\n'; }
@@ -145,6 +162,8 @@ do_ end; tell set New strength=99; until_ says "[New 99"; [ "$(order)" != "${bef
 do_ power off; until_ says "powered=0 switching=0"; ok $? "it is switched off"
 quiet "[Home"; ok $? "and no network shows"
 do_ power on; until_ says "powered=1 switching=0"; ok $? "and on"
+tell stuck on; do_ power off; until_ says "switching=1"; until_ says "powered=1 switching=0 searching=0 connected=- error=It did not work"; ok $? "a switch that does nothing doesn't wait for ever"
+tell stuck off
 tell power off; until_ says "powered=0"; ok $? "another program switches it off"
 tell power on; until_ says "powered=1"; tell hw off; until_ says "powered=0"; ok $? "or a switch of the computer"
 do_ power on; until_ says "error=Blocked: airplane mode or a switch"; ok $? "which this one can't undo, and says so"

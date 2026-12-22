@@ -305,9 +305,12 @@ static void keyboard_key(struct wl_listener *l, void *data)
         e.keycode = keycode;
         e.keysym = sym;
         e.key_mod = key_mod(sym);
-        if (press && kbd_grabbed)
+        if (press && kbd_grabbed) {
             e.text = xkb_state_key_get_utf32(k->wlr->xkb_state,
                                              ev->keycode + 8);
+            e.typed = xkb_state_key_get_one_sym(k->wlr->xkb_state,
+                                                ev->keycode + 8);
+        }
         lw_pointer_position(&e.root_x, &e.root_y);
         e.over = (guintptr)(focus ? focus : NULL);
         deliver(&e);

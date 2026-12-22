@@ -61,8 +61,9 @@ void     network_search(gboolean on);
 gboolean network_searching(void);
 
 /* What a click on it does: connect, disconnect, or give up what is under way.
-   password is NULL, or what was asked for when it asks. FALSE when it could not
-   even be tried: it is gone, or it needs a password or a setup. */
+   password is NULL, or what was asked for when it asks: "" tries again with the
+   one that is saved. FALSE when it could not even be tried: it is gone, or it
+   needs a password or a setup. */
 gboolean network_use(const gchar *key, const gchar *password);
 
 #endif

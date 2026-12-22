@@ -8,11 +8,14 @@ a time (a + in a name is a space):
                            sec=open|psk|sae|wep|eap|owe, strength=N,
                            password=the right one, hex=the bytes of its name,
                            connect=ok|slow|<reason of the failure>
+                           twin=ID, the one it ends connected to
   set ID key=value...      change it
   del ID                   it goes away
   save NAME [key=value...] a saved connection: sec, password, used=N, mode
   forget NAME              it is removed
   other ID                 another program connects to it
+  perm yes|auth            who may save a connection for everybody
+  stuck on|off             the switch does nothing, and nobody says so
   roam                     the card is between two access points
   hw on|off                a switch of the computer
   power on|off             as another program would
@@ -43,6 +46,8 @@ XML = """<node>
  <method name="ActivateConnection"><arg direction="in" type="o"/><arg direction="in" type="o"/><arg direction="in" type="o"/><arg direction="out" type="o"/></method>
  <method name="AddAndActivateConnection"><arg direction="in" type="a{sa{sv}}"/><arg direction="in" type="o"/><arg direction="in" type="o"/><arg direction="out" type="o"/><arg direction="out" type="o"/></method>
  <method name="DeactivateConnection"><arg direction="in" type="o"/></method>
+ <method name="GetPermissions"><arg direction="out" type="a{ss}"/></method>
+ <signal name="CheckPermissions"/>
 </interface>
 <interface name="NM.Device">
  <method name="Disconnect"/>
@@ -56,6 +61,7 @@ XML = """<node>
 </interface>
 <interface name="NM.Settings.Connection">
  <method name="GetSettings"><arg direction="out" type="a{sa{sv}}"/></method>
+ <method name="GetSecrets"><arg direction="in" type="s"/><arg direction="out" type="a{sa{sv}}"/></method>
  <method name="Update"><arg direction="in" type="a{sa{sv}}"/></method>
  <method name="Delete"/>
  <signal name="Updated"/>
@@ -79,6 +85,8 @@ class World:
     powered = True
     hardware = True
     deny = False
+    perm = "yes"
+    stuck = False
     answer_ms = 0
     aps = {}            # id: dict
     saved = {}          # path: dict(name, ssid, sec, settings, secret)
@@ -218,6 +226,8 @@ def activate(cpath, ap):
             after(40, up)
 
     def up():
+        if ap.get("twin"):
+            set_at(W.aps[ap["twin"]]["path"])
         emit(path, NM + ".Connection.Active", "StateChanged", V("(uu)", (2, 1)))
         state(100)
         log("up", c["name"])
@@ -230,7 +240,7 @@ def settings(c):
            "802-11-wireless": {"ssid": V("ay", c["ssid"]), "mode": V("s", c["mode"])},
            "ipv4": {"method": V("s", "manual"), "dns": V("au", [16843009])}}
     if c["sec"] in MGMT:
-        out["802-11-wireless-security"] = {"key-mgmt": V("s", MGMT[c["sec"]]), "psk-flags": V("u", 1)}
+        out["802-11-wireless-security"] = {"key-mgmt": V("s", MGMT[c["sec"]]), "psk-flags": V("u", 0 if c["secret"] else 1)}
     return out
 
 
@@ -285,6 +295,18 @@ def call(bus, sender, path, iface, method, params, inv, *_):
     if method == "GetSettings":
         inv.return_value(V("(a{sa{sv}})", (settings(W.saved[path]),)))
         return
+    if method == "GetSecrets":
+        c = W.saved[path]
+        log("Secrets", c["name"])
+        if not c["secret"]:
+            fail(inv, "AgentManager.NoSecrets")
+            return
+        key = "wep-key0" if c["sec"] == "wep" else "psk"
+        inv.return_value(V("(a{sa{sv}})", ({args[0]: {key: V("s", c["secret"])}},)))
+        return
+    if method == "GetPermissions":
+        inv.return_value(V("(a{ss})", ({NM + ".settings.modify.system": W.perm, NM + ".settings.modify.own": "yes"},)))
+        return
     ap = None
     if method in ("ActivateConnection", "AddAndActivateConnection"):
         ap = next((a for a in W.aps.values() if a["path"] == args[2]), None)
@@ -307,7 +329,8 @@ def call(bus, sender, path, iface, method, params, inv, *_):
             fail(inv, "UnknownDevice")
             return
         secret = secret_of(args[0], ap["sec"])
-        log("Add", ap["id"], *(["with", secret] if secret else []))
+        who = args[0].pop("connection", {}).get("permissions")
+        log("Add", ap["id"], *(["with", secret] if secret else []), *(["for", *who] if who else []))
         if args[0] and ap["sec"] == "open":
             fail(inv, "Settings.Connection.InvalidSetting", "unencrypted but setting specifies security")
             return
@@ -329,7 +352,8 @@ def call(bus, sender, path, iface, method, params, inv, *_):
         if args[2] and not W.hardware:
             fail(inv, "PermissionDenied")
             return
-        power(args[2])
+        if not W.stuck:
+            power(args[2])
     elif method == "Disconnect":
         log("Disconnect")
         if not W.active:
@@ -434,6 +458,11 @@ def line(text):
             vanish(DEV, [NM + ".Device", NM + ".Device.Wireless"])
     elif w[0] == "answer":
         W.answer_ms = int(w[1])
+    elif w[0] == "perm":
+        W.perm = w[1]
+        emit(ROOT, NM, "CheckPermissions", None)
+    elif w[0] == "stuck":
+        W.stuck = w[1] == "on"
     elif w[0] == "deny":
         W.deny = w[1] == "on"
     elif w[0] == "die":

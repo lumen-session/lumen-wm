@@ -129,7 +129,7 @@ static void test_errors(void)
     guint i;
 
     g_assert_null(net_reason_text(39));
-    g_assert_cmpstr(net_reason_text(7), ==, "The password was not right");
+    g_assert_cmpstr(net_reason_text(7), ==, "Wrong password, or a weak signal");
     g_assert_cmpstr(net_reason_text(17), ==, "It gave no address");
     g_assert_cmpstr(net_reason_text(53), ==, "It is out of reach");
     for (i = 0; i < 90; ++i)
@@ -145,7 +145,13 @@ static void test_errors(void)
     g_assert_cmpstr(net_error_text(
         "org.freedesktop.NetworkManager.Settings.Connection.InvalidProperty",
         "802-11-wireless-security.psk: property is invalid"), ==,
-        "The password was not right");
+        "That can't be its password");
+    g_assert_true(net_error_password("a.b.InvalidProperty", "x.psk: no"));
+    g_assert_false(net_error_password("a.b.InvalidProperty", "x.ssid: no"));
+    g_assert_false(net_error_password("a.b.PermissionDenied", "x.psk: no"));
+    g_assert_cmpstr(net_error_text(
+        "org.freedesktop.NetworkManager.Device.SpecificObjectNotFound", ""),
+        ==, "It is out of reach");
     g_assert_cmpstr(net_error_text("", NULL), ==, "It did not work");
     g_assert_cmpstr(net_error_text(NULL, NULL), ==, "It did not work");
 }

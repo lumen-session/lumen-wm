@@ -169,7 +169,8 @@ const gchar *net_reason_text(guint reason)
     case REASON_NEW_ACTIVATION:
         return NULL;
     case REASON_NO_SECRETS:
-        return N_("The password was not right");
+        /* it says so too when the network goes in the middle of it */
+        return N_("Wrong password, or a weak signal");
     case REASON_SUPP_DISCONNECT:
     case REASON_SUPP_CONFIG:
     case REASON_SUPP_FAILED:
@@ -201,17 +202,24 @@ const gchar *net_error_text(const gchar *error, const gchar *message)
     if (!strcmp(name, "PermissionDenied") || !strcmp(name, "NotAuthorized") ||
         !strcmp(name, "AccessDenied"))
         return N_("Not allowed to change the network");
+    if (net_error_password(error, message))
+        return N_("That can't be its password");
     if (strstr(name, "InvalidProperty") || strstr(name, "MissingProperty") ||
         strstr(name, "InvalidSetting"))
-        return message && (strstr(message, "psk") || strstr(message, "wep")) ?
-            N_("The password was not right") :
-            N_("It needs the network settings");
+        return N_("It needs the network settings");
     if (!strcmp(name, "UnknownConnection") || !strcmp(name, "UnknownDevice") ||
-        !strcmp(name, "ConnectionNotAvailable"))
+        !strcmp(name, "ConnectionNotAvailable") ||
+        !strcmp(name, "SpecificObjectNotFound"))
         return N_("It is out of reach");
     if (!strcmp(name, "Blocked"))   /* not the bus's: network.c says so */
         return N_("Blocked: airplane mode or a switch");
     return N_("It did not work");
+}
+
+gboolean net_error_password(const gchar *error, const gchar *message)
+{
+    return error && message && g_str_has_suffix(error, ".InvalidProperty") &&
+        (strstr(message, ".psk") || strstr(message, ".wep-key"));
 }
 
 gboolean net_reason_password(guint reason, NetSecurity security)

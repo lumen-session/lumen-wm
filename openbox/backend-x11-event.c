@@ -550,8 +550,14 @@ static void event_process(const XEvent *ec, gpointer data)
         /* keys typed during a grab go to menus, which want their text */
         if (input.type == OB_INPUT_KEY_PRESS &&
             e->xkey.window == screen_support_win)
+        {
+            gchar none[8];
+            KeySym typed = NoSymbol;
             input.text = obt_keyboard_keypress_to_unichar(
                 x11_grab_input_context(), e);
+            XLookupString(&e->xkey, none, sizeof none, &typed, NULL);
+            input.typed = typed;
+        }
         x11_events->input(&input);
     }
     else if (window == obt_root(ob_screen))

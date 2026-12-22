@@ -176,6 +176,31 @@ tell ap Near sec=psk strength=60 password=rightpass; sleep 0.4; xdotool key Retu
 until_ times 2 "Add Near with rightpass" && until_ times 2 "up Near"; ok $? "what was typed is still there when it is back"
 xdotool key Escape; until_ is_closed
 
+# a keyboard with dead keys, as in Spanish. The keys are named by what is on them
+# in an American one.
+if command -v setxkbmap >/dev/null && setxkbmap es 2>/dev/null; then
+    tell ap Keys sec=psk strength=5; sleep 0.4; toggle; sleep 0.3; row 5 4; sleep 0.4
+    code() { xdotool key "$@"; sleep 0.05; }
+    typed abcd; code 34; code 65; code shift+34; code 65            # ` and ^, with a space
+    code 48; code 26; code shift+48; code 30                        # ´ and e, ¨ and u
+    code 47; code ISO_Level3_Shift+11                               # ñ, and @ with AltGr
+    code super+l; code alt+x; code ctrl+v; sleep 0.2; code Return
+    until_ grep -q "Add Keys" "$WORK/calls"; grep -qxF 'Add Keys with abcd`^éüñ@' "$WORK/calls"; ok $? "what dead keys and AltGr make can be typed, and a shortcut types nothing"
+    grep "Add Keys" "$WORK/calls" | sed 's/^/# /'
+    setxkbmap us; xdotool key Escape; until_ is_closed; tell del Keys; sleep 0.4
+fi
+
+# a saved one that failed: its password may be tried again. Nothing is connected,
+# and it is after Home
+tell power off; tell power on; sleep 0.5
+tell forget Near; tell save Near sec=psk password=rightpass; tell set Near connect=7; sleep 0.4; toggle; row 4 1; until_ asked "Activate Near Near"; sleep 0.6
+tell set Near connect=ok; row 4 1; sleep 0.4; shot again; before=$(grep -cx "up Near" "$WORK/calls"); xdotool key Return
+until_ times $((before + 1)) "up Near"; ok $? "one that failed may be tried with the password it has"
+! grep -q "Update Near" "$WORK/calls"; ok $? "that stays as it was"
+sleep 0.7; row 4 1; sleep 0.8; : >"$WORK/calls"; at $((PX + 100)) "$(row_y 4 1)"; xdotool click --repeat 2 --delay 150 1; until_ asked "up Near"; sleep 0.4
+! asked Disconnect; ok $? "a double click connects, and no more"
+xdotool key Escape; until_ is_closed; tell power off; tell power on; tell forget Near; sleep 0.5
+
 # what comes up under the pointer is not what was meant
 tell power off; tell power on; sleep 0.5; toggle; sleep 0.5; : >"$WORK/calls"
 at $((PX + 100)) "$(row_y 4 3)"; sleep 0.1; tell ap Trap strength=10; sleep 0.12; xdotool click 1; sleep 0.3
@@ -208,6 +233,7 @@ tell ap Near sec=psk strength=60; cp "$WORK/own.xml" "$WORK/rc.xml"; kill -USR2 
 : >"$WORK/calls"; shot closed; click "$GX" "$GY"; sleep 0.5; shot menu; differ menu closed 300x120+438+500 500; ok $? "a <network> of rc.xml has its own menu"
 ! asked Scan; ok $? "and NetworkManager is left alone"
 xdotool key Escape
+sed "s|<shelf>|<shelf><enabled>no</enabled>|; 0,/<enabled>yes</s//<enabled>no</" "$WORK/own.xml" >"$WORK/rc.xml"; sed -i "s|<network>.*</network>||" "$WORK/rc.xml"; kill -USR2 $WM; sleep 2
 kill -0 $WM; ok $? "the window manager is still there"
 ! grep -qiE "critical|assert" "$WORK/wm.log"; ok $? "nothing to complain about"
 grep -iE "critical|assert" "$WORK/wm.log" | head -3

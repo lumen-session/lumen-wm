@@ -23,6 +23,7 @@
 #include "bluetooth-panel.h"
 #include "network.h"
 #include "network-panel.h"
+#include "compose.h"
 #include "panel-common.h"
 #include "event.h"
 #include "grab.h"
@@ -1501,15 +1502,14 @@ static gint lan_w(void)
     return S.lan ? LAN_W : 0;
 }
 
-/* Whether the machine has a wireless card. Where the kernel doesn't tell
-   (no sysfs), assume it does. */
+/* Whether the machine has a wireless card, NetworkManager's or not */
 static gboolean have_wifi(void)
 {
     GDir *dir = g_dir_open(lan_root(), 0, NULL);
     const gchar *name;
     gboolean found = FALSE;
 
-    if (!dir) return TRUE;
+    if (!dir) return FALSE;
     while (!found && (name = g_dir_read_name(dir)))
         found = lan_has(name, "wireless");
     g_dir_close(dir);
@@ -4602,6 +4602,8 @@ static void bt_press(const ObInputEvent *e, gint row)
     case BT_ROW_DEVICE:
         /* not by its place: the list may be another one already */
         if (T.spots[row].name) bluetooth_use(T.spots[row].name);
+        /* the second of a double click doesn't undo it */
+        T.spots[row].since = g_get_monotonic_time();
         break;
     case BT_ROW_SEARCH:
         bluetooth_search();
@@ -4804,6 +4806,7 @@ static void net_ask_end(void)
     g_clear_pointer(&E.label, g_free);
     E.shows = E.lost = FALSE;
     E.button = -1;
+    compose_reset();
 }
 
 static void net_ask(const ObNetwork *n)
@@ -4819,6 +4822,15 @@ static void net_ask(const ObNetwork *n)
 static NetSecurity net_ask_kind(void)
 {
     return g_str_has_suffix(E.asking, ":1") ? NET_WEP : NET_PASSWORD;
+}
+
+/* What is there can be sent: nothing at all tries the saved one again */
+static gboolean net_ask_ready(void)
+{
+    const ObNetwork *n = network_find(E.asking);
+
+    return net_password_ready(E.typed, net_ask_kind()) ||
+        (!E.typed->len && n && n->saved);
 }
 
 static void net_draw_lock(cairo_t *cr, gdouble right, gdouble cy,
@@ -4932,6 +4944,9 @@ static void net_draw_code(cairo_t *cr, const NetRow *r, const Material *m)
     cairo_restore(cr);
     g_object_unref(l);
     g_string_free(dots, TRUE);
+    if (!E.typed->len && net_ask_ready())
+        menu_text(cr, _("The saved one"), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_LEFT, in + 6, r->y, in_w - 6, r->h, m->ink, 0.45);
     menu_text(cr, E.shows ? _("Hide") : _("Show"), ob_rr_theme->menu_font,
               RR_JUSTIFY_RIGHT, x + w - 8 - show_w, r->y, show_w, r->h, m->ink,
               0.62);
@@ -4945,7 +4960,7 @@ static void net_draw_buttons(cairo_t *cr, const NetRow *r, const Material *m)
     panel_button(cr, m, _("Cancel"), x, r->y + 6, bw, r->h - 12, FALSE, TRUE,
                  E.button == 0);
     panel_button(cr, m, _("Connect"), x + bw + gap, r->y + 6, bw, r->h - 12,
-                 TRUE, net_password_ready(E.typed, net_ask_kind()),
+                 TRUE, net_ask_ready(),
                  E.button == 1);
 }
 
@@ -5110,7 +5125,7 @@ static void net_wheel(const ObInputEvent *e, gint row, gint dir)
 
 static void net_yes(void)
 {
-    if (!net_password_ready(E.typed, net_ask_kind())) return;
+    if (!net_ask_ready()) return;
     if (network_use(E.asking, E.typed->str)) net_ask_end();
     else E.lost = TRUE;
     panel_place();
@@ -5161,6 +5176,8 @@ static void net_press(const ObInputEvent *e, gint row)
             }
         }
         network_use(n->key, NULL);
+        /* the second of a double click doesn't undo it */
+        E.spots[row].since = g_get_monotonic_time();
         break;
     case NET_ROW_SETTINGS:
         net_settings();
@@ -5192,13 +5209,34 @@ static gboolean net_motion(const ObInputEvent *e)
     return TRUE;
 }
 
+/* FALSE when what was typed is the same */
+static gboolean net_type(const ObInputEvent *e)
+{
+    const guint combined = OB_MOD_CONTROL |
+        ob_backend->modkey_mask(OB_MODKEY_SUPER) |
+        ob_backend->modkey_mask(OB_MODKEY_ALT);
+    const gchar *made;
+    gboolean any = FALSE;
+
+    if (e->keysym == XKB_KEY_BackSpace) {
+        compose_reset();
+        return net_key(E.typed, 0, TRUE);
+    }
+    if (e->mods & combined) return FALSE;       /* a shortcut, not a letter */
+    if (!(made = compose_feed(e->typed))) return net_key(E.typed, e->text,
+                                                         FALSE);
+    for (; *made; made = g_utf8_next_char(made))
+        any |= net_key(E.typed, g_utf8_get_char(made), FALSE);
+    return any;
+}
+
 static gboolean net_key_pressed(const ObInputEvent *e)
 {
     if (!E.asking || sound_key(e->keysym)) return FALSE;
     if (e->keysym == XKB_KEY_Escape) net_no();
     else if (e->keysym == XKB_KEY_Return || e->keysym == XKB_KEY_KP_Enter)
         net_yes();
-    else if (net_key(E.typed, e->text, e->keysym == XKB_KEY_BackSpace)) {
+    else if (net_type(e)) {
         E.lost = FALSE;
         panel_paint();
     }
@@ -5263,6 +5301,7 @@ void shelf_startup(gboolean reconfig)
         tray_shutdown();
         notify_shutdown();
         bluetooth_shutdown();
+        network_shutdown();
         return;
     }
 
