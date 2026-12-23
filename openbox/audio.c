@@ -16,6 +16,7 @@
 */
 
 #include "audio.h"
+#include "equalizer-curve.h"
 
 #ifdef USE_AUDIO
 
@@ -54,7 +55,8 @@ static struct {
     GPtrArray        *reading[KINDS];    /* a list on its way */
     gboolean          again[KINDS];      /* it is old already */
     gchar            *chosen[KINDS];
-    gboolean          server_known;
+    gboolean          server_known, pipewire;
+    gboolean          filter, reading_filter;    /* the equalizer's */
     Want              want[KINDS];
 } A;
 
@@ -248,6 +250,7 @@ static void got_device(ObAudioKind kind, const char *name, const char *label,
     d->d.volume = ((guint64)pa_cvolume_max(volume) * 100 + PA_VOLUME_NORM / 2) /
         PA_VOLUME_NORM;
     d->d.muted = !!muted;
+    d->d.channels = volume->channels;
     d->volume = *volume;
     g_ptr_array_add(A.reading[kind], d);
 }
@@ -272,7 +275,10 @@ static void got_all(ObAudioKind kind, gboolean failed)
 static void got_sink(pa_context *c, const pa_sink_info *i, int eol, void *data)
 {
     if (c != A.ctx) return;
-    if (eol) got_all(OB_AUDIO_OUTPUT, eol < 0);
+    if (eol) {
+        if (eol > 0) A.filter = A.reading_filter;
+        got_all(OB_AUDIO_OUTPUT, eol < 0);
+    } else if (!g_strcmp0(i->name, EQ_NODE)) A.reading_filter = TRUE;
     else got_device(OB_AUDIO_OUTPUT, i->name, i->description, &i->volume,
                     i->mute);
 }
@@ -296,6 +302,7 @@ static void read_devices(ObAudioKind kind)
     A.again[kind] = !!A.reading[kind];
     if (A.reading[kind]) return;
     A.reading[kind] = g_ptr_array_new_with_free_func(device_free);
+    if (kind == OB_AUDIO_OUTPUT) A.reading_filter = FALSE;
     o = kind == OB_AUDIO_OUTPUT ?
         pa_context_get_sink_info_list(A.ctx, got_sink, NULL) :
         pa_context_get_source_info_list(A.ctx, got_source, NULL);
@@ -317,6 +324,8 @@ static void got_server(pa_context *c, const pa_server_info *i, void *data)
     A.chosen[OB_AUDIO_OUTPUT] = g_strdup(i->default_sink_name);
     A.chosen[OB_AUDIO_INPUT] = g_strdup(i->default_source_name);
     A.server_known = TRUE;
+    /* "PulseAudio (on PipeWire 1.4.2)" */
+    A.pipewire = i->server_name && strstr(i->server_name, "PipeWire");
     changed();
 }
 
@@ -358,7 +367,7 @@ static void forget(void)
         A.chosen[k] = NULL;
         want_clear(&A.want[k]);
     }
-    A.server_known = FALSE;
+    A.server_known = A.pipewire = A.filter = FALSE;
 }
 
 static void drop_context(void)
@@ -481,6 +490,9 @@ const ObAudioDevice *audio_default(ObAudioKind kind)
     return n < 0 ? NULL : audio_nth(kind, n);
 }
 
+gboolean audio_pipewire(void) { return A.pipewire; }
+gboolean audio_filter(void) { return A.filter; }
+
 #else /* !USE_AUDIO */
 
 void audio_startup(void (*changed)(void)) { (void)changed; }
@@ -497,5 +509,7 @@ const ObAudioDevice *audio_default(ObAudioKind kind) { (void)kind; return NULL; 
 void audio_set_volume(ObAudioKind kind, gint percent) { (void)kind; (void)percent; }
 void audio_toggle_mute(ObAudioKind kind) { (void)kind; }
 void audio_set_default(ObAudioKind kind, guint n) { (void)kind; (void)n; }
+gboolean audio_pipewire(void) { return FALSE; }
+gboolean audio_filter(void) { return FALSE; }
 
 #endif

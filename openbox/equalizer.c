@@ -1,0 +1,385 @@
+/* -*- indent-tabs-mode: nil; tab-width: 4; c-basic-offset: 4; -*-
+
+   equalizer.c for the Openbox window manager
+
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   See the COPYING file for a copy of the GNU General Public License.
+*/
+
+#include "equalizer.h"
+#include "audio.h"
+
+#include <glib/gstdio.h>
+#include <signal.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
+
+#define SAVE_MS   500   /* after the last change */
+#define RETRY_MS  1000  /* from one try to start the filter to the next */
+#define TRIES     3
+#define LASTED_US (5 * G_USEC_PER_SEC)   /* one that ran for this did start */
+
+static struct {
+    void   (*failed)(void);
+    gchar   *output;            /* whose these are, or NULL */
+    gboolean able;              /* it can have a filter */
+    gboolean on;
+    gint     gains[EQ_BANDS];
+    guint    save_id;
+
+    GPid     filter;            /* or 0 */
+    guint    filter_id;
+    gint64   started;
+    guint    retry_id, tries;
+    GPid     tool;              /* tells the filter its levels, or 0 */
+    guint    tool_id;
+    gint     told[EQ_BANDS];    /* what the filter has */
+} E;
+
+static void update(void);
+
+/* ---- the file ------------------------------------------------------------- */
+
+static gchar *file_name(void)
+{
+    return g_build_filename(g_get_user_data_dir(), "lumen", "equalizer.ini",
+                            NULL);
+}
+
+/* The server's name for the output, as a group can be called */
+static gchar *group_name(void)
+{
+    return g_uri_escape_string(E.output, "+,;:=@ ", TRUE);
+}
+
+static GKeyFile *read_file(const gchar *name)
+{
+    GKeyFile *f = g_key_file_new();
+
+    if (!g_key_file_load_from_file(f, name, G_KEY_FILE_NONE, NULL)) {
+        /* what was understood of a damaged one is not to be trusted */
+        g_key_file_free(f);
+        f = g_key_file_new();
+    }
+    return f;
+}
+
+static void load(void)
+{
+    gchar *name, *group;
+    GKeyFile *f;
+    gint *gains;
+    gsize n = 0, i;
+
+    E.on = FALSE;
+    memset(E.gains, 0, sizeof E.gains);
+    if (!E.output) return;
+    name = file_name();
+    group = group_name();
+    f = read_file(name);
+    gains = g_key_file_get_integer_list(f, group, "gains", &n, NULL);
+    if (gains && n == EQ_BANDS) {
+        for (i = 0; i < n; ++i) E.gains[i] = CLAMP(gains[i], -EQ_MAX, EQ_MAX);
+        E.on = g_key_file_get_boolean(f, group, "on", NULL);
+    }
+    g_free(gains);
+    g_key_file_free(f);
+    g_free(group);
+    g_free(name);
+}
+
+static gboolean save(gpointer data)
+{
+    gchar *name = file_name(), *dir = g_path_get_dirname(name);
+    gchar *group = group_name(), *text;
+    /* another Lumen may have written since */
+    GKeyFile *f = read_file(name);
+    GError *err = NULL;
+
+    (void)data;
+    E.save_id = 0;
+    g_key_file_set_boolean(f, group, "on", E.on);
+    g_key_file_set_integer_list(f, group, "gains", E.gains, EQ_BANDS);
+    text = g_key_file_to_data(f, NULL, NULL);
+    g_mkdir_with_parents(dir, 0700);
+    if (!g_file_set_contents(name, text, -1, &err)) {
+        g_message("Can't save the equalizer: %s", err->message);
+        g_error_free(err);
+    }
+    g_free(text);
+    g_key_file_free(f);
+    g_free(group);
+    g_free(dir);
+    g_free(name);
+    return FALSE;
+}
+
+static void save_now(void)
+{
+    if (!E.save_id) return;
+    g_source_remove(E.save_id);
+    save(NULL);
+}
+
+static void save_later(void)
+{
+    if (E.save_id) g_source_remove(E.save_id);
+    E.save_id = g_timeout_add(SAVE_MS, save, NULL);
+}
+
+/* ---- the filter ----------------------------------------------------------- */
+
+/* In the filter's process: it is not to be left behind, however this ends */
+static void with_parent(gpointer data)
+{
+#ifdef __linux__
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    /* it may have ended before that */
+    if (getppid() != (pid_t)GPOINTER_TO_INT(data)) _exit(1);
+#else
+    (void)data;
+#endif
+}
+
+static gboolean spawn(gchar **argv, GPid *pid)
+{
+    GError *err = NULL;
+
+    if (g_spawn_async(NULL, argv, NULL, G_SPAWN_SEARCH_PATH |
+                      G_SPAWN_DO_NOT_REAP_CHILD |
+                      G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+                      with_parent, GINT_TO_POINTER((gint)getpid()), pid, &err))
+        return TRUE;
+    g_message("Can't start the equalizer: %s", err->message);
+    g_error_free(err);
+    *pid = 0;
+    return FALSE;
+}
+
+static void reap(GPid pid, gint status, gpointer data)
+{
+    (void)status; (void)data;
+    g_spawn_close_pid(pid);
+}
+
+static gboolean retry(gpointer data)
+{
+    (void)data;
+    E.retry_id = 0;
+    update();
+    return FALSE;
+}
+
+static void did_not_last(void)
+{
+    if (++E.tries < TRIES) {
+        if (!E.retry_id) E.retry_id = g_timeout_add(RETRY_MS, retry, NULL);
+        return;
+    }
+    g_message("The equalizer does not start");
+    if (E.failed) E.failed();
+}
+
+static void filter_gone(GPid pid, gint status, gpointer data)
+{
+    (void)status; (void)data;
+    g_spawn_close_pid(pid);
+    E.filter = 0;
+    E.filter_id = 0;
+    if (g_get_monotonic_time() - E.started > LASTED_US) E.tries = 0;
+    did_not_last();
+}
+
+static void start(void)
+{
+    gchar *name = g_build_filename(g_get_user_runtime_dir(),
+                                   "lumen-equalizer.conf", NULL);
+    gchar *argv[] = { "pipewire", "-c", name, NULL };
+    gchar *text = eq_config(E.gains);
+    GError *err = NULL;
+
+    if (!g_file_set_contents(name, text, -1, &err)) {
+        g_message("Can't start the equalizer: %s", err->message);
+        g_error_free(err);
+    } else if (spawn(argv, &E.filter)) {
+        E.filter_id = g_child_watch_add(E.filter, filter_gone, NULL);
+        E.started = g_get_monotonic_time();
+        memcpy(E.told, E.gains, sizeof E.told);
+    }
+    g_free(text);
+    g_free(name);
+    if (!E.filter) did_not_last();
+}
+
+static void stop(void)
+{
+    if (E.retry_id) g_source_remove(E.retry_id);
+    E.retry_id = 0;
+    if (!E.filter) return;
+    g_source_remove(E.filter_id);
+    kill(E.filter, SIGTERM);
+    g_child_watch_add(E.filter, reap, NULL);
+    E.filter = 0;
+    E.filter_id = 0;
+}
+
+static void tell(void);
+
+static void told(GPid pid, gint status, gpointer data)
+{
+    (void)status; (void)data;
+    g_spawn_close_pid(pid);
+    E.tool = 0;
+    E.tool_id = 0;
+    tell();
+}
+
+/* One at a time: a slider moves faster than this, and only the last levels
+   matter */
+static void tell(void)
+{
+    gchar *argv[] = { "pw-cli", "set-param", EQ_NODE, "Props", NULL, NULL };
+
+    if (E.tool || !E.filter || !audio_filter() ||
+        !memcmp(E.told, E.gains, sizeof E.told)) return;
+    argv[4] = eq_props(E.gains);
+    memcpy(E.told, E.gains, sizeof E.told);
+    if (spawn(argv, &E.tool))
+        E.tool_id = g_child_watch_add(E.tool, told, NULL);
+    g_free(argv[4]);
+}
+
+/* The filter as it should be now */
+static void update(void)
+{
+    if (!equalizer_on()) {
+        stop();
+        return;
+    }
+    /* one that was told to end is there for a moment more, and another
+       Lumen's may be: two would be heard one over the other */
+    if (!E.filter && !E.retry_id && !audio_filter()) start();
+    tell();
+}
+
+/* ---- the answers ---------------------------------------------------------- */
+
+/* The programs, and a WirePlumber (0.5) that knows where the filter goes: an
+   older one would leave it unused */
+static gboolean installed(void)
+{
+    const gchar *const *dir = g_get_system_data_dirs();
+    gchar *a = g_find_program_in_path("pipewire");
+    gchar *b = g_find_program_in_path("pw-cli");
+    gboolean yes = FALSE;
+
+    for (; a && b && !yes && *dir; ++dir) {
+        gchar *f = g_build_filename(*dir, "wireplumber", "scripts", "lib",
+                                    "filter-utils.lua", NULL);
+        yes = g_file_test(f, G_FILE_TEST_EXISTS);
+        g_free(f);
+    }
+    g_free(a);
+    g_free(b);
+    return yes;
+}
+
+void equalizer_follow(void)
+{
+    const ObAudioDevice *d = audio_default(OB_AUDIO_OUTPUT);
+
+    if (g_strcmp0(E.output, d ? d->name : NULL)) {
+        save_now();
+        g_free(E.output);
+        E.output = d ? g_strdup(d->name) : NULL;
+        E.tries = 0;
+        /* the filter plays two channels: more would be lost */
+        E.able = d && d->channels <= 2 && audio_pipewire() && installed();
+        load();
+    }
+    update();
+}
+
+gboolean equalizer_available(void)
+{
+    return E.output && E.able;
+}
+
+gboolean equalizer_on(void)
+{
+    return equalizer_available() && E.on && E.tries < TRIES;
+}
+
+const gint *equalizer_gains(void)
+{
+    return E.gains;
+}
+
+void equalizer_set_on(gboolean on)
+{
+    if (!equalizer_available()) return;
+    E.on = on;
+    E.tries = 0;
+    save_later();
+    update();
+}
+
+void equalizer_set_gains(const gint *gains)
+{
+    guint i;
+
+    if (!equalizer_available()) return;
+    for (i = 0; i < EQ_BANDS; ++i)
+        E.gains[i] = CLAMP(gains[i], -EQ_MAX, EQ_MAX);
+    save_later();
+    update();
+}
+
+void equalizer_set_gain(guint band, gint db)
+{
+    gint gains[EQ_BANDS];
+
+    if (band >= EQ_BANDS) return;
+    memcpy(gains, E.gains, sizeof gains);
+    gains[band] = db;
+    equalizer_set_gains(gains);
+}
+
+void equalizer_startup(void (*failed)(void))
+{
+    E.failed = failed;
+}
+
+void equalizer_shutdown(void)
+{
+    const GPid was = E.filter;
+    gint i;
+
+    save_now();
+    stop();
+    /* a restart in place keeps its children: none is to be left unreaped */
+    for (i = 0; was && i < 40 && waitpid(was, NULL, WNOHANG) == 0; ++i)
+        g_usleep(5000);
+    if (E.tool_id) {
+        g_source_remove(E.tool_id);
+        g_child_watch_add(E.tool, reap, NULL);
+    }
+    E.tool = 0;
+    E.tool_id = 0;
+    g_free(E.output);
+    E.output = NULL;
+    E.failed = NULL;
+}
