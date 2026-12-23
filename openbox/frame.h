@@ -228,6 +228,8 @@ void frame_free(ObFrame *self);
 
 void frame_show(ObFrame *self);
 void frame_hide(ObFrame *self);
+/*! Whether win is a part of the frame's grip. */
+gboolean frame_has_grip(const ObFrame *self, ObWindowId win);
 void frame_adjust_theme(ObFrame *self);
 #ifdef SHAPE
 #endif

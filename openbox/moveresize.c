@@ -919,8 +919,8 @@ gboolean moveresize_event(const ObInputEvent *e)
             if (corner == OB_MOVERESIZE_MOVE)
                 snap_drag_motion(moveresize_client, e->root_x, e->root_y);
             (*ob_backend->flush)(TRUE);
-            /* an edge is the snap layouts' while they show */
-            if (snap_drag_showing()) {
+            /* no change of desktop at an edge that snaps */
+            if (snap_drag_has_edge()) {
                 cancel_edge_warp();
                 edge_warp_dir = -1;
             }

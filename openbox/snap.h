@@ -41,7 +41,8 @@ gboolean snap_drag_take(Rect *frame, gboolean *whole);
 /*! Hide everything, when the drag ends. */
 void snap_drag_end(void);
 
-/*! Whether the bar shows, or where a side would put the window. */
-gboolean snap_drag_showing(void);
+/*! Whether the edge the pointer is at is taken: the bar shows, or where a side
+  would put the window, or it is about to. */
+gboolean snap_drag_has_edge(void);
 
 #endif

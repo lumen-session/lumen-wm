@@ -191,6 +191,16 @@ static void hide_preview(void)
     ob_backend->canvas_show((ObCanvasId)S.preview_win.window, FALSE);
 }
 
+static gboolean snap_drag_showing(void)
+{
+    return S.shown || side.shown;
+}
+
+gboolean snap_drag_has_edge(void)
+{
+    return snap_drag_showing() || side.cell;
+}
+
 void snap_drag_end(void)
 {
     gulong ignore_start;
@@ -206,11 +216,6 @@ void snap_drag_end(void)
     canvas_drop(&S.preview_win);
     event_end_ignore_all_enters(ignore_start);
     S.shown = side.shown = FALSE;
-}
-
-gboolean snap_drag_showing(void)
-{
-    return S.shown || side.shown;
 }
 
 /* what the zones of a monitor divide */

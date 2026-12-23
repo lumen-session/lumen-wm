@@ -110,6 +110,13 @@ move $((right - 32)) $mid; move $((right - 36)) $mid; bar beside
 same on beside; ok $? "it alone, coming from the space beside close"
 move $((FX + 150)) $mid; bar off
 same plain off; ok $? "and goes out over the title"
+move $((right - 32)) $mid; bar on
+! same plain on; ok $? "the space beside close lights it"
+move $((right - 45)) $((mid + 120)); bar off
+same plain off; ok $? "and it goes out on the way into the window"
+move $((FX + 150)) $mid; move $((right - 80)) $mid; bar one; move $((FX + 150)) $mid
+move $((right - 32)) $mid; move $((right - 80)) $mid; bar two
+same one two; ok $? "one jump to another button lights that one alone"
 
 # ---- no room
 window; xdotool windowsize "$W" 40 60; sleep 0.4; alive; ok $? "a window too narrow for them is fine"

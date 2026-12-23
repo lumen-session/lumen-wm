@@ -392,6 +392,10 @@ static void event_handle_frame_pointer(ObClient *client,
     case OB_INPUT_LEAVE:
         con = frame_context(client, (ObWindowId)e->over, e->desktop,
                             e->x, e->y);
+        /* the event tells where the pointer is now, that may be beside another
+           button than the one that is lit */
+        if (e->over == (guintptr)client->frame->title)
+            unlight_buttons(client->frame);
         switch (con) {
         case OB_FRAME_CONTEXT_TITLEBAR:
         case OB_FRAME_CONTEXT_TLCORNER:

@@ -266,6 +266,15 @@ void frame_hide(ObFrame *self)
     }
 }
 
+gboolean frame_has_grip(const ObFrame *self, ObWindowId win)
+{
+    guint i;
+
+    for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i)
+        if (win == self->grip_parts[i]) return TRUE;
+    return FALSE;
+}
+
 void frame_adjust_theme(ObFrame *self)
 {
     /* the margin may be another one now */

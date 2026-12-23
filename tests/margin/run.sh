@@ -136,5 +136,19 @@ sed -i 's|<margin>20<|<margin>0<|' "$XDG_CONFIG_HOME/lumen/rc.xml"
 "$PREFIX/bin/lumen-wm" --reconfigure; sleep 0.8
 edges; stretch "and of 0, none" $((X2 + 4)) $MY 20 0 "0 0 0 0"
 
+
+# ---- what is not GTK: xterm comes with a border of its own. It grows by
+# whole characters
+sed -i 's|<margin>0<|<margin>8<|' "$XDG_CONFIG_HOME/lumen/rc.xml"
+"$PREFIX/bin/lumen-wm" --reconfigure; sleep 0.8
+xterm -T plain -class plain -geometry 40x12+300+250 >/dev/null 2>&1 & APP=$!
+until_ sh -c 'xdotool search --onlyvisible --class "^plain$" >/dev/null 2>&1'
+W=$(xdotool search --onlyvisible --class '^plain$' | tail -1); xdotool windowactivate --sync "$W"; sleep 0.4
+edges; drag $((X - 5)) $MY -60 0; read -r x y w2 h2 <<<"$(frame "$W")"
+[ $((w2 - w)) -gt 40 ]; ok $? "a window that brings a border has it too (wider by $((w2 - w)))"
+edges; xdotool mousemove $MX $((Y - 5)); sleep 0.1; xdotool click 4; sleep 0.4
+! xprop -id "$W" _NET_WM_STATE | grep -q SHADED; ok $? "the wheel over the margin does not roll it up"
+close $APP
+
 echo "1..$n"
 [ "$fails" = 0 ]

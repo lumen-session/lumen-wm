@@ -74,6 +74,9 @@ hold 1000 400; xdotool mousemove 1190 400; sleep 0.1
 hidden 605 700; ok $? "at the edge between them, nothing at first"
 sleep 0.5; shown 605 700; ok $? "but once the pointer stops"
 release; within 604 8 588 784; ok $? "and dropped, it fills this side's half (is $(frame))"
+desktop() { xprop -root _NET_CURRENT_DESKTOP | grep -o '[0-9]*$'; }
+window 300 300; hold 1000 400 1199 400; sleep 1.2; now=$(desktop); release
+[ "$now" = 0 ] && within 604 8 588 784; ok $? "waiting on the last pixel changes no desktop (now $now)"
 window 300 300; hold 1000 400 1210 400; sleep 0.5; release
 within 1208 8 588 784; ok $? "just past it, the other monitor's (is $(frame))"
 window 300 300; hold 1000 400 1190 400; sleep 0.05; release; sleep 0.6

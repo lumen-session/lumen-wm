@@ -216,6 +216,13 @@ gboolean mouse_event(ObClient *client, const ObInputEvent *e)
     gboolean click = FALSE;
     gboolean dclick = FALSE;
 
+    /* the wheel over a grip, that nobody sees, is not for its window */
+    if (client && (e->type == OB_INPUT_BUTTON_PRESS ||
+                   e->type == OB_INPUT_BUTTON_RELEASE) &&
+        e->button >= 4 && e->button <= 7 &&
+        frame_has_grip(client->frame, (ObWindowId)e->over))
+        return FALSE;
+
     switch (e->type) {
     case OB_INPUT_BUTTON_PRESS:
         context = frame_context(client, (ObWindowId)e->over, e->desktop,
