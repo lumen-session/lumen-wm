@@ -15,6 +15,7 @@
 #define VOLUME_PANEL_PAD  10
 #define VOLUME_SLIDER_X   (VOLUME_PANEL_PAD + 40)   /* where the track starts */
 #define VOLUME_SLIDER_W   178
+#define VOLUME_PRESET_W   70
 #define VOLUME_ROWS_MAX   64
 #define VOLUME_ZOOM_US    300000
 
@@ -24,8 +25,17 @@ typedef enum {
     VOLUME_ROW_DEVICE,    /* n is the device's place in its list */
     VOLUME_ROW_NONE,      /* there is no device */
     VOLUME_ROW_RULE,
-    VOLUME_ROW_SETTINGS
+    VOLUME_ROW_SETTINGS,
+    VOLUME_ROW_EQ,        /* the equalizer's name and its switch, */
+    VOLUME_ROW_PRESETS,   /* its presets side by side, */
+    VOLUME_ROW_BANDS      /* and its bands */
 } VolumeRowType;
+
+typedef enum {
+    VOLUME_EQ_NONE,       /* there can't be an equalizer */
+    VOLUME_EQ_OFF,
+    VOLUME_EQ_ON
+} VolumeEq;
 
 typedef struct {
     VolumeRowType type;
@@ -43,14 +53,24 @@ gboolean volume_zoom(gint64 elapsed, gint dir, gdouble *scale, gdouble *alpha);
 
 /* The panel's rows, from the top, for the devices of each kind (chosen: the
    default one, or -1), no taller than max_h: then some devices are left out,
-   never the chosen one. rows has room for VOLUME_ROWS_MAX. */
+   never the chosen one, and the equalizer's bands when not even those fit.
+   rows has room for VOLUME_ROWS_MAX. */
 gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
-                 gboolean settings, gint max_h, gint *height);
+                 VolumeEq eq, gboolean settings, gint max_h, gint *height);
 
 /* The row at y, or NULL */
 const VolumeRow *volume_row_at(const VolumeRow *rows, gint n, gint y);
 
 /* The level under x on the slider: 0 to 100 */
 gint volume_slider_value(gint x);
+
+/* The equalizer: the band whose column x is in, or -1, and its middle; the dB
+   at y in the row of the bands, to -12 and 12, and where they are; the preset
+   at x, or -1 */
+gint volume_band_at(gint x);
+gint volume_band_x(gint band);
+gint volume_band_value(const VolumeRow *row, gint y);
+gint volume_band_y(const VolumeRow *row, gint db);
+gint volume_preset_at(gint x);
 
 #endif

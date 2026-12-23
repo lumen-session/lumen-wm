@@ -16,11 +16,17 @@
 */
 
 #include "volume-panel.h"
+#include "equalizer-curve.h"
 
 #define TITLE_H   26
 #define SLIDER_H  36
 #define DEVICE_H  30
 #define RULE_H    13
+#define PRESETS_H 34
+#define BANDS_H   142
+#define BAND_W    ((VOLUME_PANEL_W - 2 * VOLUME_PANEL_PAD) / EQ_BANDS)
+#define BAND_TOP  26      /* over the track, for the level in figures */
+#define DB_H      4
 #define KIND_MAX  20      /* devices listed of each kind, however tall it may be */
 
 /* The copy grows from its place when the volume goes up. When it goes down it
@@ -61,14 +67,18 @@ static void add(VolumeRow *rows, gint *n, gint *y, VolumeRowType type,
 }
 
 gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
-                 gboolean settings, gint max_h, gint *height)
+                 VolumeEq eq, gboolean settings, gint max_h, gint *height)
 {
     gint n = 0, y = VOLUME_PANEL_PAD, k, i, room, show[2];
+    gboolean bands = eq == VOLUME_EQ_ON;
 
     /* the devices share what the rest leaves; one asks for less, the other
        gets it */
     room = max_h - 2 * VOLUME_PANEL_PAD - 2 * (TITLE_H + SLIDER_H) - RULE_H -
-        (settings ? RULE_H + DEVICE_H : 0);
+        (settings ? RULE_H + DEVICE_H : 0) -
+        (eq != VOLUME_EQ_NONE ? RULE_H + DEVICE_H : 0);
+    if (bands && room - PRESETS_H - BANDS_H < 2 * DEVICE_H) bands = FALSE;
+    if (bands) room -= PRESETS_H + BANDS_H;
     room = MAX(2, room / DEVICE_H);
     show[0] = MIN((gint)MIN(count[0], KIND_MAX),
                   MAX(room - room / 2, room - (gint)MIN(count[1], KIND_MAX)));
@@ -76,6 +86,14 @@ gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
 
     for (k = 0; k < 2; ++k) {
         if (k) add(rows, &n, &y, VOLUME_ROW_RULE, k - 1, 0, RULE_H);
+        if (k && eq != VOLUME_EQ_NONE) {
+            add(rows, &n, &y, VOLUME_ROW_EQ, 0, 0, DEVICE_H);
+            if (bands) {
+                add(rows, &n, &y, VOLUME_ROW_PRESETS, 0, 0, PRESETS_H);
+                add(rows, &n, &y, VOLUME_ROW_BANDS, 0, 0, BANDS_H);
+            }
+            add(rows, &n, &y, VOLUME_ROW_RULE, 0, 0, RULE_H);
+        }
         add(rows, &n, &y, VOLUME_ROW_TITLE, k, 0, TITLE_H);
         if (!count[k]) {
             add(rows, &n, &y, VOLUME_ROW_NONE, k, 0, DEVICE_H);
@@ -107,4 +125,34 @@ const VolumeRow *volume_row_at(const VolumeRow *rows, gint n, gint y)
 gint volume_slider_value(gint x)
 {
     return CLAMP((x - VOLUME_SLIDER_X) * 100 / VOLUME_SLIDER_W, 0, 100);
+}
+
+gint volume_band_at(gint x)
+{
+    x -= VOLUME_PANEL_PAD;
+    return x < 0 || x >= EQ_BANDS * BAND_W ? -1 : x / BAND_W;
+}
+
+gint volume_band_x(gint band)
+{
+    return VOLUME_PANEL_PAD + band * BAND_W + BAND_W / 2;
+}
+
+gint volume_band_value(const VolumeRow *row, gint y)
+{
+    /* to the nearest */
+    y = CLAMP(y - row->y - BAND_TOP + DB_H / 2, 0, 2 * EQ_MAX * DB_H);
+    return EQ_MAX - y / DB_H;
+}
+
+gint volume_band_y(const VolumeRow *row, gint db)
+{
+    return row->y + BAND_TOP + (EQ_MAX - db) * DB_H;
+}
+
+gint volume_preset_at(gint x)
+{
+    x -= VOLUME_PANEL_PAD;
+    return x < 0 || x >= EQ_PRESETS * VOLUME_PRESET_W ? -1 :
+        x / VOLUME_PRESET_W;
 }

@@ -464,6 +464,12 @@ gboolean audio_ready(void)
     return A.server_known && A.devices[0] && A.devices[1];
 }
 
+gboolean audio_waiting(void)
+{
+    return A.ctx && pa_context_get_state(A.ctx) == PA_CONTEXT_READY &&
+        !audio_ready();
+}
+
 guint audio_count(ObAudioKind kind)
 {
     return audio_ready() ? A.devices[kind]->len : 0;
@@ -498,6 +504,7 @@ gboolean audio_filter(void) { return A.filter; }
 void audio_startup(void (*changed)(void)) { (void)changed; }
 void audio_shutdown(void) {}
 gboolean audio_ready(void) { return FALSE; }
+gboolean audio_waiting(void) { return FALSE; }
 guint audio_count(ObAudioKind kind) { (void)kind; return 0; }
 const ObAudioDevice *audio_nth(ObAudioKind kind, guint n)
 {

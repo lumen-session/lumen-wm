@@ -20,6 +20,7 @@ openbox/bluetooth-panel.c
 openbox/alarms.c
 openbox/calendar-panel.c
 openbox/network-panel.c
+openbox/equalizer-curve.c
 openbox/shelf.c
 openbox/startupnotify.c
 openbox/translate.c

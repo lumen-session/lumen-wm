@@ -32,6 +32,8 @@ void audio_shutdown(void);
 
 /* The server answered and its devices are known */
 gboolean audio_ready(void);
+/* It is there, and will answer */
+gboolean audio_waiting(void);
 
 guint                audio_count(ObAudioKind kind);
 const ObAudioDevice *audio_nth(ObAudioKind kind, guint n);

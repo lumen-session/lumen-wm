@@ -301,6 +301,8 @@ void equalizer_follow(void)
 {
     const ObAudioDevice *d = audio_default(OB_AUDIO_OUTPUT);
 
+    /* not that there is no output: which one isn't known yet */
+    if (audio_waiting()) return;
     if (g_strcmp0(E.output, d ? d->name : NULL)) {
         save_now();
         g_free(E.output);

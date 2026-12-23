@@ -27,7 +27,7 @@ static const struct { gint hz; const gchar *label; } bands[EQ_BANDS] = {
     { 2400, "2.4k" }, { 5000, "5k" }, { 10000, "10k" }, { 15000, "15k" }
 };
 
-#define N_(s) s
+#define N_(s) s         /* translated where it is drawn */
 const EqPreset eq_presets[EQ_PRESETS] = {
     { N_("Flat"),   {  0,  0,  0, 0, 0, 0, 0, 0 } },
     { N_("Bass"),   {  6,  5,  3, 1, 0, 0, 0, 0 } },
