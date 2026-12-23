@@ -12,8 +12,11 @@
 
 #include "equalizer-curve.h"
 
-/* failed is called when the filter does not start, and then it is off */
-void equalizer_startup(void (*failed)(void));
+/* failed is called when the filter does not start, and then it is off. watch
+   is given each process that is started: equalizer_child_exited is to be
+   called when it ends. */
+void equalizer_startup(void (*failed)(void), void (*watch)(GPid pid));
+void equalizer_child_exited(GPid pid);
 /* Ends the filter too */
 void equalizer_shutdown(void);
 

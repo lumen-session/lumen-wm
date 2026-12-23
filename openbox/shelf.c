@@ -3273,7 +3273,7 @@ static void start_feeds(void)
         S.vol.timer = g_timeout_add_seconds(S.vol.interval, volume_timer, NULL);
     }
     if (config_shelf_volume && config_shelf_volume->fallback) {
-        equalizer_startup(volume_panel_update);
+        equalizer_startup(volume_panel_update, ob_watch_child);
         audio_startup(volume_changed);
     } else equalizer_shutdown();
     if (config_shelf_bluetooth) bluetooth_startup(bt_changed);
@@ -3288,10 +3288,10 @@ static void start_feeds(void)
     }
 }
 
-/* The equalizer stays when only the configuration is read again: the sound
-   would be cut. Bluetooth stays when only the configuration is read again: BlueZ would take
-   the agent for a new one, that goes before any other program's. So does the
-   network: a connection may be under way. */
+/* Some stay when only the configuration is read again: the equalizer, for the
+   sound not to be cut; Bluetooth, because BlueZ would take the agent for a new
+   one, that goes before any other program's; and the network: a connection may
+   be under way. */
 static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
@@ -3431,6 +3431,7 @@ void shelf_child_exited(GPid pid, gint status)
 {
     GSList *it;
 
+    equalizer_child_exited(pid);
     for (it = S.starts; it; it = g_slist_next(it)) {
         Start *s = it->data;
         if (s->pid != pid) continue;
@@ -4056,7 +4057,8 @@ static struct {
     gint       drag;       /* the kind whose slider is held, or -1 */
     gchar     *drag_name;  /* and its device */
     gint       band;       /* the equalizer's that is held, or -1 */
-    gint       clicked;    /* the last one that was clicked, and when */
+    gint       clicked;    /* the last one that was clicked, where and when */
+    gint       clicked_y;
     gint64     clicked_at;
     gboolean   settings;   /* there is a program for them */
 } V = { .drag = -1, .band = -1, .clicked = -1 };
@@ -4315,18 +4317,22 @@ static void slide_band(gint root_y)
     V.band = -1;
 }
 
+#define DCLICK_NEAR 8      /* pixels, as for the windows (mouse.c) */
+
 static void press_band(const ObInputEvent *e, const VolumeRow *r)
 {
     const gint band = volume_band_at(e->root_x - PN.area.x);
     const gint y = e->root_y - PN.area.y;
     const gint64 now = g_get_monotonic_time();
     const gboolean twice = band == V.clicked &&
+        ABS(e->root_y - V.clicked_y) < DCLICK_NEAR &&
         now - V.clicked_at < config_mouse_dclicktime * (gint64)1000;
 
     /* not on what is written over and under it */
     if (band < 0 || y < volume_band_y(r, EQ_MAX) - 6 ||
         y > volume_band_y(r, -EQ_MAX) + 6) return;
     V.clicked = twice ? -1 : band;
+    V.clicked_y = e->root_y;
     V.clicked_at = now;
     if (twice) {
         set_band(band, 0);
@@ -4383,6 +4389,8 @@ static void volume_press(const ObInputEvent *e, gint row)
 static gboolean volume_motion(const ObInputEvent *e)
 {
     if (V.band >= 0) {
+        /* a drag is not the first half of a double click */
+        if (ABS(e->root_y - V.clicked_y) >= DCLICK_NEAR) V.clicked = -1;
         slide_band(e->root_y);
         return TRUE;
     }

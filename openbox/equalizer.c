@@ -31,9 +31,14 @@
 #define RETRY_MS  1000  /* from one try to start the filter to the next */
 #define TRIES     3
 #define LASTED_US (5 * G_USEC_PER_SEC)   /* one that ran for this did start */
+/* More starts than these in that time are of no use to anybody: something
+   takes the filter's coming for a reason to end it */
+#define STARTS    8
+#define STARTS_US (10 * G_USEC_PER_SEC)
 
 static struct {
     void   (*failed)(void);
+    void   (*watch)(GPid pid);
     gchar   *output;            /* whose these are, or NULL */
     gboolean able;              /* it can have a filter */
     gboolean on;
@@ -41,11 +46,12 @@ static struct {
     guint    save_id;
 
     GPid     filter;            /* or 0 */
-    guint    filter_id;
     gint64   started;
+    guint    starts;            /* since first */
+    gint64   first;
+    gboolean gave_up;           /* until it is turned on again */
     guint    retry_id, tries;
     GPid     tool;              /* tells the filter its levels, or 0 */
-    guint    tool_id;
     gint     told[EQ_BANDS];    /* what the filter has */
 } E;
 
@@ -162,17 +168,14 @@ static gboolean spawn(gchar **argv, GPid *pid)
                       G_SPAWN_DO_NOT_REAP_CHILD |
                       G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
                       with_parent, GINT_TO_POINTER((gint)getpid()), pid, &err))
+    {
+        E.watch(*pid);
         return TRUE;
+    }
     g_message("Can't start the equalizer: %s", err->message);
     g_error_free(err);
     *pid = 0;
     return FALSE;
-}
-
-static void reap(GPid pid, gint status, gpointer data)
-{
-    (void)status; (void)data;
-    g_spawn_close_pid(pid);
 }
 
 static gboolean retry(gpointer data)
@@ -193,12 +196,9 @@ static void did_not_last(void)
     if (E.failed) E.failed();
 }
 
-static void filter_gone(GPid pid, gint status, gpointer data)
+static void filter_gone(void)
 {
-    (void)status; (void)data;
-    g_spawn_close_pid(pid);
     E.filter = 0;
-    E.filter_id = 0;
     if (g_get_monotonic_time() - E.started > LASTED_US) E.tries = 0;
     did_not_last();
 }
@@ -211,14 +211,17 @@ static void start(void)
     gchar *text = eq_config(E.gains);
     GError *err = NULL;
 
+    E.started = g_get_monotonic_time();
+    if (E.started - E.first > STARTS_US) {
+        E.first = E.started;
+        E.starts = 0;
+    }
+    ++E.starts;
     if (!g_file_set_contents(name, text, -1, &err)) {
         g_message("Can't start the equalizer: %s", err->message);
         g_error_free(err);
-    } else if (spawn(argv, &E.filter)) {
-        E.filter_id = g_child_watch_add(E.filter, filter_gone, NULL);
-        E.started = g_get_monotonic_time();
+    } else if (spawn(argv, &E.filter))
         memcpy(E.told, E.gains, sizeof E.told);
-    }
     g_free(text);
     g_free(name);
     if (!E.filter) did_not_last();
@@ -228,23 +231,8 @@ static void stop(void)
 {
     if (E.retry_id) g_source_remove(E.retry_id);
     E.retry_id = 0;
-    if (!E.filter) return;
-    g_source_remove(E.filter_id);
-    kill(E.filter, SIGTERM);
-    g_child_watch_add(E.filter, reap, NULL);
+    if (E.filter) kill(E.filter, SIGTERM);
     E.filter = 0;
-    E.filter_id = 0;
-}
-
-static void tell(void);
-
-static void told(GPid pid, gint status, gpointer data)
-{
-    (void)status; (void)data;
-    g_spawn_close_pid(pid);
-    E.tool = 0;
-    E.tool_id = 0;
-    tell();
 }
 
 /* One at a time: a slider moves faster than this, and only the last levels
@@ -257,9 +245,17 @@ static void tell(void)
         !memcmp(E.told, E.gains, sizeof E.told)) return;
     argv[4] = eq_props(E.gains);
     memcpy(E.told, E.gains, sizeof E.told);
-    if (spawn(argv, &E.tool))
-        E.tool_id = g_child_watch_add(E.tool, told, NULL);
+    spawn(argv, &E.tool);
     g_free(argv[4]);
+}
+
+void equalizer_child_exited(GPid pid)
+{
+    if (pid && pid == E.filter) filter_gone();
+    else if (pid && pid == E.tool) {
+        E.tool = 0;
+        tell();
+    }
 }
 
 /* The filter as it should be now */
@@ -271,7 +267,17 @@ static void update(void)
     }
     /* one that was told to end is there for a moment more, and another
        Lumen's may be: two would be heard one over the other */
-    if (!E.filter && !E.retry_id && !audio_filter()) start();
+    if (!E.filter && !E.retry_id && !audio_filter()) {
+        if (E.starts >= STARTS &&
+            g_get_monotonic_time() - E.first <= STARTS_US) {
+            g_message("The equalizer is stopped as soon as it starts");
+            E.tries = TRIES;
+            E.gave_up = TRUE;
+            if (E.failed) E.failed();
+            return;
+        }
+        start();
+    }
     tell();
 }
 
@@ -307,9 +313,11 @@ void equalizer_follow(void)
         save_now();
         g_free(E.output);
         E.output = d ? g_strdup(d->name) : NULL;
-        E.tries = 0;
+        if (!E.gave_up) E.tries = 0;
         /* the filter plays two channels: more would be lost */
-        E.able = d && d->channels <= 2 && audio_pipewire() && installed();
+        /* and what stands for no sound device goes when there is a filter */
+        E.able = d && d->channels <= 2 && strcmp(d->name, "auto_null") &&
+            audio_pipewire() && installed();
         load();
     }
     update();
@@ -334,7 +342,8 @@ void equalizer_set_on(gboolean on)
 {
     if (!equalizer_available()) return;
     E.on = on;
-    E.tries = 0;
+    E.tries = E.starts = 0;
+    E.gave_up = FALSE;
     save_later();
     update();
 }
@@ -360,9 +369,10 @@ void equalizer_set_gain(guint band, gint db)
     equalizer_set_gains(gains);
 }
 
-void equalizer_startup(void (*failed)(void))
+void equalizer_startup(void (*failed)(void), void (*watch)(GPid pid))
 {
     E.failed = failed;
+    E.watch = watch;
 }
 
 void equalizer_shutdown(void)
@@ -375,12 +385,7 @@ void equalizer_shutdown(void)
     /* a restart in place keeps its children: none is to be left unreaped */
     for (i = 0; was && i < 40 && waitpid(was, NULL, WNOHANG) == 0; ++i)
         g_usleep(5000);
-    if (E.tool_id) {
-        g_source_remove(E.tool_id);
-        g_child_watch_add(E.tool, reap, NULL);
-    }
     E.tool = 0;
-    E.tool_id = 0;
     g_free(E.output);
     E.output = NULL;
     E.failed = NULL;

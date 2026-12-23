@@ -10,6 +10,13 @@
 static GMainLoop *loop;
 
 static void changed(void) { equalizer_follow(); }
+static void ended(GPid pid, gint status, gpointer data)
+{
+    (void)status; (void)data;
+    equalizer_child_exited(pid);
+}
+
+static void watch(GPid pid) { g_child_watch_add(pid, ended, NULL); }
 static void failed(void) { puts("failed"); fflush(stdout); }
 
 static void say(void)
@@ -54,7 +61,7 @@ static gboolean line(GIOChannel *in, GIOCondition cond, gpointer data)
 int main(void)
 {
     loop = g_main_loop_new(NULL, FALSE);
-    equalizer_startup(failed);
+    equalizer_startup(failed, watch);
     audio_startup(changed);
     g_io_add_watch(g_io_channel_unix_new(0), G_IO_IN | G_IO_HUP, line, NULL);
     g_main_loop_run(loop);

@@ -12,7 +12,9 @@ LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WORK=$(mktemp -d)
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
-. "$ROOT/tests/shelf/pipewire.sh"
+# without it all this would be done to the sound server in use
+. "$ROOT/tests/shelf/pipewire.sh" || exit 1
+[ "$XDG_RUNTIME_DIR" = "$WORK/run" ] || exit 1
 ldd "$LUMEN" | grep -q libpulse || { echo "1..0 # SKIP built without libpulse"; exit 0; }
 no=$(pw_missing); [ -z "$no" ] || { echo "1..0 # SKIP no $no"; exit 0; }
 export DISPLAY=${DISP:-:98}
@@ -82,6 +84,11 @@ sleep 0.6; at "$(band 0)" "$(db 8)"; xdotool click --repeat 2 --delay 60 1
 until_ saved A true "0;0;0;2;0;0;0;-5"; ok $? "a double click puts it at 0"
 sleep 0.6; click "$(band 4)" "$(db 1)"; click "$(band 5)" "$(db 1)"
 until_ saved A true "0;0;0;2;1;1;0;-5"; ok $? "two clicks on two bands are not one"
+sleep 0.6; click "$(band 4)" "$(db 3)"; click "$(band 4)" "$(db 9)"
+until_ saved A true "0;0;0;2;9;1;0;-5"; ok $? "two clicks at two heights are not one either"
+sleep 0.6; at "$(band 4)" "$(db 9)"; xdotool mousedown 1; at "$(band 4)" "$(db 6)"; at "$(band 4)" "$(db 9)"; xdotool mouseup 1
+xdotool mousedown 1; at "$(band 4)" "$(db 1)"; xdotool mouseup 1
+until_ saved A true "0;0;0;2;1;1;0;-5"; ok $? "a drag can be taken up again at once"
 at "$(band 2)" "$(db 0)"; xdotool mousedown 1; at "$(band 2)" $((PY - 200)); at "$(band 2)" $((PY + 690)); xdotool mouseup 1
 until_ saved A true "0;0;-12;2;1;1;0;-5"; ok $? "it stops at the ends"
 panel; ok $? "and the panel stays"
@@ -114,6 +121,8 @@ kill -0 $WM && until_ filter_is 1 && [ "$(pgrep -f "pipewire -c $WORK/" | wc -l)
 sed -i '/<shelf>/,/<\/shelf>/s/<enabled>yes</<enabled>no</' "$WORK/rc.xml"; "$LUMEN" --reconfigure
 until_ filter_is 0; ok $? "without the shelf it goes"
 kill -0 $WM; ok $? "and Lumen goes on"
+
+! grep -q "waitid\|GLib-WARN\|CRITICAL" "$WORK/wm.log"; ok $? "nothing of it is complained about in the log"
 
 echo "1..$n"
 [ "$fails" = 0 ]

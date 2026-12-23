@@ -319,9 +319,13 @@ static void got_server(pa_context *c, const pa_server_info *i, void *data)
     if (c != A.ctx || !i) return;
     /* a device was just chosen: this may be from before it */
     if (A.default_id) return;
-    g_free(A.chosen[OB_AUDIO_OUTPUT]);
+    /* the equalizer's filter taken for an output: it plays on the one that was
+       the default, and that is still the one to show and to follow */
+    if (g_strcmp0(i->default_sink_name, EQ_NODE)) {
+        g_free(A.chosen[OB_AUDIO_OUTPUT]);
+        A.chosen[OB_AUDIO_OUTPUT] = g_strdup(i->default_sink_name);
+    }
     g_free(A.chosen[OB_AUDIO_INPUT]);
-    A.chosen[OB_AUDIO_OUTPUT] = g_strdup(i->default_sink_name);
     A.chosen[OB_AUDIO_INPUT] = g_strdup(i->default_source_name);
     A.server_known = TRUE;
     /* "PulseAudio (on PipeWire 1.4.2)" */
