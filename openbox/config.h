@@ -270,6 +270,9 @@ extern gchar *config_theme;
 
 /*! Show the one-pixel border after toggleDecor */
 extern gboolean config_theme_keepborder;
+/*! The size of the title bar's buttons, in pixels; 0: the title's text sets
+  it */
+extern gint config_theme_button_size;
 /*! Titlebar button layout */
 extern gchar *config_title_layout;
 /*! Animate windows iconifying and restoring */

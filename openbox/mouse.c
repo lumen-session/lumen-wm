@@ -276,8 +276,13 @@ gboolean mouse_event(ObClient *client, const ObInputEvent *e)
             pwx = pwy = -1;
 
         if (e->button == button) {
-            /* clicks are only valid if its released over the window */
-            if (e->inside) {
+            /* clicks are only valid if its released over the window, and
+               over the same part of a title bar: the space around a button is
+               the button's */
+            if (e->inside &&
+                context == mouse_button_frame_context(
+                    frame_context(client, (ObWindowId)e->over, e->desktop,
+                                  e->x, e->y), e->button, e->mods)) {
                 click = TRUE;
                 /* double clicks happen if there were 2 in a row! */
                 if (lbutton == button &&

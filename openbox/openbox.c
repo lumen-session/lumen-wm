@@ -254,7 +254,8 @@ gint main(gint argc, gchar **argv)
                                         config_font_menutitle,
                                         config_font_menuitem,
                                         config_font_activeosd,
-                                        config_font_inactiveosd)))
+                                        config_font_inactiveosd,
+                                        config_theme_button_size)))
                 {
                     RrThemeFree(ob_rr_theme);
                     ob_rr_theme = theme;

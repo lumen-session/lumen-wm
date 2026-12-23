@@ -50,6 +50,7 @@ StrutPartial config_margins;
 gchar   *config_theme;
 gboolean config_theme_keepborder;
 guint    config_theme_window_list_icon_size;
+gint     config_theme_button_size;
 
 gchar   *config_title_layout;
 
@@ -780,6 +781,8 @@ static void parse_theme(xmlNodePtr node, gpointer d)
             for (d = c+1; *d != '\0'; ++d)
                 if (*c == *d) *d = ' ';
     }
+    if ((n = obt_xml_find_node(node, "buttonSize")))
+        config_theme_button_size = CLAMP(obt_xml_node_int(n), 0, 64);
     if ((n = obt_xml_find_node(node, "keepBorder")))
         config_theme_keepborder = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "animateIconify")))
@@ -1550,6 +1553,7 @@ void config_startup(ObtXmlInst *i)
     config_title_layout = g_strdup("NLIMC");
     config_theme_keepborder = TRUE;
     config_theme_window_list_icon_size = 36;
+    config_theme_button_size = 0;
 
     config_font_activewindow = NULL;
     config_font_inactivewindow = NULL;

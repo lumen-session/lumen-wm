@@ -469,6 +469,11 @@ test('snap-geometry', executable('snap-geometry',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 
+test('button-glyph', executable('button-glyph',
+  'tests/buttons/glyph.c',
+  include_directories: include_directories('.'),
+  dependencies: [obrender, glib]))
+
 test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
   include_directories: include_directories('.', 'openbox'),

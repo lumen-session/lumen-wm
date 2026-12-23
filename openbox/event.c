@@ -298,6 +298,20 @@ static gboolean *context_to_button(ObFrame *f, ObFrameContext con, gboolean pres
     }
 }
 
+/* No button of the title bar lights up any more. */
+static void unlight_buttons(ObFrame *f)
+{
+    if (!f->max_hover && !f->desk_hover && !f->shade_hover &&
+        !f->iconify_hover && !f->close_hover)
+        return;
+    f->max_hover = f->desk_hover = f->shade_hover = f->iconify_hover =
+        f->close_hover = FALSE;
+    frame_adjust_state(f);
+}
+
+/* the first mouse button pressed over a frame, while it is held */
+static guint frame_button = 0;
+
 /* The pointer over a client's frame: the title bar buttons light up and
    press, and focus follows the mouse. */
 static void event_handle_frame_pointer(ObClient *client,
@@ -306,14 +320,13 @@ static void event_handle_frame_pointer(ObClient *client,
     ObFrameContext con;
     gboolean *but;
     static gint px = -1, py = -1;
-    static guint pb = 0;
     static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
 
     switch (e->type) {
     case OB_INPUT_BUTTON_PRESS:
         /* save where the press occured for the first button pressed */
-        if (!pb) {
-            pb = e->button;
+        if (!frame_button) {
+            frame_button = e->button;
             px = e->x;
             py = e->y;
 
@@ -341,8 +354,8 @@ static void event_handle_frame_pointer(ObClient *client,
             /* button presses on CLIENT_CONTEXTs are not accompanied by a
                release because they are Replayed to the client */
             if ((e->type == OB_INPUT_BUTTON_RELEASE || CLIENT_CONTEXT(con, client)) &&
-                e->button == pb)
-                pb = 0, px = py = -1, pcon = OB_FRAME_CONTEXT_NONE;
+                e->button == frame_button)
+                frame_button = 0, px = py = -1, pcon = OB_FRAME_CONTEXT_NONE;
 
             but = context_to_button(client->frame, con, TRUE);
             if (but) {
@@ -363,21 +376,13 @@ static void event_handle_frame_pointer(ObClient *client,
         case OB_FRAME_CONTEXT_TLCORNER:
         case OB_FRAME_CONTEXT_TRCORNER:
             /* we've left the button area inside the titlebar */
-            if (client->frame->max_hover || client->frame->desk_hover ||
-                client->frame->shade_hover || client->frame->iconify_hover ||
-                client->frame->close_hover)
-            {
-                client->frame->max_hover =
-                    client->frame->desk_hover =
-                    client->frame->shade_hover =
-                    client->frame->iconify_hover =
-                    client->frame->close_hover = FALSE;
-                frame_adjust_state(client->frame);
-            }
+            unlight_buttons(client->frame);
             break;
         default:
             but = context_to_button(client->frame, con, FALSE);
-            if (but && !*but && !pb) {
+            if (but && !*but && !frame_button) {
+                /* it may come straight from the space beside another one */
+                unlight_buttons(client->frame);
                 *but = TRUE;
                 frame_adjust_state(client->frame);
             }
@@ -392,11 +397,7 @@ static void event_handle_frame_pointer(ObClient *client,
         case OB_FRAME_CONTEXT_TLCORNER:
         case OB_FRAME_CONTEXT_TRCORNER:
             /* we've left the button area inside the titlebar */
-            client->frame->max_hover =
-                client->frame->desk_hover =
-                client->frame->shade_hover =
-                client->frame->iconify_hover =
-                client->frame->close_hover = FALSE;
+            unlight_buttons(client->frame);
             if (e->crossing == OB_CROSSING_GRAB) {
                 client->frame->max_press =
                     client->frame->desk_press =
@@ -852,6 +853,9 @@ void event_input(const ObInputEvent *e)
         if (e->type != OB_INPUT_KEY_PRESS && e->type != OB_INPUT_KEY_RELEASE)
             event_handle_frame_pointer(client, e);
     }
+    else if (e->type == OB_INPUT_BUTTON_RELEASE && e->button == frame_button)
+        /* dragging a window took the pointer, and this is how it ends */
+        frame_button = 0;
     else if (dockapp) {
         if (e->type == OB_INPUT_MOTION)
             dock_app_drag(dockapp, e->root_x, e->root_y);

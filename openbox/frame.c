@@ -1269,6 +1269,30 @@ ObFrameContext frame_context_from_string(const gchar *name)
     return OB_FRAME_CONTEXT_NONE;
 }
 
+/* the button at x, y of the title bar, or beside it: the space around the
+   buttons counts as the nearest one */
+static ObFrameContext title_context(ObFrame *self, gint x, gint y)
+{
+    const struct { gboolean on; gint x; ObFrameContext context; } buttons[] = {
+        { self->max_on, self->max_x, OB_FRAME_CONTEXT_MAXIMIZE },
+        { self->close_on, self->close_x, OB_FRAME_CONTEXT_CLOSE },
+        { self->iconify_on, self->iconify_x, OB_FRAME_CONTEXT_ICONIFY },
+        { self->shade_on, self->shade_x, OB_FRAME_CONTEXT_SHADE },
+        { self->desk_on, self->desk_x, OB_FRAME_CONTEXT_ALLDESKTOPS }
+    };
+    const gint space = ob_rr_theme->paddingx + 1;
+    guint i;
+
+    /* above them it resizes the window */
+    if (y > ob_rr_theme->paddingy)
+        for (i = 0; i < G_N_ELEMENTS(buttons); ++i)
+            if (buttons[i].on && x >= buttons[i].x - space / 2 &&
+                x < buttons[i].x + ob_rr_theme->button_size +
+                space - space / 2)
+                return buttons[i].context;
+    return OB_FRAME_CONTEXT_TITLEBAR;
+}
+
 ObFrameContext frame_context(ObClient *client, ObWindowId win,
                              gboolean desktop, gint x, gint y)
 {
@@ -1374,7 +1398,7 @@ ObFrameContext frame_context(ObClient *client, ObWindowId win,
     if (win == self->rgripright)        return OB_FRAME_CONTEXT_BRCORNER;
     if (win == self->rgriptop)          return OB_FRAME_CONTEXT_BRCORNER;
     if (win == self->rgripbottom)       return OB_FRAME_CONTEXT_BRCORNER;
-    if (win == self->title)             return OB_FRAME_CONTEXT_TITLEBAR;
+    if (win == self->title)             return title_context(self, x, y);
     if (win == self->titlebottom)       return OB_FRAME_CONTEXT_TITLEBAR;
     if (win == self->titleleft)         return OB_FRAME_CONTEXT_TLCORNER;
     if (win == self->titletopleft)      return OB_FRAME_CONTEXT_TLCORNER;

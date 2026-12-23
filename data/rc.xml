@@ -68,6 +68,9 @@
       S: shade (roll up/down)
       D: omnipresent (on all desktops).
   -->
+  <!-- the size of the buttons in pixels, such as 24; the title bar grows to
+       fit them. 0: as large as the title's text makes them -->
+  <buttonSize>0</buttonSize>
   <keepBorder>yes</keepBorder>
   <animateIconify>yes</animateIconify>
   <font place="ActiveWindow">

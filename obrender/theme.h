@@ -179,12 +179,16 @@ struct _RrTheme {
 };
 
 /*! The font values are all optional. If a NULL is used for any of them, then
-  the default font will be used. */
+  the default font will be used.
+  button_size: of the title bar's buttons, in pixels; the bar grows to fit
+  them. They are never smaller than the title's text makes them, so 0 is that.
+*/
 RrTheme* RrThemeNew(const RrInstance *inst, const gchar *theme,
                     gboolean allow_fallback,
                     RrFont *active_window_font, RrFont *inactive_window_font,
                     RrFont *menu_title_font, RrFont *menu_item_font,
-                    RrFont *active_osd_font, RrFont *inactive_osd_font);
+                    RrFont *active_osd_font, RrFont *inactive_osd_font,
+                    gint button_size);
 void RrThemeFree(RrTheme *theme);
 
 G_END_DECLS

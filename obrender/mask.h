@@ -23,6 +23,25 @@
 #include "render.h"
 #include "geom.h"
 
+/*! What the buttons of a title bar show, unless the theme has bitmaps */
+typedef enum {
+    RR_GLYPH_CLOSE,
+    RR_GLYPH_MAX,
+    RR_GLYPH_MAX_TOGGLED,
+    RR_GLYPH_ICONIFY,
+    RR_GLYPH_SHADE,
+    RR_GLYPH_SHADE_TOGGLED,
+    RR_GLYPH_DESK,
+    RR_GLYPH_DESK_TOGGLED,
+    RR_NUM_GLYPHS
+} RrGlyph;
+
+/*! A button's drawing, size pixels each way. At 6, Openbox's own bitmaps */
+RrPixmapMask *RrGlyphNew(const RrInstance *inst, RrGlyph glyph, gint size);
+/*! Make it larger: a glyph is drawn again at size, a bitmap has each of its
+  pixels repeated times times each way. */
+void RrPixmapMaskGrow(RrPixmapMask *m, gint size, gint times);
+
 RrPixmapMask *RrPixmapMaskNew(const RrInstance *inst,
                               gint w, gint h, const gchar *data);
 void RrPixmapMaskFree(RrPixmapMask *m);

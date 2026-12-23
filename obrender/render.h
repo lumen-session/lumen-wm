@@ -165,6 +165,7 @@ struct _RrPixmapMask {
     gint width;
     gint height;
     gchar *data;
+    gint glyph;             /*!< the RrGlyph it draws; -1 for a bitmap */
 };
 
 struct _RrTextureMask {
