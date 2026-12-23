@@ -19,6 +19,7 @@
 #include "obt/display.h"
 #include "obt/keyboard.h"
 
+#include <string.h>
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
 
@@ -112,6 +113,28 @@ void obt_keyboard_reload(void)
     modkeys_keys[OBT_KEYBOARD_MODKEY_CAPSLOCK] = LockMask;
     modkeys_keys[OBT_KEYBOARD_MODKEY_SHIFT] = ShiftMask;
     modkeys_keys[OBT_KEYBOARD_MODKEY_CONTROL] = ControlMask;
+}
+
+gboolean obt_keyboard_is_current(void)
+{
+    XModifierKeymap *mods;
+    KeySym *keys;
+    gint min, max, per = 0;
+    gboolean same;
+
+    if (!started || !modmap || !keymap) return FALSE;
+    XDisplayKeycodes(obt_display, &min, &max);
+    if (min != min_keycode || max != max_keycode) return FALSE;
+    mods = XGetModifierMapping(obt_display);
+    keys = XGetKeyboardMapping(obt_display, min, max - min + 1, &per);
+    same = mods && keys && per == keysyms_per_keycode &&
+        mods->max_keypermod == modmap->max_keypermod &&
+        !memcmp(mods->modifiermap, modmap->modifiermap,
+                NUM_MASKS * modmap->max_keypermod * sizeof(KeyCode)) &&
+        !memcmp(keys, keymap, (max - min + 1) * per * sizeof(KeySym));
+    if (mods) XFreeModifiermap(mods);
+    if (keys) XFree(keys);
+    return same;
 }
 
 void obt_keyboard_shutdown(void)
