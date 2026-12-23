@@ -39,6 +39,7 @@ mkfifo "$WORK/in"; : >"$WORK/out"
 exec 3>"$WORK/in"
 until_ says "A can off"
 
+tell label 1; sleep 0.1; [ "$(tail -n 1 "$WORK/out")" = "<Head phones>" ]; ok $? "a name is one line without spaces around ($(tail -n 1 "$WORK/out"))"
 play 60 0.2; on A; ok $? "a program plays on the default output"
 tell choose 1; until_ on B; ok $? "another is chosen: it goes there"
 tell choose 0; until_ on A; pin B; stays B; ok $? "one that was given an output stays on it"

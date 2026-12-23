@@ -444,6 +444,7 @@ executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
 
 if use_audio
   executable('eq-client', 'tests/shelf/eq-client.c', 'openbox/audio.c',
+             'openbox/panel-common.c',
              'openbox/equalizer.c', 'openbox/equalizer-curve.c',
              include_directories: include_directories('.', 'openbox'),
              c_args: ['-DUSE_AUDIO'],

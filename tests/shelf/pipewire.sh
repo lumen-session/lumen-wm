@@ -36,7 +36,8 @@ sink_() {
 {
     echo "context.objects = ["
     sink_ A Speakers "FL FR" 1000
-    sink_ B Headphones "FL FR" 900
+    # as some headsets call themselves
+    sink_ B '"  Head\n phones\r\n"' "FL FR" 900
     sink_ C Cinema "FL FR FC LFE RL RR" 800
     echo "]"
 } >"$HOME/.config/pipewire/pipewire.conf.d/test.conf"

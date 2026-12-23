@@ -17,6 +17,7 @@
 
 #include "audio.h"
 #include "equalizer-curve.h"
+#include "panel-common.h"
 
 #ifdef USE_AUDIO
 
@@ -324,7 +325,8 @@ static void got_device(ObAudioKind kind, const char *name, const char *label,
     if (!A.reading[kind] || !name) return;
     d = g_slice_new0(Device);
     d->d.name = g_strdup(name);
-    d->d.label = g_utf8_make_valid(label && *label ? label : name, -1);
+    /* some headsets have a line break in theirs */
+    d->d.label = panel_label(label, name);
     d->d.volume = ((guint64)pa_cvolume_max(volume) * 100 + PA_VOLUME_NORM / 2) /
         PA_VOLUME_NORM;
     d->d.muted = !!muted;
