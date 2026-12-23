@@ -530,6 +530,26 @@ msgid "Sound settings..."
 msgstr "Ajustes de sonido..."
 
 #: openbox/shelf.c
+msgid "Equalizer"
+msgstr "Ecualizador"
+
+#: openbox/equalizer-curve.c
+msgid "Flat"
+msgstr "Plano"
+
+#: openbox/equalizer-curve.c
+msgid "Bass"
+msgstr "Graves"
+
+#: openbox/equalizer-curve.c
+msgid "Voice"
+msgstr "Voz"
+
+#: openbox/equalizer-curve.c
+msgid "Treble"
+msgstr "Agudos"
+
+#: openbox/shelf.c
 msgid "Connecting..."
 msgstr "Conectando..."
 

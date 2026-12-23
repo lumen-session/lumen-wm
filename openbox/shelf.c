@@ -19,6 +19,7 @@
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
+#include "equalizer.h"
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
 #include "network.h"
@@ -3149,6 +3150,7 @@ static void volume_changed(void)
 {
     const gboolean own = own_volume();
 
+    equalizer_follow();
     if (!S.win) return;
     if (own != S.volume_own) {
         /* what the command said is from before the server */
@@ -3270,8 +3272,10 @@ static void start_feeds(void)
         refresh_feed(&S.vol);
         S.vol.timer = g_timeout_add_seconds(S.vol.interval, volume_timer, NULL);
     }
-    if (config_shelf_volume && config_shelf_volume->fallback)
+    if (config_shelf_volume && config_shelf_volume->fallback) {
+        equalizer_startup(volume_panel_update, ob_watch_child);
         audio_startup(volume_changed);
+    } else equalizer_shutdown();
     if (config_shelf_bluetooth) bluetooth_startup(bt_changed);
     else bluetooth_shutdown();
     if (config_shelf_weather) {
@@ -3284,14 +3288,16 @@ static void start_feeds(void)
     }
 }
 
-/* Bluetooth stays when only the configuration is read again: BlueZ would take
-   the agent for a new one, that goes before any other program's. So does the
-   network: a connection may be under way. */
+/* Some stay when only the configuration is read again: the equalizer, for the
+   sound not to be cut; Bluetooth, because BlueZ would take the agent for a new
+   one, that goes before any other program's; and the network: a connection may
+   be under way. */
 static void stop_feeds(gboolean reconfig)
 {
     shelf_kitty_stop();
     audio_shutdown();
     if (!reconfig) {
+        equalizer_shutdown();
         bluetooth_shutdown();
         network_shutdown();
         alarms_shutdown();
@@ -3425,6 +3431,7 @@ void shelf_child_exited(GPid pid, gint status)
 {
     GSList *it;
 
+    equalizer_child_exited(pid);
     for (it = S.starts; it; it = g_slist_next(it)) {
         Start *s = it->data;
         if (s->pid != pid) continue;
@@ -4049,8 +4056,74 @@ static struct {
     gint       n;
     gint       drag;       /* the kind whose slider is held, or -1 */
     gchar     *drag_name;  /* and its device */
+    gint       band;       /* the equalizer's that is held, or -1 */
+    gint       clicked;    /* the last one that was clicked, where and when */
+    gint       clicked_y;
+    gint64     clicked_at;
     gboolean   settings;   /* there is a program for them */
-} V = { .drag = -1 };
+} V = { .drag = -1, .band = -1, .clicked = -1 };
+
+static void panel_switch(cairo_t *cr, const Material *m, gdouble right,
+                         gdouble cy, gboolean on);
+
+static void equalizer_presets(cairo_t *cr, const VolumeRow *r,
+                              const Material *m)
+{
+    const gint chosen = eq_preset_of(equalizer_gains());
+    gint i;
+
+    for (i = 0; i < EQ_PRESETS; ++i) {
+        const gint x = VOLUME_PANEL_PAD + i * VOLUME_PRESET_W;
+
+        rrect(cr, x + 3, r->y + 4, VOLUME_PRESET_W - 6, r->h - 8, 8);
+        if (i == chosen) set_rgb(cr, m->accent, 1);
+        else set_rgb(cr, m->ink, 0.1);
+        cairo_fill(cr);
+        menu_text(cr, _(eq_presets[i].name), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_CENTER, x + 5, r->y, VOLUME_PRESET_W - 10, r->h,
+                  i == chosen ? m->body : m->ink, 1);
+    }
+}
+
+static void equalizer_bands(cairo_t *cr, const VolumeRow *r, const Material *m)
+{
+    const gint *gains = equalizer_gains();
+    const gint top = volume_band_y(r, EQ_MAX), zero = volume_band_y(r, 0);
+    const gint end = volume_band_y(r, -EQ_MAX);
+    const gint half = volume_band_x(0) - VOLUME_PANEL_PAD;
+    gint i;
+
+    cairo_rectangle(cr, volume_band_x(0), zero, volume_band_x(EQ_BANDS - 1) -
+                    volume_band_x(0), 1);
+    set_rgb(cr, m->divider, m->divider_a);
+    cairo_fill(cr);
+    for (i = 0; i < EQ_BANDS; ++i) {
+        const gint x = volume_band_x(i), y = volume_band_y(r, gains[i]);
+        gchar *t = g_strdup_printf(gains[i] > 0 ? "+%d" : "%d", gains[i]);
+
+        rrect(cr, x - 2, top, 4, end - top, 2);
+        set_rgb(cr, m->ink, 0.2);
+        cairo_fill(cr);
+        if (gains[i]) {
+            cairo_rectangle(cr, x - 2, MIN(y, zero), 4, ABS(y - zero));
+            set_rgb(cr, m->accent, 1);
+            cairo_fill(cr);
+        }
+        cairo_new_path(cr);
+        cairo_arc(cr, x, y, V.band == i ? 7.5 : 6.5, 0, 2 * G_PI);
+        set_rgb(cr, m->accent, 1);
+        cairo_fill_preserve(cr);
+        cairo_set_line_width(cr, 2);
+        set_rgb(cr, m->body, 1);
+        cairo_stroke(cr);
+        menu_text(cr, t, ob_rr_theme->menu_font, RR_JUSTIFY_CENTER, x - half,
+                  r->y, 2 * half, 18, m->ink, gains[i] ? 1 : 0.45);
+        menu_text(cr, eq_band_label(i), ob_rr_theme->menu_font,
+                  RR_JUSTIFY_CENTER, x - half, end + 5, 2 * half,
+                  r->y + r->h - end - 5, m->ink, 0.62);
+        g_free(t);
+    }
+}
 
 static void volume_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
 {
@@ -4147,6 +4220,17 @@ static void volume_draw(cairo_t *cr, const Material *m)
             menu_text(cr, _("Sound settings..."), font, RR_JUSTIFY_LEFT, x + 8,
                       r->y, w - 16, r->h, m->ink, 1);
             break;
+        case VOLUME_ROW_EQ:
+            menu_text(cr, _("Equalizer"), font, RR_JUSTIFY_LEFT, x + 8, r->y,
+                      w - 60, r->h, m->ink, 1);
+            panel_switch(cr, m, x + w - 8, cy, equalizer_on());
+            break;
+        case VOLUME_ROW_PRESETS:
+            equalizer_presets(cr, r, m);
+            break;
+        case VOLUME_ROW_BANDS:
+            equalizer_bands(cr, r, m);
+            break;
         }
     }
 }
@@ -4166,7 +4250,9 @@ static void volume_layout(gint max_h, gint *w, gint *h)
     const gint chosen[2] = { audio_chosen(OB_AUDIO_OUTPUT),
                              audio_chosen(OB_AUDIO_INPUT) };
 
-    V.n = volume_rows(V.rows, count, chosen, V.settings, max_h, h);
+    V.n = volume_rows(V.rows, count, chosen, !equalizer_available() ?
+                      VOLUME_EQ_NONE : equalizer_on() ? VOLUME_EQ_ON :
+                      VOLUME_EQ_OFF, V.settings, max_h, h);
     *w = VOLUME_PANEL_W;
     if (PN.hover >= V.n) PN.hover = -1;
 }
@@ -4202,9 +4288,68 @@ static void slide_volume(gint root_x)
     else if (to != d->volume) audio_set_volume(V.drag, to);
 }
 
+static void hold_output(void)
+{
+    g_free(V.drag_name);
+    V.drag_name = g_strdup(audio_default(OB_AUDIO_OUTPUT)->name);
+}
+
+static void set_band(gint band, gint db)
+{
+    if (equalizer_gains()[band] == CLAMP(db, -EQ_MAX, EQ_MAX)) return;
+    equalizer_set_gain(band, db);
+    panel_paint();
+}
+
+static void slide_band(gint root_y)
+{
+    const ObAudioDevice *d = audio_default(OB_AUDIO_OUTPUT);
+    gint i;
+
+    /* as with the volume's: these are another output's now */
+    if (d && equalizer_on() && !g_strcmp0(d->name, V.drag_name))
+        for (i = 0; i < V.n; ++i)
+            if (V.rows[i].type == VOLUME_ROW_BANDS) {
+                set_band(V.band, volume_band_value(&V.rows[i],
+                                                   root_y - PN.area.y));
+                return;
+            }
+    V.band = -1;
+}
+
+#define DCLICK_NEAR 8      /* pixels, as for the windows (mouse.c) */
+
+static void press_band(const ObInputEvent *e, const VolumeRow *r)
+{
+    const gint band = volume_band_at(e->root_x - PN.area.x);
+    const gint y = e->root_y - PN.area.y;
+    const gint64 now = g_get_monotonic_time();
+    const gboolean twice = band == V.clicked &&
+        ABS(e->root_y - V.clicked_y) < DCLICK_NEAR &&
+        now - V.clicked_at < config_mouse_dclicktime * (gint64)1000;
+
+    /* not on what is written over and under it */
+    if (band < 0 || y < volume_band_y(r, EQ_MAX) - 6 ||
+        y > volume_band_y(r, -EQ_MAX) + 6) return;
+    V.clicked = twice ? -1 : band;
+    V.clicked_y = e->root_y;
+    V.clicked_at = now;
+    if (twice) {
+        set_band(band, 0);
+        return;
+    }
+    V.band = band;
+    hold_output();
+    slide_band(e->root_y);
+    panel_paint();
+}
+
 static void volume_wheel(const ObInputEvent *e, gint row, gint dir)
 {
-    if (row >= 0 && V.rows[row].type <= VOLUME_ROW_DEVICE)
+    if (row >= 0 && V.rows[row].type == VOLUME_ROW_BANDS) {
+        const gint band = volume_band_at(e->root_x - PN.area.x);
+        if (band >= 0) set_band(band, equalizer_gains()[band] + dir);
+    } else if (row >= 0 && V.rows[row].type <= VOLUME_ROW_DEVICE)
         step_volume(V.rows[row].kind, 5 * dir);
     else if (e->over == (guintptr)S.win && hit(e->x, e->y) == HIT_VOL)
         step_volume(OB_AUDIO_OUTPUT, 5 * dir);
@@ -4229,11 +4374,26 @@ static void volume_press(const ObInputEvent *e, gint row)
     } else if (r->type == VOLUME_ROW_SETTINGS) {
         panel_close();
         launch("lumen-settings sound");
+    } else if (r->type == VOLUME_ROW_EQ) {
+        equalizer_set_on(!equalizer_on());
+        volume_panel_update();
+    } else if (r->type == VOLUME_ROW_PRESETS) {
+        const gint preset = volume_preset_at(e->root_x - PN.area.x);
+        if (preset >= 0) equalizer_set_gains(eq_presets[preset].gains);
+        panel_paint();
+    } else if (r->type == VOLUME_ROW_BANDS) {
+        press_band(e, r);
     }
 }
 
 static gboolean volume_motion(const ObInputEvent *e)
 {
+    if (V.band >= 0) {
+        /* a drag is not the first half of a double click */
+        if (ABS(e->root_y - V.clicked_y) >= DCLICK_NEAR) V.clicked = -1;
+        slide_band(e->root_y);
+        return TRUE;
+    }
     if (V.drag < 0) return FALSE;
     slide_volume(e->root_x);
     return TRUE;
@@ -4241,8 +4401,8 @@ static gboolean volume_motion(const ObInputEvent *e)
 
 static void volume_release(const ObInputEvent *e)
 {
-    if (V.drag < 0) return;
-    V.drag = -1;
+    if (V.drag < 0 && V.band < 0) return;
+    V.drag = V.band = -1;
     panel_paint();
 }
 
@@ -4250,7 +4410,7 @@ static void volume_closed(void)
 {
     g_free(V.drag_name);
     V.drag_name = NULL;
-    V.drag = -1;
+    V.drag = V.band = V.clicked = -1;
 }
 
 static const PanelKind volume_panel = {
@@ -6109,6 +6269,7 @@ void shelf_startup(gboolean reconfig)
     if (!config_shelf_enabled) {
         tray_shutdown();
         notify_shutdown();
+        equalizer_shutdown();
         bluetooth_shutdown();
         network_shutdown();
         alarms_shutdown();

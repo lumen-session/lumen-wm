@@ -351,6 +351,8 @@ executable('lumen-wm',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
   'openbox/volume-panel.c',
+  'openbox/equalizer.c',
+  'openbox/equalizer-curve.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
   'openbox/alarms.c',
@@ -440,6 +442,14 @@ executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
            c_args: ['-DQUESTION_SECS=3', '-DRECONNECT_SECS=1'],  # for its tests
            dependencies: gio)
 
+if use_audio
+  executable('eq-client', 'tests/shelf/eq-client.c', 'openbox/audio.c',
+             'openbox/equalizer.c', 'openbox/equalizer-curve.c',
+             include_directories: include_directories('.', 'openbox'),
+             c_args: ['-DUSE_AUDIO'],
+             dependencies: [glib, libm] + pulse)
+endif
+
 executable('alarms-client', 'tests/shelf/alarms-client.c', 'openbox/alarms.c',
            'openbox/calendar-panel.c',
            include_directories: include_directories('.', 'openbox'),
@@ -478,6 +488,11 @@ test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
+
+test('equalizer-curve', executable('equalizer-curve',
+  'tests/shelf/equalizer-curve.c', 'openbox/equalizer-curve.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib, libm]))
 
 test('bluetooth-panel', executable('bluetooth-panel',
   'tests/shelf/bluetooth-panel.c', 'openbox/bluetooth-panel.c',

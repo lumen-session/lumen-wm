@@ -22,6 +22,8 @@ t tests/shelf/monitors.sh "$PREFIX"
 t tests/shelf/kitty.sh "$PREFIX"
 t tests/shelf/status.sh "$PREFIX"
 t tests/shelf/volume.sh "$PREFIX"
+t tests/shelf/equalizer-client.sh
+t tests/shelf/equalizer.sh "$PREFIX"
 t tests/shelf/bluetooth-client.sh "$PREFIX"
 t tests/shelf/bluetooth.sh "$PREFIX"
 t tests/shelf/network-client.sh "$PREFIX"
