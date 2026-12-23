@@ -42,6 +42,9 @@
 #define KEY_DIST 8
 #define SYNC_TIMEOUTS 4
 
+/* how far a maximized window is dragged before it is its own size */
+#define UNMAXIMIZE_DIST 8
+
 gboolean moveresize_in_progress = FALSE;
 ObClient *moveresize_client = NULL;
 
@@ -879,6 +882,28 @@ static void resize_with_keys(guint32 sym, guint state)
 
 }
 
+/* Dragged, a maximized window is its own size again, with the pointer as far
+   along it as it was. Only cancelling maximizes it back. */
+static void unmaximize_to_move(void)
+{
+    ObClient *c = moveresize_client;
+    Rect own = c->pre_max_area;
+
+    was_max_horz = was_max_vert = TRUE;
+    pre_max_area = own;
+
+    /* maximized from a zone, that is not its own size either */
+    if (own.width == c->snapped_to.width && own.height == c->snapped_to.height)
+        own = c->snapped_from;
+    move_cx = start_x - (start_x - start_cx) * own.width / start_cw;
+    cur_w = own.width;
+    cur_h = own.height;
+
+    /* straight to where it is dragged, and not first to where it was */
+    RECT_SET(c->pre_max_area, move_cx, start_cy, cur_w, cur_h);
+    client_maximize(c, FALSE, 0);
+}
+
 gboolean moveresize_event(const ObInputEvent *e)
 {
     gboolean used = FALSE;
@@ -913,6 +938,16 @@ gboolean moveresize_event(const ObInputEvent *e)
         }
     } else if (e->type == OB_INPUT_MOTION) {
         if (moving) {
+            const ObClient *c = moveresize_client;
+            const gint far = MAX(config_mouse_threshold, UNMAXIMIZE_DIST);
+
+            /* not for a click with a hand that shakes: a drag may start with
+               one pixel, or, in programs with their own title bar, with none */
+            if (corner == OB_MOVERESIZE_MOVE && !c->fullscreen &&
+                c->max_horz && c->max_vert &&
+                (ABS(e->root_x - start_x) >= far ||
+                 ABS(e->root_y - start_y) >= far))
+                unmaximize_to_move();
             cur_x = move_cx + e->root_x - start_x;
             cur_y = start_cy + e->root_y - start_y;
             do_move(FALSE, 0);
