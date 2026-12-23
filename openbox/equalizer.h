@@ -39,5 +39,6 @@ void equalizer_set(const EqSettings *settings);
 /* While it is TRUE what is heard is the sound without the equalizer, about as
    loud. It is of now, not of the output. */
 void equalizer_compare(gboolean compare);
+gboolean equalizer_comparing(void);
 
 #endif

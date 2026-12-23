@@ -193,7 +193,7 @@ static void test_texts(void)
     p = eq_props(&s, FALSE, TRUE);
     dry = eq_props(&s, TRUE, TRUE);
     c = eq_config(&s, "a \"b\\c", FALSE, TRUE);
-    plain = eq_config(&s, "a", FALSE, FALSE);
+    plain = eq_config(&s, NULL, FALSE, FALSE);
     setlocale(LC_ALL, "C");
     has(p, "\"b1L:Gain\" 1.0");
     has(p, "\"b1R:Gain\" 1.0");
@@ -217,6 +217,7 @@ static void test_texts(void)
     has(c, "label = sqrt");
     /* what an older PipeWire does not have */
     hasnt(plain, "sqrt");
+    hasnt(plain, "smart.target");
     hasnt(plain, "label = max");
     has(plain, "\"mixL:Out\" \"mixR:Out\"");
     g_assert_null(strchr(c, ','));

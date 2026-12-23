@@ -23,6 +23,7 @@ typedef struct {
     gint      volume;    /* per cent; over 100 when a program amplifies it */
     gboolean  muted;
     gint      channels;
+    gboolean  filter;    /* it is one itself, that plays on another */
 } ObAudioDevice;
 
 /* Connect, and again whenever the server goes. changed is called after

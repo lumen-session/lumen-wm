@@ -41,6 +41,7 @@ static struct {
     void   (*watch)(GPid pid);
     gchar   *output;            /* whose these are, or NULL */
     gboolean able;              /* it can have a filter */
+    gboolean filter_too;        /* it is one of another's */
     gboolean on;
     EqSettings now;
     gboolean compare;
@@ -259,7 +260,8 @@ static void start(void)
     gchar *name = g_build_filename(g_get_user_runtime_dir(),
                                    "lumen-equalizer.conf", NULL);
     gchar *argv[] = { "pipewire", "-c", name, NULL };
-    gchar *text = eq_config(&E.now, E.output, E.compare, !E.plain);
+    gchar *text = eq_config(&E.now, E.filter_too ? NULL : E.output,
+                            E.compare, !E.plain);
     GError *err = NULL;
 
     E.started = g_get_monotonic_time();
@@ -375,6 +377,8 @@ void equalizer_follow(void)
         /* and what stands for no sound device goes when there is a filter */
         E.able = d && d->channels <= 2 && strcmp(d->name, "auto_null") &&
             audio_pipewire() && installed();
+        /* WirePlumber takes none of those as a target */
+        E.filter_too = d && d->filter;
         load();
     }
     update();
@@ -442,6 +446,11 @@ void equalizer_compare(gboolean compare)
     update();
 }
 
+gboolean equalizer_comparing(void)
+{
+    return E.compare;
+}
+
 void equalizer_set_gain(guint band, gint db)
 {
     gint gains[EQ_BANDS];
@@ -460,13 +469,15 @@ void equalizer_startup(void (*failed)(void), void (*watch)(GPid pid))
 
 void equalizer_shutdown(void)
 {
-    const GPid was = E.filter;
+    const GPid was = E.filter, tool = E.tool;
     gint i;
 
     save_now();
     stop();
     /* a restart in place keeps its children: none is to be left unreaped */
     for (i = 0; was && i < 40 && waitpid(was, NULL, WNOHANG) == 0; ++i)
+        g_usleep(5000);
+    for (i = 0; tool && i < 40 && waitpid(tool, NULL, WNOHANG) == 0; ++i)
         g_usleep(5000);
     E.tool = 0;
     g_free(E.output);

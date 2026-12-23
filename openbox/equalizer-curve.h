@@ -64,7 +64,8 @@ gdouble      eq_lowered(const EqSettings *s, gboolean limiter);
 
 /* The configuration of a "pipewire -c" that is the filter of an output, by its
    name in the sound server, and what "pw-cli set-param" gives its node to
-   change it. compare: the sound as it comes in, about as loud. */
+   change it. No output: the default one, but not for the programs that were
+   given it by name. compare: the sound as it comes in, about as loud. */
 gchar       *eq_config(const EqSettings *s, const gchar *output,
                        gboolean compare, gboolean limiter);
 gchar       *eq_props(const EqSettings *s, gboolean compare, gboolean limiter);

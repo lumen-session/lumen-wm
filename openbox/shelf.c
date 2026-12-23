@@ -4062,7 +4062,6 @@ static struct {
     gint       clicked_y;
     gint64     clicked_at;
     gboolean   settings;   /* there is a program for them */
-    gboolean   compare;    /* its button is held */
     guint      graph_id;   /* while the graph is there */
     gint64     graph_at;
 } V = { .drag = -1, .band = -1, .clicked = -1 };
@@ -4120,7 +4119,7 @@ static void equalizer_effects(cairo_t *cr, const VolumeRow *r,
             break;
         case VOLUME_EFFECT_COMPARE:
             name = _("Compare");
-            on = V.compare;
+            on = equalizer_comparing();
             break;
         case VOLUME_EFFECTS:
             break;
@@ -4165,7 +4164,7 @@ static void equalizer_graph(cairo_t *cr, const VolumeRow *r, const Material *m)
     cairo_fill(cr);
     cairo_new_path(cr);
     for (i = 0; i <= w / 2; ++i) {
-        const gdouble db = V.compare ? 0 :
+        const gdouble db = equalizer_comparing() ? 0 :
             eq_response(s, spectrum_hz(2.0 * i / band)) - lowered;
         cairo_line_to(cr, x + 2 * i, middle - h / 2 *
                       CLAMP(db / GRAPH_DB, -1.1, 1.1));
@@ -4356,13 +4355,15 @@ static void volume_opening(void)
 static gboolean graph_tick(gpointer data)
 {
     const gint64 now = g_get_monotonic_time();
+    const gboolean same = equalizer_comparing();
     EqSettings none;
 
     (void)data;
     eq_defaults(&none);
     /* compared, what goes out is what comes in */
-    if (spectrum_update(V.compare ? &none : equalizer_settings(), V.compare ?
-                        0 : equalizer_lowered(), (now - V.graph_at) / 1e6))
+    if (spectrum_update(same ? &none : equalizer_settings(),
+                        same ? 0 : equalizer_lowered(),
+                        (now - V.graph_at) / 1e6))
         panel_paint();
     V.graph_at = now;
     return TRUE;
@@ -4512,7 +4513,6 @@ static void press_effect(VolumeEffect effect)
     EqSettings s = *equalizer_settings();
 
     if (effect == VOLUME_EFFECT_COMPARE) {
-        V.compare = TRUE;
         equalizer_compare(TRUE);
     } else {
         if (effect == VOLUME_EFFECT_HIGH) s.high = !s.high;
@@ -4522,13 +4522,6 @@ static void press_effect(VolumeEffect effect)
         equalizer_set(&s);
     }
     panel_paint();
-}
-
-static void compare_end(void)
-{
-    if (!V.compare) return;
-    V.compare = FALSE;
-    equalizer_compare(FALSE);
 }
 
 static void volume_wheel(const ObInputEvent *e, gint row, gint dir)
@@ -4595,9 +4588,9 @@ static gboolean volume_motion(const ObInputEvent *e)
 
 static void volume_release(const ObInputEvent *e)
 {
-    if (V.drag < 0 && V.band < 0 && !V.compare) return;
+    if (V.drag < 0 && V.band < 0 && !equalizer_comparing()) return;
     V.drag = V.band = -1;
-    compare_end();
+    equalizer_compare(FALSE);
     panel_paint();
 }
 
@@ -4606,7 +4599,7 @@ static void volume_closed(void)
     g_free(V.drag_name);
     V.drag_name = NULL;
     V.drag = V.band = V.clicked = -1;
-    compare_end();
+    equalizer_compare(FALSE);
     graph_show(FALSE);
 }
 

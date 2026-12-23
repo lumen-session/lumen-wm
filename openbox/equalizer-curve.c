@@ -566,15 +566,21 @@ gchar *eq_config(const EqSettings *settings, const gchar *output,
                     "      node.name = " EQ_NODE "\n"
                     "      media.class = Audio/Sink\n"
                     "      filter.smart = true\n"
-                    "      filter.smart.name = " EQ_NODE "\n"
-                    "      filter.smart.target = { node.name = ");
-    append_quoted(s, output);
-    g_string_append(s, " }\n"
-                    "      priority.session = 0\n"
+                    "      filter.smart.name = " EQ_NODE "\n");
+    if (output) {
+        g_string_append(s, "      filter.smart.target = { node.name = ");
+        append_quoted(s, output);
+        g_string_append(s, " }\n");
+    }
+    g_string_append(s, "      priority.session = 0\n"
                     "    }\n"
                     "    playback.props = {\n"
                     "      node.name = " EQ_NODE "_out\n"
                     "      node.passive = true\n"
+                    /* it plays on its output, whatever is moved */
+                    "      node.dont-move = true\n"
+                    "      state.restore-target = false\n"
+                    "      state.restore-props = false\n"
                     "    }\n"
                     "  } }\n"
                     "]\n");

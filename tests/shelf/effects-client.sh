@@ -72,7 +72,18 @@ graph 7; [ "$before" -lt 20 ]; ok $? "only where it is ($before $after)"
 pactl set-default-sink B; until_ silent; ok $? "without a filter it stops"
 pactl set-default-sink A; until_ filter_is 1; until_ listening && until_ shows 3 50 30 50; ok $? "and starts with the next ($before $after)"
 tell listen 0; until_ silent; ok $? "and it is let go"
+for b in 1 2 3; do printf 'listen 1\nlisten 0\n' >&3; done; sleep 0.8; silent; ok $? "also before it was all there"
 tell gain 3 0
+
+# ---- where the filter plays
+play 60 0.2; tell gain 0 -12; until_ near A 50
+own() { pactl list short sink-inputs | awk '$3 == "-" { print $1; exit }'; }
+pactl move-sink-input "$(own)" B 2>/dev/null; sleep 0.5; near A 50; ok $? "its sound can't be sent elsewhere ($(level A))"
+tell off; until_ filter_is 0; tell on; until_ filter_is 1; until_ near A 50; ok $? "nor is that remembered ($(level A))"
+pw-loopback --capture-props='{ media.class = Audio/Sink node.name = V }' --playback-props='{ node.name = V_out target.object = B }' >/dev/null 2>&1 3>&- & LOOP=$!
+until_ pactl set-default-sink V 2>/dev/null; until_ says "V can off"; tell on; tell gain 0 -12
+until_ filter_is 1; until_ near B 50; ok $? "an output that is a filter itself has its equalizer too ($(level B))"
+pactl set-default-sink A; kill $LOOP; until_ says "A can on"; until_ filter_is 1; tell gain 0 0
 
 # ---- kept
 tell high 1 120; tell low 0 5000; tell space 3; sleep 0.7

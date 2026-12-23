@@ -66,6 +66,20 @@ pw-play --target B "$WORK/tone.wav" >/dev/null 2>&1 3>&- & TONE=$!
 sleep 0.6; stays B; ok $? "one that asks for an output itself gets it"
 stop
 
+# what is in a filter was put there on purpose
+pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=V media.class=Audio/Sink audio.position=[FL FR] node.virtual=true object.linger=true }' >/dev/null
+play 60 0.2; pin V; tell choose 1; sleep 0.5; stays V; ok $? "one that plays in a filter stays in it"
+stop; tell choose 0; sleep 0.3; play 60 0.2; stays V; ok $? "also one that is remembered there"
+tell choose 0; pactl move-sink-input "$(stream 1)" A; until_ on A
+
+# a server that takes too long, or never does it: nothing is moved later on
+read -r _ WP _ <<<"$PW"
+pin C; kill -STOP "$WP"; tell choose 1; sleep 3.6; kill -CONT "$WP"; sleep 0.5
+stays C; ok $? "a choice that is not done in time moves nothing later"
+pactl set-default-sink A; stays C; ok $? "nor when another is chosen elsewhere"
+tell choose 0; until_ on A; ok $? "and the next choice does"
+stop
+
 # the equalizer's own sound is not a program's
 play 60 0.2; tell choose 0; tell on; tell gain 0 -12; until_ filter_is 1; until_ near A 50
 tell choose 0; sleep 0.8; near A 50; ok $? "with the equalizer it is still heard through it ($(level A))"

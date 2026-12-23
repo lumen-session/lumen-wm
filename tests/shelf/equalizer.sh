@@ -66,7 +66,8 @@ band() { echo $((PX + 10 + 35 * $1 + 17)); }
 db() { echo $((PY + TRACK + 4 * (12 - $1))); }
 
 GX=579 GY=856
-click $GX $GY; until_ panel; ok $? "the panel opens"
+opens() { panel || { click $GX $GY; until_ panel; }; }
+opens || opens; ok $? "the panel opens"
 short=$PH; shot off
 ! [ -e "$INI" ] && filter_is 0; ok $? "with the equalizer off"
 click $((PX + 260)) $((PY + SWITCH))
