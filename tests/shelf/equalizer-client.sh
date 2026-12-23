@@ -41,14 +41,14 @@ play 60 0.2; near A 200 && filter_is 0; ok $? "and there is no filter"
 tell on; until_ filter_is 1; ok $? "on, there is"
 sleep 0.5; near A 200; ok $? "flat, it changes nothing"
 tell gain 0 -12; until_ near A 50; ok $? "60 Hz lowered by 12 dB is a quarter ($(level A))"
-tell gain 0 12; until_ near A 200; ok $? "raised by 12, the whole is lowered as much ($(level A))"
-tell gain 0 0; tell gain 5 12; until_ near A 50; ok $? "and so is what was not raised ($(level A))"
+tell gain 0 12; until_ near A 567; ok $? "raised by 12, it is louder, and the whole only 3 dB lower ($(level A))"
+tell gain 0 0; tell gain 5 12; until_ near A 111; ok $? "what is not raised is lowered by 5 dB at most ($(level A))"
 says "A can on 0 0 0 0 0 12 0 0 of A B C"; ok $? "the outputs are the same, without the filter"
 [ "$(pactl get-default-sink)" = A ]; ok $? "and so is the default one"
 for i in 11 10 9 8 7 6 5 4 3 2 1 0 -1 -2 -3 -4 -5 -6; do tell gain 0 $i; done; tell gain 5 0
 until_ near A 100; ok $? "of many changes in a row the last one stays ($(level A))"
 for b in 0 1 2 3 4 5 6 7; do tell gain $b 12; done
-play 5000 0.99; sleep 0.3; l=$(level A); [ "$l" -gt 900 ] && [ "$l" -le 1000 ]; ok $? "everything raised, the loudest does not clip ($l)"
+play 5000 0.99; sleep 0.3; l=$(level A); [ "$l" -gt 900 ] && [ "$l" -le 985 ]; ok $? "everything raised, the loudest does not clip ($l)"
 
 # ---- each output has its own
 play 60 0.2; tell preset 0; tell gain 0 -12; until_ near A 50

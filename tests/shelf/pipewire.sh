@@ -59,15 +59,17 @@ pw_stop() { kill $PW 2>/dev/null; wait $PW 2>/dev/null; rm -f "$WORK"/run/pipewi
 
 filters() { pactl list short sinks | awk '$2 == "lumen_eq"' | wc -l; }
 filter_is() { [ "$(filters)" = "$1" ]; }
-# play HZ LEVEL: a tone, until it is stopped
+# play HZ LEVEL [left]: a tone, on both sides or one, until it is stopped
 play() {
     stop
-    python3 - "$1" "$2" "$WORK/tone.wav" <<'X'
+    python3 - "$1" "$2" "$WORK/tone.wav" "${3:-}" <<'X'
 import math, struct, sys, wave
 hz, level = float(sys.argv[1]), float(sys.argv[2])
 with wave.open(sys.argv[3], "wb") as w:
     w.setparams((2, 2, 48000, 0, "NONE", ""))
-    one = b"".join(struct.pack("<hh", *[round(32767 * level * math.sin(2 * math.pi * hz * i / 48000))] * 2)
+    right = 0 if sys.argv[4] == "left" else 1
+    one = b"".join(struct.pack("<hh", *[round(32767 * level * side * math.sin(2 * math.pi * hz * i / 48000))
+                                        for side in (1, right)])
                    for i in range(4800))    # whole periods of multiples of 10 Hz
     w.writeframes(one * 600)
 X

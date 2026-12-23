@@ -31,9 +31,9 @@ until_() {
     return 1
 }
 INI=$XDG_DATA_HOME/lumen/equalizer.ini
-# saved OUTPUT ON GAINS: what the file has of an output
+# saved OUTPUT ON GAINS: what the file has of an output, but for its effects
 saved() {
-    [ "$(sed -n "/^\[$1\]/,/^\$/p" "$INI" 2>/dev/null | grep -v '^\[' | paste -sd' ' | sed 's/ *$//')" = "on=$2 gains=$3;" ]
+    [ "$(sed -n "/^\[$1\]/,/^\$/p" "$INI" 2>/dev/null | grep '^on=\|^gains=' | paste -sd' ' | sed 's/ *$//')" = "on=$2 gains=$3;" ]
 }
 mkdir -p "$WORK/bin"
 printf '#!/bin/sh\n' >"$WORK/bin/lumen-settings"; chmod +x "$WORK/bin/lumen-settings"; PATH=$WORK/bin:$PATH
@@ -42,7 +42,7 @@ sed "0,/<enabled>no</s//<enabled>yes</
      s|</shelf>|<lan>no</lan><battery>no</battery><tray>no</tray><network><list>true</list></network></shelf>|" \
     "$ROOT/data/rc.xml" >"$WORK/rc.xml"
 pw_start
-Xvfb "$DISPLAY" -screen 0 1000x700x24 -nolisten tcp >/dev/null 2>&1 &
+Xvfb "$DISPLAY" -screen 0 1000x900x24 -nolisten tcp >/dev/null 2>&1 &
 until_ xdotool getdisplaygeometry >/dev/null 2>&1
 "$LUMEN" --sm-disable --config-file "$WORK/rc.xml" >"$WORK/wm.log" 2>&1 & WM=$!
 sleep 2
@@ -61,11 +61,11 @@ low() { panel && [ "$PH" -lt "$1" ]; }
 at() { xdotool mousemove "$1" "$2"; sleep 0.05; }
 click() { at "$1" "$2"; xdotool click "${3:-1}"; sleep 0.1; }
 # with three outputs (openbox/volume-panel.c)
-SWITCH=190 PRESETS=222 TRACK=265      # of the panel's height; the track's top, 4 px a dB
+SWITCH=190 PRESETS=314 TRACK=357 EFFECTS=489      # of the panel's height; the track's top, 4 px a dB
 band() { echo $((PX + 10 + 35 * $1 + 17)); }
 db() { echo $((PY + TRACK + 4 * (12 - $1))); }
 
-GX=579 GY=656
+GX=579 GY=856
 click $GX $GY; until_ panel; ok $? "the panel opens"
 short=$PH; shot off
 ! [ -e "$INI" ] && filter_is 0; ok $? "with the equalizer off"
@@ -89,7 +89,7 @@ until_ saved A true "0;0;0;2;9;1;0;-5"; ok $? "two clicks at two heights are not
 sleep 0.6; at "$(band 4)" "$(db 9)"; xdotool mousedown 1; at "$(band 4)" "$(db 6)"; at "$(band 4)" "$(db 9)"; xdotool mouseup 1
 xdotool mousedown 1; at "$(band 4)" "$(db 1)"; xdotool mouseup 1
 until_ saved A true "0;0;0;2;1;1;0;-5"; ok $? "a drag can be taken up again at once"
-at "$(band 2)" "$(db 0)"; xdotool mousedown 1; at "$(band 2)" $((PY - 200)); at "$(band 2)" $((PY + 690)); xdotool mouseup 1
+at "$(band 2)" "$(db 0)"; xdotool mousedown 1; at "$(band 2)" $((PY - 200)); at "$(band 2)" $((PY + 840)); xdotool mouseup 1
 until_ saved A true "0;0;-12;2;1;1;0;-5"; ok $? "it stops at the ends"
 panel; ok $? "and the panel stays"
 click $((PX + 115)) $((PY + PRESETS)); until_ saved A true "6;5;3;1;0;0;0;0"; ok $? "a preset sets them all"
@@ -97,9 +97,29 @@ at $((PX + 150)) $((PY + 20)); sleep 0.2; shot bass
 [ "$(pactl get-sink-volume A | grep -o '[0-9]*%' | head -1)" = 100% ]; ok $? "the volume was left alone"
 
 # heard
-play 60 0.2; near A 200; ok $? "what is raised the most sounds as loud as before ($(level A))"
-play 5000 0.2; l=$(level A); [ "$l" -lt 110 ]; ok $? "and the rest is lower ($l)"
+play 60 0.2; l=$(level A); [ "$l" -gt 300 ]; ok $? "what is raised is louder ($l)"
+play 5000 0.2; l=$(level A); [ "$l" -gt 140 ] && [ "$l" -lt 190 ]; ok $? "and the rest only a little lower ($l)"
 stop
+
+# the effects
+effect() { echo $((PX + 10 + 93 * ($1 % 3) + 46)) $((PY + EFFECTS + 32 * ($1 / 3))); }
+key() { [ "$(sed -n "/^\[A\]/,/^\$/s/^$1=//p" "$INI")" = "$2" ]; }
+listening() { pactl list short source-outputs | awk '$3 != "-"' | grep -q .; }
+silent() { ! listening; }
+panel; listening; ok $? "the graph listens while the panel is open"
+click $(effect 0); until_ key highpass true; ok $? "a button turns the high pass on"
+at $(effect 0); xdotool click 4 click 4; until_ key highpass-hz 120; ok $? "the wheel over it moves where it starts"
+click $(effect 1); until_ key lowpass true; ok $? "so does the low pass's"
+click $(effect 2); until_ key space wide; ok $? "wider"
+play 1000 0.1; sleep 0.3; at $((PX + 150)) $((PY + 20)); sleep 0.3; shot effects
+click $(effect 4); until_ key space headphones; ok $? "headphones instead: one at a time"
+click $(effect 4); until_ key space ""; ok $? "and none"
+click $(effect 0); click $(effect 1); until_ key lowpass ""; key highpass "" && key highpass-hz 120; ok $? "off, where it starts is kept"
+play 60 0.2; was=$(level A); at $(effect 5); xdotool mousedown 1; sleep 0.5; l=$(level A); shot compare; xdotool mouseup 1
+[ "$l" -le "$was" ] && near A "$was"; ok $? "the comparison lasts while it is held ($was $l $(level A))"
+xdotool mousemove $(effect 5) mousedown 1; sleep 0.3; xdotool key Escape; until_ closed; ok $? "closed while it is held"
+xdotool mouseup 1; sleep 0.4; near A "$was" && silent; ok $? "the equalizer is back, and nobody listens ($(level A))"
+stop; click $GX $GY; until_ panel
 
 # held while its output changes
 at "$(band 6)" "$(db 0)"; xdotool mousedown 1; sleep 0.1

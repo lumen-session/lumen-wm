@@ -16,6 +16,8 @@
 #define VOLUME_SLIDER_X   (VOLUME_PANEL_PAD + 40)   /* where the track starts */
 #define VOLUME_SLIDER_W   178
 #define VOLUME_PRESET_W   70
+#define VOLUME_EFFECT_W   93
+#define VOLUME_EFFECT_ROW 3
 #define VOLUME_ROWS_MAX   64
 #define VOLUME_ZOOM_US    300000
 
@@ -27,8 +29,10 @@ typedef enum {
     VOLUME_ROW_RULE,
     VOLUME_ROW_SETTINGS,
     VOLUME_ROW_EQ,        /* the equalizer's name and its switch, */
+    VOLUME_ROW_GRAPH,     /* its graph, */
     VOLUME_ROW_PRESETS,   /* its presets side by side, */
-    VOLUME_ROW_BANDS      /* and its bands */
+    VOLUME_ROW_BANDS,     /* its bands, */
+    VOLUME_ROW_EFFECTS    /* and its effects, in two rows: n */
 } VolumeRowType;
 
 typedef enum {
@@ -36,6 +40,17 @@ typedef enum {
     VOLUME_EQ_OFF,
     VOLUME_EQ_ON
 } VolumeEq;
+
+/* As they are in their rows, three in each */
+typedef enum {
+    VOLUME_EFFECT_HIGH,
+    VOLUME_EFFECT_LOW,
+    VOLUME_EFFECT_WIDE,
+    VOLUME_EFFECT_MONO,
+    VOLUME_EFFECT_PHONES,
+    VOLUME_EFFECT_COMPARE,
+    VOLUME_EFFECTS
+} VolumeEffect;
 
 typedef struct {
     VolumeRowType type;
@@ -53,7 +68,8 @@ gboolean volume_zoom(gint64 elapsed, gint dir, gdouble *scale, gdouble *alpha);
 
 /* The panel's rows, from the top, for the devices of each kind (chosen: the
    default one, or -1), no taller than max_h: then some devices are left out,
-   never the chosen one, and the equalizer's bands when not even those fit.
+   never the chosen one, and of the equalizer its graph, then its effects and
+   then its bands when not even those fit.
    rows has room for VOLUME_ROWS_MAX. */
 gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
                  VolumeEq eq, gboolean settings, gint max_h, gint *height);
@@ -72,5 +88,8 @@ gint volume_band_x(gint band);
 gint volume_band_value(const VolumeRow *row, gint y);
 gint volume_band_y(const VolumeRow *row, gint db);
 gint volume_preset_at(gint x);
+/* The effect at x in one of their rows, or -1; and where one is */
+gint volume_effect_at(const VolumeRow *row, gint x);
+gint volume_effect_x(VolumeEffect effect);
 
 #endif

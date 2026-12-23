@@ -353,6 +353,7 @@ executable('lumen-wm',
   'openbox/volume-panel.c',
   'openbox/equalizer.c',
   'openbox/equalizer-curve.c',
+  'openbox/equalizer-spectrum.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
   'openbox/alarms.c',
@@ -446,6 +447,7 @@ if use_audio
   executable('eq-client', 'tests/shelf/eq-client.c', 'openbox/audio.c',
              'openbox/panel-common.c',
              'openbox/equalizer.c', 'openbox/equalizer-curve.c',
+             'openbox/equalizer-spectrum.c',
              include_directories: include_directories('.', 'openbox'),
              c_args: ['-DUSE_AUDIO'],
              dependencies: [glib, libm] + pulse)
@@ -492,6 +494,12 @@ test('volume-panel', executable('volume-panel',
 
 test('equalizer-curve', executable('equalizer-curve',
   'tests/shelf/equalizer-curve.c', 'openbox/equalizer-curve.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib, libm]))
+
+test('equalizer-spectrum', executable('equalizer-spectrum',
+  'tests/shelf/equalizer-spectrum.c', 'openbox/equalizer-spectrum.c',
+  'openbox/equalizer-curve.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib, libm]))
 

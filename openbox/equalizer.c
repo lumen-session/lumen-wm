@@ -42,7 +42,8 @@ static struct {
     gchar   *output;            /* whose these are, or NULL */
     gboolean able;              /* it can have a filter */
     gboolean on;
-    gint     gains[EQ_BANDS];
+    EqSettings now;
+    gboolean compare;
     guint    save_id;
 
     GPid     filter;            /* or 0 */
@@ -52,7 +53,9 @@ static struct {
     gboolean gave_up;           /* until it is turned on again */
     guint    retry_id, tries;
     GPid     tool;              /* tells the filter its levels, or 0 */
-    gint     told[EQ_BANDS];    /* what the filter has */
+    EqSettings told;            /* what the filter has */
+    gboolean told_compare;
+    gboolean plain;             /* PipeWire did not take the limiter */
 } E;
 
 static void update(void);
@@ -83,6 +86,49 @@ static GKeyFile *read_file(const gchar *name)
     return f;
 }
 
+static const gchar *const spaces[EQ_SPACES] = {
+    "none", "wide", "mono", "headphones"
+};
+
+/* What is not written, or makes no sense, is the default */
+static void load_effects(GKeyFile *f, const gchar *group, EqSettings *s)
+{
+    gchar *space = g_key_file_get_string(f, group, "space", NULL);
+    gint i;
+
+    s->high = g_key_file_get_boolean(f, group, "highpass", NULL);
+    s->low = g_key_file_get_boolean(f, group, "lowpass", NULL);
+    i = g_key_file_get_integer(f, group, "highpass-hz", NULL);
+    if (i > 0) s->high_hz = CLAMP(i, eq_pass_step(TRUE, 0, 1),
+                                  eq_pass_step(TRUE, G_MAXINT, -1));
+    i = g_key_file_get_integer(f, group, "lowpass-hz", NULL);
+    if (i > 0) s->low_hz = CLAMP(i, eq_pass_step(FALSE, 0, 1),
+                                 eq_pass_step(FALSE, G_MAXINT, -1));
+    for (i = 0; space && i < EQ_SPACES; ++i)
+        if (!strcmp(space, spaces[i])) s->space = i;
+    g_free(space);
+}
+
+/* Only what is not the default */
+static void save_effects(GKeyFile *f, const gchar *group, const EqSettings *s)
+{
+    EqSettings d;
+
+    eq_defaults(&d);
+    g_key_file_remove_key(f, group, "highpass", NULL);
+    g_key_file_remove_key(f, group, "lowpass", NULL);
+    g_key_file_remove_key(f, group, "highpass-hz", NULL);
+    g_key_file_remove_key(f, group, "lowpass-hz", NULL);
+    g_key_file_remove_key(f, group, "space", NULL);
+    if (s->high) g_key_file_set_boolean(f, group, "highpass", TRUE);
+    if (s->low) g_key_file_set_boolean(f, group, "lowpass", TRUE);
+    if (s->high_hz != d.high_hz)
+        g_key_file_set_integer(f, group, "highpass-hz", s->high_hz);
+    if (s->low_hz != d.low_hz)
+        g_key_file_set_integer(f, group, "lowpass-hz", s->low_hz);
+    if (s->space) g_key_file_set_string(f, group, "space", spaces[s->space]);
+}
+
 static void load(void)
 {
     gchar *name, *group;
@@ -91,15 +137,17 @@ static void load(void)
     gsize n = 0, i;
 
     E.on = FALSE;
-    memset(E.gains, 0, sizeof E.gains);
+    eq_defaults(&E.now);
     if (!E.output) return;
     name = file_name();
     group = group_name();
     f = read_file(name);
     gains = g_key_file_get_integer_list(f, group, "gains", &n, NULL);
     if (gains && n == EQ_BANDS) {
-        for (i = 0; i < n; ++i) E.gains[i] = CLAMP(gains[i], -EQ_MAX, EQ_MAX);
+        for (i = 0; i < n; ++i)
+            E.now.gains[i] = CLAMP(gains[i], -EQ_MAX, EQ_MAX);
         E.on = g_key_file_get_boolean(f, group, "on", NULL);
+        load_effects(f, group, &E.now);
     }
     g_free(gains);
     g_key_file_free(f);
@@ -118,7 +166,8 @@ static gboolean save(gpointer data)
     (void)data;
     E.save_id = 0;
     g_key_file_set_boolean(f, group, "on", E.on);
-    g_key_file_set_integer_list(f, group, "gains", E.gains, EQ_BANDS);
+    g_key_file_set_integer_list(f, group, "gains", E.now.gains, EQ_BANDS);
+    save_effects(f, group, &E.now);
     text = g_key_file_to_data(f, NULL, NULL);
     g_mkdir_with_parents(dir, 0700);
     if (!g_file_set_contents(name, text, -1, &err)) {
@@ -188,7 +237,9 @@ static gboolean retry(gpointer data)
 
 static void did_not_last(void)
 {
-    if (++E.tries < TRIES) {
+    /* it may be an older one, without what the limiter is made of */
+    if (++E.tries == TRIES - 1 && !E.plain) E.plain = TRUE;
+    if (E.tries < TRIES) {
         if (!E.retry_id) E.retry_id = g_timeout_add(RETRY_MS, retry, NULL);
         return;
     }
@@ -208,7 +259,7 @@ static void start(void)
     gchar *name = g_build_filename(g_get_user_runtime_dir(),
                                    "lumen-equalizer.conf", NULL);
     gchar *argv[] = { "pipewire", "-c", name, NULL };
-    gchar *text = eq_config(E.gains, E.output);
+    gchar *text = eq_config(&E.now, E.output, E.compare, !E.plain);
     GError *err = NULL;
 
     E.started = g_get_monotonic_time();
@@ -220,8 +271,10 @@ static void start(void)
     if (!g_file_set_contents(name, text, -1, &err)) {
         g_message("Can't start the equalizer: %s", err->message);
         g_error_free(err);
-    } else if (spawn(argv, &E.filter))
-        memcpy(E.told, E.gains, sizeof E.told);
+    } else if (spawn(argv, &E.filter)) {
+        E.told = E.now;
+        E.told_compare = E.compare;
+    }
     g_free(text);
     g_free(name);
     if (!E.filter) did_not_last();
@@ -242,9 +295,11 @@ static void tell(void)
     gchar *argv[] = { "pw-cli", "set-param", EQ_NODE, "Props", NULL, NULL };
 
     if (E.tool || !E.filter || !audio_filter() ||
-        !memcmp(E.told, E.gains, sizeof E.told)) return;
-    argv[4] = eq_props(E.gains);
-    memcpy(E.told, E.gains, sizeof E.told);
+        (!memcmp(&E.told, &E.now, sizeof E.told) &&
+         E.told_compare == E.compare)) return;
+    argv[4] = eq_props(&E.now, E.compare, !E.plain);
+    E.told = E.now;
+    E.told_compare = E.compare;
     spawn(argv, &E.tool);
     g_free(argv[4]);
 }
@@ -312,6 +367,7 @@ void equalizer_follow(void)
     if (g_strcmp0(E.output, d ? d->name : NULL)) {
         save_now();
         stop();     /* it is for that output alone */
+        E.compare = FALSE;
         g_free(E.output);
         E.output = d ? g_strdup(d->name) : NULL;
         if (!E.gave_up) E.tries = 0;
@@ -336,7 +392,17 @@ gboolean equalizer_on(void)
 
 const gint *equalizer_gains(void)
 {
-    return E.gains;
+    return E.now.gains;
+}
+
+const EqSettings *equalizer_settings(void)
+{
+    return &E.now;
+}
+
+gdouble equalizer_lowered(void)
+{
+    return eq_lowered(&E.now, !E.plain);
 }
 
 void equalizer_set_on(gboolean on)
@@ -344,19 +410,35 @@ void equalizer_set_on(gboolean on)
     if (!equalizer_available()) return;
     E.on = on;
     E.tries = E.starts = 0;
-    E.gave_up = FALSE;
+    E.gave_up = E.plain = FALSE;
+    save_later();
+    update();
+}
+
+void equalizer_set(const EqSettings *settings)
+{
+    guint i;
+
+    if (!equalizer_available()) return;
+    E.now = *settings;
+    for (i = 0; i < EQ_BANDS; ++i)
+        E.now.gains[i] = CLAMP(E.now.gains[i], -EQ_MAX, EQ_MAX);
     save_later();
     update();
 }
 
 void equalizer_set_gains(const gint *gains)
 {
-    guint i;
+    EqSettings s = E.now;
 
-    if (!equalizer_available()) return;
-    for (i = 0; i < EQ_BANDS; ++i)
-        E.gains[i] = CLAMP(gains[i], -EQ_MAX, EQ_MAX);
-    save_later();
+    memcpy(s.gains, gains, sizeof s.gains);
+    equalizer_set(&s);
+}
+
+void equalizer_compare(gboolean compare)
+{
+    if (E.compare == !!compare) return;
+    E.compare = !!compare;
     update();
 }
 
@@ -365,7 +447,7 @@ void equalizer_set_gain(guint band, gint db)
     gint gains[EQ_BANDS];
 
     if (band >= EQ_BANDS) return;
-    memcpy(gains, E.gains, sizeof gains);
+    memcpy(gains, E.now.gains, sizeof gains);
     gains[band] = db;
     equalizer_set_gains(gains);
 }

@@ -65,6 +65,8 @@ static struct {
                                     output since it was chosen here, or NULL
                                     when it was not */
     gboolean          to_free;   /* once the server has the new one */
+    void             (*heard)(const gfloat *samples, guint frames);
+    pa_stream        *ear;
 } A;
 
 static void read_devices(ObAudioKind kind);
@@ -78,8 +80,76 @@ static void device_free(gpointer data)
     g_slice_free(Device, d);
 }
 
+/* ---- what is heard before the filter -------------------------------------- */
+
+static void ear_drop(void)
+{
+    pa_stream *s = A.ear;
+
+    if (!s) return;
+    A.ear = NULL;
+    pa_stream_set_state_callback(s, NULL, NULL);
+    pa_stream_set_read_callback(s, NULL, NULL);
+    pa_stream_disconnect(s);
+    pa_stream_unref(s);
+}
+
+static void ear_state(pa_stream *s, void *data)
+{
+    /* the next filter gets another one */
+    if (s == A.ear && !PA_STREAM_IS_GOOD(pa_stream_get_state(s))) ear_drop();
+}
+
+static void ear_read(pa_stream *s, size_t bytes, void *data)
+{
+    const void *samples;
+
+    while (s == A.ear && pa_stream_readable_size(s) > 0) {
+        if (pa_stream_peek(s, &samples, &bytes) < 0 || !bytes) return;
+        /* no samples: a hole */
+        if (samples && A.heard) A.heard(samples, bytes / (2 * sizeof(gfloat)));
+        if (s == A.ear) pa_stream_drop(s);
+    }
+}
+
+/* There is one while there is a filter and somebody listens */
+static void ear_follow(void)
+{
+    static const pa_sample_spec spec = { PA_SAMPLE_FLOAT32NE, 48000, 2 };
+    const pa_buffer_attr attr = {
+        .maxlength = (uint32_t)-1, .tlength = (uint32_t)-1,
+        .prebuf = (uint32_t)-1, .minreq = (uint32_t)-1,
+        .fragsize = 1024 * 2 * sizeof(gfloat)
+    };
+    pa_proplist *props;
+
+    if (!A.heard || !A.filter) { ear_drop(); return; }
+    if (A.ear || !A.ctx || pa_context_get_state(A.ctx) != PA_CONTEXT_READY)
+        return;
+    props = pa_proplist_new();
+    /* it is not to be remembered as a program that records */
+    pa_proplist_sets(props, "state.restore-target", "false");
+    pa_proplist_sets(props, "state.restore-props", "false");
+    A.ear = pa_stream_new_with_proplist(A.ctx, "Equalizer graph", &spec, NULL,
+                                        props);
+    pa_proplist_free(props);
+    if (!A.ear) return;
+    pa_stream_set_state_callback(A.ear, ear_state, NULL);
+    pa_stream_set_read_callback(A.ear, ear_read, NULL);
+    if (pa_stream_connect_record(A.ear, EQ_NODE ".monitor", &attr,
+                                 PA_STREAM_DONT_MOVE |
+                                 PA_STREAM_ADJUST_LATENCY) < 0) ear_drop();
+}
+
+void audio_listen(void (*heard)(const gfloat *samples, guint frames))
+{
+    A.heard = heard;
+    ear_follow();
+}
+
 static void changed(void)
 {
+    ear_follow();
     if (A.changed) A.changed();
 }
 
@@ -465,6 +535,7 @@ static void drop_context(void)
 {
     pa_context *c = A.ctx;
 
+    ear_drop();
     if (!c) return;
     A.ctx = NULL;
     pa_context_set_state_callback(c, NULL, NULL);
@@ -612,5 +683,9 @@ void audio_toggle_mute(ObAudioKind kind) { (void)kind; }
 void audio_set_default(ObAudioKind kind, guint n) { (void)kind; (void)n; }
 gboolean audio_pipewire(void) { return FALSE; }
 gboolean audio_filter(void) { return FALSE; }
+void audio_listen(void (*heard)(const gfloat *samples, guint frames))
+{
+    (void)heard;
+}
 
 #endif

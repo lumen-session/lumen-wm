@@ -54,5 +54,8 @@ void audio_set_default(ObAudioKind kind, guint n);
 gboolean audio_pipewire(void);
 /* It has the equalizer's filter, that is not among the outputs */
 gboolean audio_filter(void);
+/* What comes into the equalizer's filter, whenever there is one, as pairs of
+   the left and the right side at 48000 a second. NULL: no more. */
+void audio_listen(void (*heard)(const gfloat *samples, guint frames));
 
 #endif
