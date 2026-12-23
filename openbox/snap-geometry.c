@@ -74,6 +74,25 @@ const SnapLayout *snap_layouts(gint width, gint height, guint *n)
     return landscape;
 }
 
+const SnapCell *snap_edge_cell(const Rect *monitor, gint x, gint y,
+                               gint reach)
+{
+    /* the top corner, the bottom one, and what is between them */
+    static const SnapCell sides[2][3] = {
+        { { 0, 0, 6, 6 }, { 0, 6, 6, 6 }, { 0, 0, 6, 12 } },
+        { { 6, 0, 6, 6 }, { 6, 6, 6, 6 }, { 6, 0, 6, 12 } }
+    };
+    const gint left = x - monitor->x;
+    const gint right = monitor->x + monitor->width - 1 - x;
+    const gint down = y - monitor->y, corner = monitor->height / 5;
+
+    if (MIN(left, right) >= reach) return NULL;
+    if (monitor->height > monitor->width)
+        return &rows2[down >= monitor->height / 2];
+    return &sides[right < left][down < corner ? 0 :
+                                down >= monitor->height - corner ? 1 : 2];
+}
+
 /* where edge part of length starts; with the gap added to the length, each
    cell carries the gap after it */
 static gint edge(gint length, gint part, gint gap)

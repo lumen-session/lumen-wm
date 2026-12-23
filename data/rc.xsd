@@ -49,6 +49,7 @@
         </xsd:annotation>
         <xsd:all>
             <xsd:element minOccurs="0" name="enabled" type="ob:bool"/>
+            <xsd:element minOccurs="0" name="edges" type="ob:bool"/>
             <xsd:element minOccurs="0" name="gap" type="xsd:integer"/>
         </xsd:all>
     </xsd:complexType>

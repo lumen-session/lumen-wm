@@ -14,6 +14,9 @@
 <snap>
   <!-- dragging a window to the top of a monitor shows layouts to drop it in -->
   <enabled>yes</enabled>
+  <!-- to a side of it, that half; to a corner, a quarter. Where another
+       monitor is beside it, once the pointer stops there -->
+  <edges>yes</edges>
   <!-- kept around maximised and snapped windows -->
   <gap>8</gap>
 </snap>

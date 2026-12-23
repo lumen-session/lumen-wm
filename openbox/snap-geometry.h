@@ -43,6 +43,12 @@ void snap_cell_rect(const Rect *area, const SnapCell *cell, gint gap,
 
 gboolean snap_cell_is_whole(const SnapCell *cell);
 
+/*! The cell a window dragged to a side of this monitor takes, for a pointer at
+  x, y on it: a half, or a quarter near the corners. NULL farther than reach
+  from both sides. */
+const SnapCell *snap_edge_cell(const Rect *monitor, gint x, gint y,
+                               gint reach);
+
 /*! The bar at the top of area, and the n cards (the drawings) it holds */
 void snap_bar_rects(const Rect *area, guint n, Rect *bar, Rect *cards);
 

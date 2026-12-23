@@ -335,6 +335,8 @@ extern gint config_resist_edge;
 
 /*! Whether dragging a window to the top of a monitor offers the snap layouts */
 extern gboolean config_snap_enabled;
+/*! Whether dragging a window to a side of a monitor gives it that half */
+extern gboolean config_snap_edges;
 /*! The gap around maximised and snapped windows */
 extern gint config_snap_gap;
 
