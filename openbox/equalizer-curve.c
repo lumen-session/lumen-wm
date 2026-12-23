@@ -118,7 +118,18 @@ gchar *eq_props(const gint *gains)
     return g_string_free(s, FALSE);
 }
 
-gchar *eq_config(const gint *gains)
+/* As a string of PipeWire's configuration */
+static void append_quoted(GString *s, const gchar *text)
+{
+    g_string_append_c(s, '"');
+    for (; *text; ++text) {
+        if (*text == '"' || *text == '\\') g_string_append_c(s, '\\');
+        g_string_append_c(s, *text);
+    }
+    g_string_append_c(s, '"');
+}
+
+gchar *eq_config(const gint *gains, const gchar *output)
 {
     GString *s = g_string_new(
         "# Made by Lumen each time it starts the equalizer\n"
@@ -154,8 +165,10 @@ gchar *eq_config(const gint *gains)
     for (i = 1; i < EQ_BANDS; ++i)
         g_string_append_printf(s, "        { output = \"b%u:Out\""
                                " input = \"b%u:In\" }\n", i, i + 1);
-    /* smart: WirePlumber puts it before the default output, whichever it is,
-       and nobody has to choose it */
+    /* smart: WirePlumber puts it before the output, and nobody has to choose
+       it. Without a target it would be only for the programs that have no
+       output of their own: one that was once given this one, which WirePlumber
+       remembers, would go past it */
     g_string_append(s, "      ]\n    }\n"
                     "    audio.channels = 2\n"
                     "    audio.position = [ FL FR ]\n"
@@ -164,6 +177,9 @@ gchar *eq_config(const gint *gains)
                     "      media.class = Audio/Sink\n"
                     "      filter.smart = true\n"
                     "      filter.smart.name = " EQ_NODE "\n"
+                    "      filter.smart.target = { node.name = ");
+    append_quoted(s, output);
+    g_string_append(s, " }\n"
                     "      priority.session = 0\n"
                     "    }\n"
                     "    playback.props = {\n"

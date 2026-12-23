@@ -34,9 +34,10 @@ gdouble      eq_headroom(const gint *gains);
 /* The frequency, as short as it fits under its slider */
 const gchar *eq_band_label(guint band);
 
-/* The configuration of a "pipewire -c" that is the filter, and what "pw-cli
-   set-param" gives its node to change it */
-gchar       *eq_config(const gint *gains);
+/* The configuration of a "pipewire -c" that is the filter of an output, by its
+   name in the sound server, and what "pw-cli set-param" gives its node to
+   change it */
+gchar       *eq_config(const gint *gains, const gchar *output);
 gchar       *eq_props(const gint *gains);
 
 #endif

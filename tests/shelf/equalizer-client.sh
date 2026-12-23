@@ -110,6 +110,18 @@ done
 until_ says "auto_null cannot off"; ok $? "with no sound device there is none"
 exec 3>&-; wait "$CLIENT_PID"; pw_stop; pw_start
 
+# ---- a program with an output of its own, that WirePlumber also remembers
+choose() { pactl move-sink-input "$(pactl list short sink-inputs | awk '$4 != "-" && $3 != "-" { print $1; exit }')" "$1"; sleep 0.5; }
+client "A can on -12"; until_ filter_is 1; play 60 0.2; until_ near A 50
+choose A; until_ near A 50; ok $? "a program that chose the default output is equalized too ($(level A))"
+choose B; until_ near B 200; ok $? "one that chose another output is left alone ($(level B))"
+pactl set-default-sink B; until_ says "B can on -6"; until_ near B 100; ok $? "until that is the default one ($(level B))"
+choose A; until_ near A 200; ok $? "and then the first one is left alone ($(level A))"
+pactl set-default-sink A; until_ says "A can on -12"; until_ near A 50; ok $? "until it is the default again ($(level A))"
+stop; play 60 0.2; until_ near A 50; ok $? "also the next time it plays ($(level A))"
+[ "$(eq_pids | wc -l)" = 1 ]; ok $? "with one filter"
+stop; exec 3>&-; wait "$CLIENT_PID"
+
 # ---- what it remembers
 INI=$XDG_DATA_HOME/lumen/equalizer.ini
 [ "$(grep -c '^\[' "$INI")" = 2 ]; ok $? "the file has both outputs"

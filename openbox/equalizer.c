@@ -208,7 +208,7 @@ static void start(void)
     gchar *name = g_build_filename(g_get_user_runtime_dir(),
                                    "lumen-equalizer.conf", NULL);
     gchar *argv[] = { "pipewire", "-c", name, NULL };
-    gchar *text = eq_config(E.gains);
+    gchar *text = eq_config(E.gains, E.output);
     GError *err = NULL;
 
     E.started = g_get_monotonic_time();
@@ -311,6 +311,7 @@ void equalizer_follow(void)
     if (audio_waiting()) return;
     if (g_strcmp0(E.output, d ? d->name : NULL)) {
         save_now();
+        stop();     /* it is for that output alone */
         g_free(E.output);
         E.output = d ? g_strdup(d->name) : NULL;
         if (!E.gave_up) E.tries = 0;

@@ -80,7 +80,7 @@ static void test_texts(void)
        locale this checks the rest */
     if (!setlocale(LC_ALL, "es_ES.UTF-8")) setlocale(LC_ALL, "de_DE.UTF-8");
     p = eq_props(g);
-    c = eq_config(g);
+    c = eq_config(g, "a \"b\\c");
     setlocale(LC_ALL, "C");
     g_assert_nonnull(strstr(p, "\"b1:Gain\" 1.0 "));
     g_assert_nonnull(strstr(p, "\"b2:Gain\" -2.0 "));
@@ -89,6 +89,8 @@ static void test_texts(void)
     g_assert_null(strchr(p, ','));
     g_assert_nonnull(strstr(c, "node.name = " EQ_NODE "\n"));
     g_assert_nonnull(strstr(c, "filter.smart = true"));
+    g_assert_nonnull(strstr(c, "filter.smart.target ="
+                            " { node.name = \"a \\\"b\\\\c\" }\n"));
     g_assert_nonnull(strstr(c, "\"Freq\" = 2400.0"));
     g_assert_nonnull(strstr(c, "\"Gain\" = -2.0"));
     g_assert_null(strchr(c, ','));

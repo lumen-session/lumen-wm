@@ -30,7 +30,9 @@ Equalizing the microphone or one program, other bands, saved presets of one's ow
 ## Approaches
 
 1. **PipeWire's filter-chain, in a process Lumen starts, as a WirePlumber "smart filter"** - chosen. WirePlumber (0.5 or
-   later) puts it between the programs and the default output, and follows that. Changes go with `pw-cli`. Measured
+   later) puts it between the programs and the output it is told, also for a program that was given that output by
+   name: without a target those go past it. It is started again when the default output changes. What records the
+   output's monitor gets the sound from before it. Changes go with `pw-cli`. Measured
    on a server of its own: the response is the computed one within 0.1 dB at every band.
 2. EasyEffects: far more complete; one more program to install and keep open, outside the panel.
 3. Linking libpipewire and filtering in the window manager: sound would stop with it, and it is a new dependency.
