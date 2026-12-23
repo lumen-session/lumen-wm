@@ -61,6 +61,8 @@ printf '#!/bin/sh\necho "Volume: 0.40"\n' >"$WORK/bin/wpctl"
 chmod +x "$WORK/bin/"*
 sed "0,/<enabled>no</s//<enabled>yes</
      s|<material>theme<|<material>dark<|
+     s|<clock>[^<]*<|<clock>88:88<|
+     s|<date>[^<]*<|<date>HHHH<|
      s|</shelf>|<lanDir>$WORK/net</lanDir><battery>no</battery><tray>no</tray><bluetooth>no</bluetooth></shelf>|" \
     "$ROOT/data/rc.xml" >"$WORK/rc.xml"
 sed "s|</shelf>|<network><list>echo '*:70:--:Mine'</list><connect>echo %s >$WORK/joined</connect></network></shelf>|" \
