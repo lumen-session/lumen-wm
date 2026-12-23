@@ -152,6 +152,16 @@ ObCanvasId x11_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
         return (ObCanvasId)w;
     }
 
+    if (layer == OB_CANVAS_GRIP) {
+        attrib.event_mask = event_mask(flags);
+        attrib.override_redirect = True;
+        w = XCreateWindow(obt_display, obt_root(ob_screen), 0, 0, 1, 1, 0, 0,
+                          InputOnly, CopyFromParent,
+                          CWEventMask | CWOverrideRedirect, &attrib);
+        add(w, None, NULL, 0, TRUE);
+        return (ObCanvasId)w;
+    }
+
     mask = CWEventMask | CWColormap | CWBorderPixel;
     attrib.event_mask = event_mask(flags);
     attrib.border_pixel = 0;

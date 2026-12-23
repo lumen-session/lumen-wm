@@ -8,7 +8,7 @@ project('lumen-wm', 'c',
 # bump micro and interface/binary age as libtool's -version-info expects.
 rr_major = 3
 rr_minor = 6
-rr_micro = 34
+rr_micro = 35
 rr_interface_age = 0
 rr_binary_age = 0
 obt_major = 3
@@ -468,6 +468,11 @@ test('snap-geometry', executable('snap-geometry',
   'tests/snap/geometry.c', 'openbox/snap-geometry.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
+
+test('button-glyph', executable('button-glyph',
+  'tests/buttons/glyph.c',
+  include_directories: include_directories('.'),
+  dependencies: [obrender, glib]))
 
 test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',

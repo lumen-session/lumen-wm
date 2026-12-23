@@ -96,6 +96,9 @@ void moveresize_shutdown(gboolean reconfig)
             moveresize_end(FALSE);
         client_remove_destroy_notify(client_dest);
     }
+    /* the monitors, the gap and the colours may be others now; a drag goes on,
+       and shows them anew */
+    snap_drag_end();
 
     popup_free(popup);
     popup = NULL;
@@ -273,7 +276,7 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
         cur_h = c->snapped_from.height;
     }
 
-    snap_drag_start(y);
+    snap_drag_start(x, y);
 
     moveresize_in_progress = TRUE;
     waiting_for_sync = 0;
@@ -916,8 +919,8 @@ gboolean moveresize_event(const ObInputEvent *e)
             if (corner == OB_MOVERESIZE_MOVE)
                 snap_drag_motion(moveresize_client, e->root_x, e->root_y);
             (*ob_backend->flush)(TRUE);
-            /* the top edge is the snap layouts' while they show */
-            if (snap_bar_shown()) {
+            /* no change of desktop at an edge that snaps */
+            if (snap_drag_has_edge()) {
                 cancel_edge_warp();
                 edge_warp_dir = -1;
             }

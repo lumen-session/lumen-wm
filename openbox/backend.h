@@ -369,6 +369,9 @@ typedef struct _ObSurfaceInfo {
 /*! Where on screen a canvas lives; this is its stacking layer. */
 typedef enum {
     OB_CANVAS_DECOR,        /*!< a frame: below and around its client */
+    /*! around a frame and right below it, to resize it by: it and its parts
+      show nothing, and take input (X11: InputOnly) */
+    OB_CANVAS_GRIP,
     OB_CANVAS_PANEL,        /*!< the shelf and the dock; may reserve an
                               edge */
     /*! an empty one right behind a part of a panel that draws with

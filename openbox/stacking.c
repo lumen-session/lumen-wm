@@ -63,6 +63,21 @@ void stacking_set_list(void)
     g_free(windows);
 }
 
+/* what the backend stacks for these windows, the top one first, from win[i]
+   on; returns the next i */
+static gint stack_ids(GList *wins, guintptr *win, gint i)
+{
+    for (; wins; wins = g_list_next(wins)) {
+        win[i] = window_top(wins->data);
+        g_assert(win[i] != 0); /* better not call stacking shit before
+                                     setting your top level window value */
+        ++i;
+        if (window_bottom(wins->data) != window_top(wins->data))
+            win[i++] = window_bottom(wins->data);
+    }
+    return i;
+}
+
 static void do_restack(GList *wins, GList *before)
 {
     GList *it;
@@ -83,21 +98,18 @@ static void do_restack(GList *wins, GList *before)
         g_assert(window_layer(it->data) >= window_layer(before->data));
 #endif
 
-    win = g_new(guintptr, g_list_length(wins) + 1);
+    win = g_new(guintptr, 2 * g_list_length(wins) + 1);
 
     if (before == stacking_list)
         win[0] = OB_SURFACE_NONE;
     else if (!before)
-        win[0] = window_top(g_list_last(stacking_list)->data);
+        win[0] = window_bottom(g_list_last(stacking_list)->data);
     else
-        win[0] = window_top(g_list_previous(before)->data);
+        win[0] = window_bottom(g_list_previous(before)->data);
 
-    for (i = 1, it = wins; it; ++i, it = g_list_next(it)) {
-        win[i] = window_top(it->data);
-        g_assert(win[i] != 0); /* better not call stacking shit before
-                                     setting your top level window value */
+    i = stack_ids(wins, win, 1);
+    for (it = wins; it; it = g_list_next(it))
         stacking_list = g_list_insert_before(stacking_list, before, it->data);
-    }
 
 #ifdef DEBUG
     /* some debug checking of the stacking list's order */
@@ -145,14 +157,12 @@ void stacking_temp_raise(ObWindow *window)
 void stacking_restore(void)
 {
     guintptr *win;
-    GList *it;
     gint i;
     gulong start;
 
-    win = g_new(guintptr, g_list_length(stacking_list) + 1);
+    win = g_new(guintptr, 2 * g_list_length(stacking_list) + 1);
     win[0] = OB_SURFACE_NONE;
-    for (i = 1, it = stacking_list; it; ++i, it = g_list_next(it))
-        win[i] = window_top(it->data);
+    i = stack_ids(stacking_list, win, 1);
     start = event_start_ignore_all_enters();
     ob_backend->restack(win[0], win + 1, i - 1);
     event_end_ignore_all_enters(start);

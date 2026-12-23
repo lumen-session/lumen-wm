@@ -138,6 +138,8 @@ void ct_input_mods(const char *mods, bool down);
 /* Hold mods ("A", or "" for none), press the first button over the middle of
    the window, drag it by dx, dy and let go. */
 void ct_input_drag(ct_win *w, const char *mods, int dx, int dy);
+/* The same with no mods, from this point of the screen. */
+void ct_input_drag_at(int x, int y, int dx, int dy);
 /* Where a client starts an interactive move or resize from. */
 typedef enum {
     CT_EDGE_MOVE,

@@ -99,6 +99,36 @@ static void test_bar(void)
     g_assert_cmpint(cards[1].x, ==, 505);
 }
 
+#define check_cell(c, X, Y, W, H) G_STMT_START { \
+    const SnapCell *c_ = (c); \
+    g_assert_nonnull(c_); \
+    g_assert_cmpint(c_->x, ==, X); g_assert_cmpint(c_->y, ==, Y); \
+    g_assert_cmpint(c_->w, ==, W); g_assert_cmpint(c_->h, ==, H); \
+} G_STMT_END
+
+static void test_edges(void)
+{
+    const Rect wide = { 0, 0, 1200, 800 }, tall = { 1200, 0, 900, 1400 };
+
+    check_cell(snap_edge_cell(&wide, 0, 400, 8), 0, 0, 6, 12);
+    check_cell(snap_edge_cell(&wide, 1199, 400, 8), 6, 0, 6, 12);
+    check_cell(snap_edge_cell(&wide, 0, 100, 8), 0, 0, 6, 6);
+    check_cell(snap_edge_cell(&wide, 0, 700, 8), 0, 6, 6, 6);
+    check_cell(snap_edge_cell(&wide, 1199, 100, 8), 6, 0, 6, 6);
+    check_cell(snap_edge_cell(&wide, 1199, 700, 8), 6, 6, 6, 6);
+    g_assert_null(snap_edge_cell(&wide, 600, 400, 8));
+    /* as far as reach, and no farther */
+    g_assert_nonnull(snap_edge_cell(&wide, 7, 400, 8));
+    g_assert_null(snap_edge_cell(&wide, 8, 400, 8));
+    g_assert_nonnull(snap_edge_cell(&wide, 1192, 400, 8));
+    g_assert_null(snap_edge_cell(&wide, 1191, 400, 8));
+    /* stacked where the layouts are */
+    check_cell(snap_edge_cell(&tall, 1200, 300, 8), 0, 0, 12, 6);
+    check_cell(snap_edge_cell(&tall, 2099, 300, 8), 0, 0, 12, 6);
+    check_cell(snap_edge_cell(&tall, 1200, 1000, 8), 0, 6, 12, 6);
+    check_cell(snap_edge_cell(&tall, 2099, 1000, 8), 0, 6, 12, 6);
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -107,5 +137,6 @@ int main(int argc, char **argv)
     g_test_add_func("/snap/thirds", test_thirds);
     g_test_add_func("/snap/tiles", test_tiles);
     g_test_add_func("/snap/bar", test_bar);
+    g_test_add_func("/snap/edges", test_edges);
     return g_test_run();
 }

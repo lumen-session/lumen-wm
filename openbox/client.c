@@ -326,6 +326,8 @@ void client_manage(ObWindowId window, ObPrompt *prompt)
 
     /* remove the client's border */
     ob_backend->surface_set_border(self->window, 0);
+    /* with one, the shape it was asked for before was larger than the window */
+    client_get_shaped(self);
 
     /* adjust the frame to the client's size before showing or placing
        the window */

@@ -41,6 +41,12 @@ void window_startup(gboolean reconfig)
                                   (GEqualFunc)window_comp);
 }
 
+ObWindowId window_bottom(ObWindow *self)
+{
+    return WINDOW_IS_CLIENT(self) ? WINDOW_AS_CLIENT(self)->frame->grip :
+        window_top(self);
+}
+
 void window_shutdown(gboolean reconfig)
 {
     if (reconfig) return;

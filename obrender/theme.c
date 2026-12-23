@@ -65,8 +65,7 @@ static void read_button_styles(XrmDatabase db, const RrInstance *inst,
                                const RrTheme *theme, RrButton *btn, 
                                const gchar *btnname,
                                struct fallbacks *fbs,
-                               guchar *normal_mask,
-                               guchar *toggled_mask);
+                               RrGlyph normal, gint toggled);
 
 static RrFont *get_font(RrFont *target, RrFont **default_font,
                         const RrInstance *inst)
@@ -125,11 +124,34 @@ static RrFont *get_font(RrFont *target, RrFont **default_font,
         RrAppearanceFree(x_var); \
         x_var = RrAppearanceCopy(x_defval); }
 
+/* the drawings of the buttons, for buttons of size, which is at least times as
+   large as the title's text would make them */
+static void grow_buttons(RrTheme *theme, gint size, gint times)
+{
+    RrButton *const btns[] = { theme->btn_max, theme->btn_close,
+                               theme->btn_desk, theme->btn_shade,
+                               theme->btn_iconify };
+    guint i, j;
+
+    for (i = 0; i < G_N_ELEMENTS(btns); ++i) {
+        RrPixmapMask *const masks[] = {
+            btns[i]->unpressed_mask, btns[i]->pressed_mask,
+            btns[i]->disabled_mask, btns[i]->hover_mask,
+            btns[i]->unpressed_toggled_mask, btns[i]->pressed_toggled_mask,
+            btns[i]->hover_toggled_mask };
+
+        for (j = 0; j < G_N_ELEMENTS(masks); ++j)
+            if (masks[j])
+                RrPixmapMaskGrow(masks[j], MAX(6, size / 2), times);
+    }
+}
+
 RrTheme* RrThemeNew(const RrInstance *inst, const gchar *name,
                     gboolean allow_fallback,
                     RrFont *active_window_font, RrFont *inactive_window_font,
                     RrFont *menu_title_font, RrFont *menu_item_font,
-                    RrFont *active_osd_font, RrFont *inactive_osd_font)
+                    RrFont *active_osd_font, RrFont *inactive_osd_font,
+                    gint button_size)
 {
     XrmDatabase db = NULL;
     RrJustify winjust, mtitlejust;
@@ -489,41 +511,24 @@ RrTheme* RrThemeNew(const RrInstance *inst, const gchar *name,
     /* now do individual buttons, if specified */
 
     /* max button */
-    {
-        guchar normal_mask[] =  { 0x3f, 0x3f, 0x21, 0x21, 0x21, 0x3f };
-        guchar toggled_mask[] = { 0x3e, 0x22, 0x2f, 0x29, 0x39, 0x0f };
-        read_button_styles(db, inst, path, theme, theme->btn_max, "max",
-                           &fbs, normal_mask, toggled_mask);
-    }
+    read_button_styles(db, inst, path, theme, theme->btn_max, "max", &fbs,
+                       RR_GLYPH_MAX, RR_GLYPH_MAX_TOGGLED);
 
     /* close button */
-    {
-        guchar normal_mask[] = { 0x33, 0x3f, 0x1e, 0x1e, 0x3f, 0x33 };
-        read_button_styles(db, inst, path, theme, theme->btn_close, "close",
-                           &fbs, normal_mask, NULL);
-    }
+    read_button_styles(db, inst, path, theme, theme->btn_close, "close", &fbs,
+                       RR_GLYPH_CLOSE, -1);
 
     /* all desktops button */
-    {
-        guchar normal_mask[] =  { 0x33, 0x33, 0x00, 0x00, 0x33, 0x33 };
-        guchar toggled_mask[] = { 0x00, 0x1e, 0x1a, 0x16, 0x1e, 0x00 };
-        read_button_styles(db, inst, path, theme, theme->btn_desk, "desk",
-                           &fbs, normal_mask, toggled_mask);
-    }
+    read_button_styles(db, inst, path, theme, theme->btn_desk, "desk", &fbs,
+                       RR_GLYPH_DESK, RR_GLYPH_DESK_TOGGLED);
 
     /* shade button */
-    {
-        guchar normal_mask[] = { 0x3f, 0x3f, 0x00, 0x00, 0x00, 0x00 };
-        read_button_styles(db, inst, path, theme, theme->btn_shade, "shade",
-                           &fbs, normal_mask, normal_mask);
-    }
+    read_button_styles(db, inst, path, theme, theme->btn_shade, "shade", &fbs,
+                       RR_GLYPH_SHADE, RR_GLYPH_SHADE_TOGGLED);
 
     /* iconify button */
-    {
-        guchar normal_mask[] = { 0x00, 0x00, 0x00, 0x00, 0x3f, 0x3f };
-        read_button_styles(db, inst, path, theme, theme->btn_iconify, "iconify",
-                           &fbs, normal_mask, NULL);
-    }
+    read_button_styles(db, inst, path, theme, theme->btn_iconify, "iconify", &fbs,
+                       RR_GLYPH_ICONIFY, -1);
 
     /* submenu bullet mask */
     if (!read_mask(inst, path, "bullet.xbm", &theme->menu_bullet_mask))
@@ -968,6 +973,12 @@ RrTheme* RrThemeNew(const RrInstance *inst, const gchar *name,
         RrMargins(theme->a_unfocused_label, &ul, &ut, &ur, &ub);
         theme->label_height = theme->win_font_height + MAX(ft + fb, ut + ub);
         theme->label_height += theme->label_height % 2;
+        /* the title is as tall as the buttons, and they at least as it */
+        if (button_size > theme->label_height - 2) {
+            grow_buttons(theme, button_size,
+                         button_size / MAX(1, theme->label_height - 2));
+            theme->label_height = button_size + 2;
+        }
 
         /* this would be nice I think, since padding.width can now be 0,
            but it breaks frame.c horribly and I don't feel like fixing that
@@ -1510,25 +1521,24 @@ static void read_button_styles(XrmDatabase db, const RrInstance *inst,
                                const RrTheme *theme, RrButton *btn, 
                                const gchar *btnname,
                                struct fallbacks *fbs,
-                               guchar *normal_mask,
-                               guchar *toggled_mask)
+                               RrGlyph normal, gint toggled)
 {
     gchar name[128], name2[128];
     gboolean userdef = TRUE;
 
     g_snprintf(name, 128, "%s.xbm", btnname);
-    if (!read_mask(inst, path, name, &btn->unpressed_mask) && normal_mask)
+    if (!read_mask(inst, path, name, &btn->unpressed_mask))
     {
-        btn->unpressed_mask = RrPixmapMaskNew(inst, 6, 6, (gchar*)normal_mask);
+        btn->unpressed_mask = RrGlyphNew(inst, normal, 0);
         userdef = FALSE;
     }
     g_snprintf(name, 128, "%s_toggled.xbm", btnname);
-    if (toggled_mask && !read_mask(inst, path, name, &btn->unpressed_toggled_mask))
+    if (toggled >= 0 && !read_mask(inst, path, name, &btn->unpressed_toggled_mask))
     {
         if (userdef)
             btn->unpressed_toggled_mask = RrPixmapMaskCopy(btn->unpressed_mask);
         else
-            btn->unpressed_toggled_mask = RrPixmapMaskNew(inst, 6, 6, (gchar*)toggled_mask);
+            btn->unpressed_toggled_mask = RrGlyphNew(inst, toggled, 0);
     }
 #define READ_BUTTON_MASK_COPY(type, fallback) \
     g_snprintf(name, 128, "%s_" #type ".xbm", btnname); \
@@ -1537,7 +1547,7 @@ static void read_button_styles(XrmDatabase db, const RrInstance *inst,
     READ_BUTTON_MASK_COPY(pressed, btn->unpressed_mask);
     READ_BUTTON_MASK_COPY(disabled, btn->unpressed_mask);
     READ_BUTTON_MASK_COPY(hover, btn->unpressed_mask);
-    if (toggled_mask) {
+    if (toggled >= 0) {
         READ_BUTTON_MASK_COPY(pressed_toggled, btn->unpressed_toggled_mask);
         READ_BUTTON_MASK_COPY(hover_toggled, btn->unpressed_toggled_mask);
     }
@@ -1575,7 +1585,7 @@ static void read_button_styles(XrmDatabase db, const RrInstance *inst,
     READ_BUTTON_APPEARANCE("pressed", pressed, 0);
     READ_BUTTON_APPEARANCE("disabled", disabled, 0);
     READ_BUTTON_APPEARANCE("hover", hover, 0);
-    if (toggled_mask) {
+    if (toggled >= 0) {
         READ_BUTTON_APPEARANCE("unpressed.toggled", unpressed_toggled, 1);
         READ_BUTTON_APPEARANCE("pressed.toggled", pressed_toggled, 0);
         READ_BUTTON_APPEARANCE("hover.toggled", hover_toggled, 0);

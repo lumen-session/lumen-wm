@@ -24,21 +24,25 @@
 
 struct _ObClient;
 
-/*! A drag begins with the pointer at this height. */
-void snap_drag_start(gint y);
+/*! A drag begins with the pointer at x, y. */
+void snap_drag_start(gint x, gint y);
 
 /*! The snap layouts, offered while a window is dragged with the pointer: the
   pointer is now at x, y. Shows the bar near the top of a monitor, lights up
-  the zone under the pointer and shows where the window would go, or hides. */
+  the zone under the pointer and shows where the window would go, or hides. At
+  a side of a monitor it shows the half or the quarter the window would take;
+  where another monitor is beside it, once the pointer has stayed a moment. */
 void snap_drag_motion(struct _ObClient *c, gint x, gint y);
 
 /*! The zone under the pointer, if there is one: the frame the window is to
-  take, or that it is the whole screen. Hides the bar either way. */
+  take, or that it is the whole screen. Hides everything either way. */
 gboolean snap_drag_take(Rect *frame, gboolean *whole);
 
-/*! Hide the bar, when the drag ends. */
+/*! Hide everything, when the drag ends. */
 void snap_drag_end(void);
 
-gboolean snap_bar_shown(void);
+/*! Whether the edge the pointer is at is taken: the bar shows, or where a side
+  would put the window, or it is about to. */
+gboolean snap_drag_has_edge(void);
 
 #endif

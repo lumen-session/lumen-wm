@@ -50,6 +50,8 @@ StrutPartial config_margins;
 gchar   *config_theme;
 gboolean config_theme_keepborder;
 guint    config_theme_window_list_icon_size;
+gint     config_theme_button_size;
+gint     config_resize_margin;
 
 gchar   *config_title_layout;
 
@@ -141,6 +143,7 @@ gint     config_resist_win;
 gint     config_resist_edge;
 
 gboolean config_snap_enabled;
+gboolean config_snap_edges;
 gint     config_snap_gap;
 
 GSList *config_per_app_settings;
@@ -780,6 +783,8 @@ static void parse_theme(xmlNodePtr node, gpointer d)
             for (d = c+1; *d != '\0'; ++d)
                 if (*c == *d) *d = ' ';
     }
+    if ((n = obt_xml_find_node(node, "buttonSize")))
+        config_theme_button_size = CLAMP(obt_xml_node_int(n), 0, 64);
     if ((n = obt_xml_find_node(node, "keepBorder")))
         config_theme_keepborder = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "animateIconify")))
@@ -904,6 +909,8 @@ static void parse_resize(xmlNodePtr node, gpointer d)
 
     if ((n = obt_xml_find_node(node, "drawContents")))
         config_resize_redraw = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "margin")))
+        config_resize_margin = CLAMP(obt_xml_node_int(n), 0, 32);
     if ((n = obt_xml_find_node(node, "popupShow"))) {
         config_resize_popup_show = obt_xml_node_int(n);
         if (obt_xml_node_contains(n, "Always"))
@@ -1415,6 +1422,8 @@ static void parse_snap(xmlNodePtr node, gpointer d)
     node = node->children;
     if ((n = obt_xml_find_node(node, "enabled")))
         config_snap_enabled = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "edges")))
+        config_snap_edges = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "gap")))
         config_snap_gap = CLAMP(obt_xml_node_int(n), 0, 200);
 }
@@ -1550,6 +1559,7 @@ void config_startup(ObtXmlInst *i)
     config_title_layout = g_strdup("NLIMC");
     config_theme_keepborder = TRUE;
     config_theme_window_list_icon_size = 36;
+    config_theme_button_size = 0;
 
     config_font_activewindow = NULL;
     config_font_inactivewindow = NULL;
@@ -1572,6 +1582,8 @@ void config_startup(ObtXmlInst *i)
     config_resize_popup_pos = OB_RESIZE_POS_CENTER;
     GRAVITY_COORD_SET(config_resize_popup_fixed.x, 0, FALSE, FALSE);
     GRAVITY_COORD_SET(config_resize_popup_fixed.y, 0, FALSE, FALSE);
+
+    config_resize_margin = 8;
 
     obt_xml_register(i, "resize", parse_resize, NULL);
 
@@ -1648,6 +1660,7 @@ void config_startup(ObtXmlInst *i)
     obt_xml_register(i, "resistance", parse_resistance, NULL);
 
     config_snap_enabled = TRUE;
+    config_snap_edges = TRUE;
     config_snap_gap = 8;
 
     obt_xml_register(i, "snap", parse_snap, NULL);

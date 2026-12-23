@@ -921,10 +921,8 @@ void ct_input_mods(const char *mods, bool down)
     XFlush(dpy);
 }
 
-void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
+static void drag_from(int x, int y, const char *mods, int dx, int dy)
 {
-    ct_rect c = ct_window_client(w);
-    int x = c.x + c.w / 2, y = c.y + c.h / 2;
     const int steps = 10;
 
     XTestFakeMotionEvent(dpy, -1, x, y, 0);
@@ -940,6 +938,16 @@ void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
     fake_sync();
     fake_mods(mods, strlen(mods), False);
     XFlush(dpy);
+}
+void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
+{
+    ct_rect c = ct_window_client(w);
+
+    drag_from(c.x + c.w / 2, c.y + c.h / 2, mods, dx, dy);
+}
+void ct_input_drag_at(int x, int y, int dx, int dy)
+{
+    drag_from(x, y, "", dx, dy);
 }
 void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)
 {
@@ -1153,5 +1161,9 @@ bool ct_second_focused(ct_win *w) { (void)w; return false; }
 void ct_input_drag(ct_win *w, const char *mods, int dx, int dy)
 {
     (void)w; (void)mods; (void)dx; (void)dy;
+}
+void ct_input_drag_at(int x, int y, int dx, int dy)
+{
+    (void)x; (void)y; (void)dx; (void)dy;
 }
 #endif

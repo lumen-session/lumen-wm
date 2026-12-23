@@ -270,6 +270,9 @@ extern gchar *config_theme;
 
 /*! Show the one-pixel border after toggleDecor */
 extern gboolean config_theme_keepborder;
+/*! The size of the title bar's buttons, in pixels; 0: the title's text sets
+  it */
+extern gint config_theme_button_size;
 /*! Titlebar button layout */
 extern gchar *config_title_layout;
 /*! Animate windows iconifying and restoring */
@@ -322,6 +325,9 @@ extern guint config_mouse_wheeldesktoptime;
   switching desktops from bumping the screen edge */
 extern gboolean config_mouse_screenedgewarp;
 
+/*! How far outside its frame a window can still be resized by, in pixels */
+extern gint config_resize_margin;
+
 /*! Number of pixels to resist while crossing another window's edge */
 extern gint config_resist_win;
 /*! Number of pixels to resist while crossing a screen's edge */
@@ -329,6 +335,8 @@ extern gint config_resist_edge;
 
 /*! Whether dragging a window to the top of a monitor offers the snap layouts */
 extern gboolean config_snap_enabled;
+/*! Whether dragging a window to a side of a monitor gives it that half */
+extern gboolean config_snap_edges;
 /*! The gap around maximised and snapped windows */
 extern gint config_snap_gap;
 

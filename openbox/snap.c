@@ -33,6 +33,9 @@
 #define CARD_GAP    3   /* between the cells of a drawing */
 #define BAR_RADIUS  14
 #define EDGE        3   /* the preview's outline */
+#define REACH        8  /* from a side of a monitor, to snap to it */
+#define REACH_SHARED 24 /* the same where another monitor is beside it, */
+#define REST_MS      300 /* and how long the pointer has to stay there */
 
 static struct {
     gboolean shown;
@@ -48,6 +51,16 @@ static struct {
 /* where the drag began, and whether it may call the bar yet */
 static gint from_y;
 static gboolean armed;
+
+/* the side of a monitor the pointer is at */
+static struct {
+    const SnapCell *cell;       /* what it gives, or NULL when at none */
+    guint monitor;
+    Rect area;                  /* as S.area, of that monitor */
+    gboolean shown;             /* else it waits for the timer */
+    guint timer;
+    gboolean armed;             /* the pointer has been away from the sides */
+} side;
 
 static void canvas_make(ObInternalWindow *w)
 {
@@ -178,22 +191,118 @@ static void hide_preview(void)
     ob_backend->canvas_show((ObCanvasId)S.preview_win.window, FALSE);
 }
 
+static gboolean snap_drag_showing(void)
+{
+    return S.shown || side.shown;
+}
+
+gboolean snap_drag_has_edge(void)
+{
+    return snap_drag_showing() || side.cell;
+}
+
 void snap_drag_end(void)
 {
     gulong ignore_start;
 
-    if (!S.shown) return;
-    S.shown = FALSE;
+    if (side.timer) g_source_remove(side.timer);
+    side.timer = 0;
+    side.cell = NULL;
+
+    if (!snap_drag_showing()) return;
     /* no focus following the pointer onto what was under the bar */
     ignore_start = event_start_ignore_all_enters();
-    canvas_drop(&S.bar_win);
+    if (S.shown) canvas_drop(&S.bar_win);
     canvas_drop(&S.preview_win);
     event_end_ignore_all_enters(ignore_start);
+    S.shown = side.shown = FALSE;
 }
 
-gboolean snap_bar_shown(void)
+/* what the zones of a monitor divide */
+static void zones_area(ObClient *c, guint monitor, Rect *out)
 {
-    return S.shown;
+    Rect *area = screen_area(c->desktop, monitor, NULL);
+
+    *out = *area;
+    screen_pad_area(out, config_snap_gap);
+    g_slice_free(Rect, area);
+}
+
+static void side_show(void)
+{
+    Rect at;
+
+    if (!side.shown) canvas_make(&S.preview_win);
+    side.shown = TRUE;
+    snap_cell_rect(&side.area, side.cell, config_snap_gap, &at);
+    show_preview(&at);
+}
+
+static gboolean side_rested(gpointer data)
+{
+    (void)data;
+    side.timer = 0;
+    side_show();
+    ob_backend->flush(FALSE);
+    return G_SOURCE_REMOVE;
+}
+
+/* whether another monitor is right beside this one, at the side nearest to x
+   and at this height */
+static gboolean side_is_shared(const Rect *mon, gint x, gint y)
+{
+    const gint past = x < mon->x + mon->width / 2 ?
+        mon->x - 1 : mon->x + mon->width;
+    guint i;
+
+    for (i = 0; i < screen_num_monitors; ++i)
+        if (RECT_CONTAINS(*screen_physical_area_monitor(i), past, y))
+            return TRUE;
+    return FALSE;
+}
+
+/* What the side of this monitor that x, y is at gives, or NULL when at none */
+static const SnapCell *side_cell(guint monitor, gint x, gint y,
+                                 gboolean *shared)
+{
+    const Rect *mon = screen_physical_area_monitor(monitor);
+    const gboolean s = side_is_shared(mon, x, y);
+
+    if (shared) *shared = s;
+    return snap_edge_cell(mon, x, y, s ? REACH_SHARED : REACH);
+}
+
+/* The pointer is at x, y of this monitor. Returns whether it is at a side,
+   which then has it instead of the bar. */
+static gboolean side_motion(ObClient *c, guint monitor, gint x, gint y)
+{
+    gboolean shared;
+    const SnapCell *cell = side_cell(monitor, x, y, &shared);
+
+    if (!cell) side.armed = TRUE;
+    if (!cell || !side.armed) {
+        if (side.cell) snap_drag_end();
+        return FALSE;
+    }
+
+    if (!side.cell || side.monitor != monitor) {
+        snap_drag_end();
+        side.monitor = monitor;
+        zones_area(c, monitor, &side.area);
+        if (shared)
+            side.timer = g_timeout_add(REST_MS, side_rested, NULL);
+    }
+    else if (cell == side.cell && (side.shown || shared))
+        return TRUE;
+
+    side.cell = cell;
+    if (side.shown || !shared) {
+        /* along the side, past where the other monitor ends */
+        if (side.timer) g_source_remove(side.timer);
+        side.timer = 0;
+        side_show();
+    }
+    return TRUE;
 }
 
 /* the layouts of a monitor, and the bar that offers them */
@@ -204,9 +313,8 @@ static void show(ObClient *c, guint monitor)
     S.monitor = monitor;
     S.layouts = snap_layouts(area->width, area->height, &S.n);
     snap_bar_rects(area, S.n, &S.bar, S.cards);
-    S.area = *area;
-    screen_pad_area(&S.area, config_snap_gap);
     g_slice_free(Rect, area);
+    zones_area(c, monitor, &S.area);
 
     S.layout = S.cell = -1;
     S.shown = TRUE;
@@ -217,10 +325,12 @@ static void show(ObClient *c, guint monitor)
     paint_bar();
 }
 
-void snap_drag_start(gint y)
+void snap_drag_start(gint x, gint y)
 {
     from_y = y;
     armed = FALSE;
+    /* as with the top, a window taken at a side is not being brought there */
+    side.armed = !side_cell(screen_find_monitor_point(x, y), x, y, NULL);
 }
 
 /* the cell of a drawing under x, y */
@@ -256,7 +366,7 @@ void snap_drag_motion(ObClient *c, gint x, gint y)
     const Rect *mon;
     Rect at;
 
-    if (!config_snap_enabled || c->fullscreen ||
+    if (c->fullscreen ||
         c->type != OB_CLIENT_TYPE_NORMAL || c->modal ||
         !(c->functions & OB_CLIENT_FUNC_RESIZE) ||
         !(c->functions & OB_CLIENT_FUNC_MAXIMIZE))
@@ -272,6 +382,9 @@ void snap_drag_motion(ObClient *c, gint x, gint y)
         return;
     }
     mon = screen_physical_area_monitor(monitor);
+
+    if (config_snap_edges && side_motion(c, monitor, x, y)) return;
+    if (!config_snap_enabled) return;
 
     if (S.shown && S.monitor != monitor)
         snap_drag_end();
@@ -308,6 +421,12 @@ gboolean snap_drag_take(Rect *frame, gboolean *whole)
 {
     const SnapCell *cell;
 
+    if (side.shown) {
+        *whole = FALSE;
+        snap_cell_rect(&side.area, side.cell, config_snap_gap, frame);
+        snap_drag_end();
+        return TRUE;
+    }
     if (!S.shown || S.layout < 0) {
         snap_drag_end();
         return FALSE;
