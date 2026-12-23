@@ -94,8 +94,14 @@ stop; exec 3>&-; wait "$CLIENT_PID"
 client "A can on -12"; sleep 0.5; c=$(starts); [ "$c" = 1 ]; ok $? "also from the start ($c starts)"
 pactl set-default-sink B; until_ says "B can on -6"; ok $? "another output can still be chosen"
 pactl set-default-sink A; until_ says "A can on -12"
-for i in $(seq 9); do pactl set-default-sink C; sleep 0.25; pactl set-default-sink A; sleep 0.35; done
-says "A can off"; ok $? "and one that is started over and over is given up"
+# as fast as it goes: it is how many in ten seconds that counts
+given_up() { says "A can off"; }
+running() { [ -n "$(eq_pids)" ] || given_up; }
+for i in $(seq 40); do
+    pactl set-default-sink C; until_ says "C cannot off"
+    pactl set-default-sink A; until_ running; given_up && break
+done
+given_up; ok $? "and one that is started over and over is given up"
 tell on; until_ says "A can on"; until_ filter_is 1; ok $? "until it is turned on again"
 # by number: "C" would be the server itself
 for o in $(pw-cli ls Node | tr -d ',' | awk '$1 == "id" { id = $2 } /node.name = "[ABC]"/ { print id }'); do

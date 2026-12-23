@@ -568,8 +568,10 @@ static void event_process(const XEvent *ec, gpointer data)
         handle_managed(e);
     else if (e->type == MappingNotify) {
         /* keyboard layout changes for modifier mapping changes. reload the
-           modifier map, and rebind all the key bindings as appropriate */
-        if (config_keyboard_rebind_on_mapping_notify) {
+           modifier map, and rebind all the key bindings as appropriate. not
+           when it is the same: a key pressed meanwhile would be lost */
+        if (config_keyboard_rebind_on_mapping_notify &&
+            !obt_keyboard_is_current()) {
             ob_debug("Keyboard map changed. Reloading keyboard bindings.");
             obt_keyboard_reload();
             x11_events->keymap_changed();

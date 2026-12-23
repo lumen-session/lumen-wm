@@ -149,7 +149,9 @@ until_ test -s "$WORK/played"; ok $? "with a sound"
 sleep 0.3; shot rings; differ rings before "290x50+$((PX + 10))+$((BOTTOM - 100))" 1000; ok $? "the open panel says so"
 kill -USR2 $WM; sleep 2; [ "$(grep -c Bread "$WORK/notes")" = 1 ]; ok $? "a new configuration doesn't ring it again"
 toggle; settle; click $((PX + 80)) $((BOTTOM - 71)); until_ grep -q "^close" "$WORK/notes"; ok $? "snoozed in the panel, the notification goes"
-until_ grep -q "^snooze=" "$FILE"; s=$(sed -n 's/^snooze=//p' "$FILE"); [ $((s - $(date +%s))) -gt 590 ]; ok $? "for ten minutes"
+# the file has the one it rang for until it is saved
+snoozed() { local s; s=$(sed -n 's/^snooze=//p' "$FILE"); [ $((${s:-0} - $(date +%s))) -gt 590 ]; }
+until_ snoozed; ok $? "for ten minutes"
 sleep 1; a=$(wc -l <"$WORK/played"); sleep 1.2; [ "$a" = "$(wc -l <"$WORK/played")" ]; ok $? "and the sound with it"
 key Escape; until_ is_closed; kill $WM; wait $WM 2>/dev/null; ring 2; : >"$WORK/notes"; wm; until_ grep -q "Bread" "$WORK/notes"
 "$LUMEN" --restart; sleep 0.5; until_ eval '[ "$(grep -c Bread "$WORK/notes")" = 2 ]'; ok $? "a restart in the middle rings it again"

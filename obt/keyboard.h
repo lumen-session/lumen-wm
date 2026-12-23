@@ -45,6 +45,10 @@ typedef enum {
 typedef struct _ObtIC ObtIC;
 
 void obt_keyboard_reload(void);
+/*! The keyboard's map is the one that was last loaded. X says that it changed
+  each time that a key of another keyboard is pressed, also when both have the
+  same. */
+gboolean obt_keyboard_is_current(void);
 
 /*! Get the modifier mask(s) for a keyboard event.
   (eg. a keycode bound to Alt_L could return a mask of (Mod1Mask | Mask3Mask))
