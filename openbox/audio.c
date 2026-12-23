@@ -28,6 +28,8 @@
 #define RETRY_S   2     /* between one try to reach the server and the next */
 #define SETTLE_MS 150   /* after its answer, the server may still tell the old
                            level for a moment */
+#define STREAM_MS 250   /* before a program that starts has the output that is
+                           remembered for it */
 #define DEFAULT_MS 500  /* before asking which device it did make the default */
 
 typedef struct {
@@ -58,6 +60,10 @@ static struct {
     gboolean          server_known, pipewire;
     gboolean          filter, reading_filter;    /* the equalizer's */
     Want              want[KINDS];
+    GHashTable       *freed;     /* the programs that were sent to the default
+                                    output since it was chosen here, or NULL
+                                    when it was not */
+    gboolean          to_free;   /* once the server has the new one */
 } A;
 
 static void read_devices(ObAudioKind kind);
@@ -218,17 +224,89 @@ static gboolean default_settled(gpointer data)
     return FALSE;
 }
 
+/* ---- what plays ----------------------------------------------------------- */
+
+/* The server remembers the output that a program was once given, and leaves it
+   there when the default one changes. Sent to the default one by that name, it
+   is forgotten: it follows it from then on. */
+static void free_stream(const pa_sink_input_info *i)
+{
+    const gchar *id = pa_proplist_gets(i->proplist, "module-stream-restore.id");
+    pa_operation *o;
+
+    /* a filter's sound, as the equalizer's, has its place */
+    if (pa_proplist_contains(i->proplist, "node.link-group") == 1) return;
+    if (id) g_hash_table_add(A.freed, g_strdup(id));
+    if ((o = pa_context_move_sink_input_by_name(A.ctx, i->index,
+                                                "@DEFAULT_SINK@", NULL, NULL)))
+        pa_operation_unref(o);
+}
+
+static void got_stream(pa_context *c, const pa_sink_input_info *i, int eol,
+                       void *data)
+{
+    if (c == A.ctx && A.freed && !eol) free_stream(i);
+}
+
+/* One that starts: once for each program. If it is given an output after that,
+   it is because somebody wants it there. */
+static void got_new_stream(pa_context *c, const pa_sink_input_info *i, int eol,
+                           void *data)
+{
+    const gchar *id;
+
+    if (c != A.ctx || !A.freed || eol) return;
+    id = pa_proplist_gets(i->proplist, "module-stream-restore.id");
+    if (!id || g_hash_table_contains(A.freed, id)) return;
+    /* the program asks for it itself */
+    if (pa_proplist_contains(i->proplist, "target.object") == 1 ||
+        pa_proplist_contains(i->proplist, "node.target") == 1) return;
+    free_stream(i);
+}
+
+static gboolean new_stream(gpointer index)
+{
+    pa_operation *o;
+
+    if (A.ctx && A.freed &&
+        pa_context_get_state(A.ctx) == PA_CONTEXT_READY &&
+        (o = pa_context_get_sink_input_info(A.ctx, GPOINTER_TO_UINT(index),
+                                            got_new_stream, NULL)))
+        pa_operation_unref(o);
+    return FALSE;
+}
+
+/* The default output is the one that was chosen */
+static void free_streams(void)
+{
+    pa_operation *o;
+
+    A.to_free = FALSE;
+    if (A.freed) g_hash_table_destroy(A.freed);
+    A.freed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    if ((o = pa_context_get_sink_input_info_list(A.ctx, got_stream, NULL)))
+        pa_operation_unref(o);
+}
+
 void audio_set_default(ObAudioKind kind, guint n)
 {
     const ObAudioDevice *d = audio_nth(kind, n);
     pa_operation *o;
 
-    if (!d || !g_strcmp0(d->name, A.chosen[kind])) return;
+    if (!d) return;
+    if (!g_strcmp0(d->name, A.chosen[kind])) {
+        /* what plays elsewhere is to come all the same */
+        if (kind == OB_AUDIO_OUTPUT && !A.to_free) free_streams();
+        return;
+    }
     o = kind == OB_AUDIO_OUTPUT ?
         pa_context_set_default_sink(A.ctx, d->name, NULL, NULL) :
         pa_context_set_default_source(A.ctx, d->name, NULL, NULL);
     if (!o) return;
     pa_operation_unref(o);
+    /* what is sent to "the default one" before it is this one would be given
+       the old one, and stay there */
+    if (kind == OB_AUDIO_OUTPUT) A.to_free = TRUE;
     g_free(A.chosen[kind]);
     A.chosen[kind] = g_strdup(d->name);
     if (A.default_id) g_source_remove(A.default_id);
@@ -317,6 +395,8 @@ static void read_devices(ObAudioKind kind)
 static void got_server(pa_context *c, const pa_server_info *i, void *data)
 {
     if (c != A.ctx || !i) return;
+    if (A.to_free && !g_strcmp0(i->default_sink_name,
+                                A.chosen[OB_AUDIO_OUTPUT])) free_streams();
     /* a device was just chosen: this may be from before it */
     if (A.default_id) return;
     /* the equalizer's filter taken for an output: it plays on the one that was
@@ -350,6 +430,11 @@ static void happened(pa_context *c, pa_subscription_event_type_t t,
     case PA_SUBSCRIPTION_EVENT_SINK:   read_devices(OB_AUDIO_OUTPUT); break;
     case PA_SUBSCRIPTION_EVENT_SOURCE: read_devices(OB_AUDIO_INPUT); break;
     case PA_SUBSCRIPTION_EVENT_SERVER: read_server(); break;
+    case PA_SUBSCRIPTION_EVENT_SINK_INPUT:
+        if ((t & PA_SUBSCRIPTION_EVENT_TYPE_MASK) ==
+            PA_SUBSCRIPTION_EVENT_NEW && A.freed)
+            g_timeout_add(STREAM_MS, new_stream, GUINT_TO_POINTER(index));
+        break;
     default: break;
     }
 }
@@ -371,7 +456,7 @@ static void forget(void)
         A.chosen[k] = NULL;
         want_clear(&A.want[k]);
     }
-    A.server_known = A.pipewire = A.filter = FALSE;
+    A.server_known = A.pipewire = A.filter = A.to_free = FALSE;
 }
 
 static void drop_context(void)
@@ -398,6 +483,7 @@ static void state_changed(pa_context *c, void *data)
         pa_context_set_subscribe_callback(c, happened, NULL);
         if ((o = pa_context_subscribe(c, PA_SUBSCRIPTION_MASK_SINK |
                                       PA_SUBSCRIPTION_MASK_SOURCE |
+                                      PA_SUBSCRIPTION_MASK_SINK_INPUT |
                                       PA_SUBSCRIPTION_MASK_SERVER, NULL,
                                       NULL)))
             pa_operation_unref(o);
@@ -457,6 +543,8 @@ void audio_shutdown(void)
     A.retry_id = 0;
     drop_context();
     forget();
+    if (A.freed) g_hash_table_destroy(A.freed);
+    A.freed = NULL;
     pa_glib_mainloop_free(A.loop);
     A.loop = NULL;
 }

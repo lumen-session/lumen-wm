@@ -46,6 +46,8 @@ const ObAudioDevice *audio_default(ObAudioKind kind);
 void audio_set_volume(ObAudioKind kind, gint percent);
 void audio_toggle_mute(ObAudioKind kind);
 
+/* An output takes what plays with it, and what is remembered with another one
+   as soon as it plays */
 void audio_set_default(ObAudioKind kind, guint n);
 
 /* The server is PipeWire */

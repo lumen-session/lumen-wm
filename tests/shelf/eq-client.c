@@ -51,6 +51,8 @@ static gboolean line(GIOChannel *in, GIOCondition cond, gpointer data)
     if (!strcmp(s, "on")) equalizer_set_on(TRUE);
     else if (!strcmp(s, "off")) equalizer_set_on(FALSE);
     else if (!strcmp(s, "say")) say();
+    else if (sscanf(s, "choose %d", &a) == 1)
+        audio_set_default(OB_AUDIO_OUTPUT, a);
     else if (sscanf(s, "gain %d %d", &a, &b) == 2) equalizer_set_gain(a, b);
     else if (sscanf(s, "preset %d", &a) == 1)
         equalizer_set_gains(eq_presets[a].gains);
