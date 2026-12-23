@@ -51,6 +51,7 @@ gchar   *config_theme;
 gboolean config_theme_keepborder;
 guint    config_theme_window_list_icon_size;
 gint     config_theme_button_size;
+gint     config_resize_margin;
 
 gchar   *config_title_layout;
 
@@ -907,6 +908,8 @@ static void parse_resize(xmlNodePtr node, gpointer d)
 
     if ((n = obt_xml_find_node(node, "drawContents")))
         config_resize_redraw = obt_xml_node_bool(n);
+    if ((n = obt_xml_find_node(node, "margin")))
+        config_resize_margin = CLAMP(obt_xml_node_int(n), 0, 32);
     if ((n = obt_xml_find_node(node, "popupShow"))) {
         config_resize_popup_show = obt_xml_node_int(n);
         if (obt_xml_node_contains(n, "Always"))
@@ -1576,6 +1579,8 @@ void config_startup(ObtXmlInst *i)
     config_resize_popup_pos = OB_RESIZE_POS_CENTER;
     GRAVITY_COORD_SET(config_resize_popup_fixed.x, 0, FALSE, FALSE);
     GRAVITY_COORD_SET(config_resize_popup_fixed.y, 0, FALSE, FALSE);
+
+    config_resize_margin = 8;
 
     obt_xml_register(i, "resize", parse_resize, NULL);
 

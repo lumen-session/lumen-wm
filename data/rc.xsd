@@ -138,6 +138,7 @@
     <xsd:complexType name="resize">
         <xsd:all>
             <xsd:element minOccurs="0" name="drawContents" type="ob:bool"/>
+            <xsd:element minOccurs="0" name="margin" type="xsd:integer"/>
             <xsd:element minOccurs="0" name="popupShow" type="ob:popupshow"/>
             <xsd:element minOccurs="0" name="popupPosition" type="ob:popupposition"/>
             <xsd:element minOccurs="0" name="popupFixedPosition" type="ob:popupfixedposition"/>

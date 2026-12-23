@@ -325,6 +325,9 @@ extern guint config_mouse_wheeldesktoptime;
   switching desktops from bumping the screen edge */
 extern gboolean config_mouse_screenedgewarp;
 
+/*! How far outside its frame a window can still be resized by, in pixels */
+extern gint config_resize_margin;
+
 /*! Number of pixels to resist while crossing another window's edge */
 extern gint config_resist_win;
 /*! Number of pixels to resist while crossing a screen's edge */

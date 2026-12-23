@@ -74,6 +74,9 @@ void window_startup (gboolean reconfig);
 void window_shutdown(gboolean reconfig);
 
 ObWindowId          window_top  (ObWindow *self);
+/*! The lowest of what window_top() is stacked with: a client's grip, which
+  stays right below its frame. Others have only the one. */
+ObWindowId          window_bottom(ObWindow *self);
 ObStackingLayer window_layer(ObWindow *self);
 
 ObWindow* window_find  (ObWindowId xwin);

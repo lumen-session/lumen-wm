@@ -693,6 +693,26 @@ static void client_resize_follows_pointer(void)
     ct_window_destroy(w);
 }
 
+/* A window can be resized from a little outside its frame, unless another
+   one covers that. */
+static void margin_resizes(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "margin", SMALL);
+    ct_settle();
+    ct_rect f = ct_window_frame(w);
+
+    ct_input_drag_at(f.x + f.w + 4, f.y + f.h / 2, 50, 0);
+    CT_EVENTUALLY(ct_window_client(w).w == SMALL.w + 50);
+    CT_CHECK(ct_window_client(w).h == SMALL.h);
+    CT_CHECK(ct_window_frame(w).x == f.x);
+
+    ct_input_drag_at(f.x + f.w + 50 + 4, f.y + f.h + 4, 30, 20);
+    CT_EVENTUALLY(ct_window_client(w).w == SMALL.w + 80 &&
+                  ct_window_client(w).h == SMALL.h + 20);
+    ct_window_destroy(w);
+}
+
 /* A client that syncs its resizes is asked to, and still ends up at the
    size it was dragged to. */
 static void synced_resize_follows_pointer(void)
@@ -931,6 +951,7 @@ const ct_case ct_cases[] = {
     { "second_title_drag_leaves_user_pointer",
       second_title_drag_leaves_user_pointer },
     { "client_resize_follows_pointer", client_resize_follows_pointer },
+    { "margin_resizes", margin_resizes },
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },
     { "opacity_follows_client", opacity_follows_client },

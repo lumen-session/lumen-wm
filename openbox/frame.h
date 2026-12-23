@@ -80,6 +80,19 @@ typedef enum {
     OB_FRAME_DECOR_CLOSE       = 1 << 9  /*!< Display a close button */
 } ObFrameDecorations;
 
+/*! The parts of the grip around a frame. */
+typedef enum {
+    OB_FRAME_GRIP_TOP,
+    OB_FRAME_GRIP_BOTTOM,
+    OB_FRAME_GRIP_LEFT,
+    OB_FRAME_GRIP_RIGHT,
+    OB_FRAME_GRIP_TL,
+    OB_FRAME_GRIP_TR,
+    OB_FRAME_GRIP_BL,
+    OB_FRAME_GRIP_BR,
+    OB_FRAME_NUM_GRIPS
+} ObFrameGrip;
+
 struct _ObFrame
 {
     struct _ObClient *client;
@@ -87,6 +100,12 @@ struct _ObFrame
     /*! the decoration canvas the client sits in (canvas_new); the parts
       below are its child canvases */
     ObWindowId window;
+
+    /*! what resizes the window from around the frame (OB_CANVAS_GRIP), always
+      right below it, and its parts */
+    ObWindowId grip;
+    ObWindowId grip_parts[OB_FRAME_NUM_GRIPS];
+    Size      grip_size; /* that its parts are placed for */
 
     Strut     size;    /* the size of the frame */
     Strut     oldsize; /* the size of the frame last told to the client */

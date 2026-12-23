@@ -1110,10 +1110,8 @@ static void button(int b, bool press)
     input_sync();
 }
 
-void ct_input_drag(ct_win *w, const char *m, int dx, int dy)
+static void drag_from(int x, int y, const char *m, int dx, int dy)
 {
-    ct_rect c = ct_window_client(w);
-    int x = c.x + c.w / 2, y = c.y + c.h / 2;
     const int steps = 10;
 
     if (!vptr) return;
@@ -1124,6 +1122,18 @@ void ct_input_drag(ct_win *w, const char *m, int dx, int dy)
         move_to(x + dx * i / steps, y + dy * i / steps);
     button(1, false);
     mods(m, strlen(m), false);
+}
+
+void ct_input_drag(ct_win *w, const char *m, int dx, int dy)
+{
+    ct_rect c = ct_window_client(w);
+
+    drag_from(c.x + c.w / 2, c.y + c.h / 2, m, dx, dy);
+}
+
+void ct_input_drag_at(int x, int y, int dx, int dy)
+{
+    drag_from(x, y, "", dx, dy);
 }
 
 void ct_input_client_drag(ct_win *w, ct_edge edge, int dx, int dy)

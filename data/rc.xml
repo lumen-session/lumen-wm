@@ -152,6 +152,8 @@
 </desktops>
 
 <resize>
+  <!-- pixels around a window, outside its border, that resize it too -->
+  <margin>8</margin>
   <drawContents>yes</drawContents>
   <popupShow>Nonpixel</popupShow>
   <!-- 'Always', 'Never', or 'Nonpixel' (xterms and such) -->

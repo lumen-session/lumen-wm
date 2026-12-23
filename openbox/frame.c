@@ -52,6 +52,80 @@ static ObWindowId createWindow(ObWindowId parent, ObCanvasFlags flags)
     return (ObWindowId)ob_backend->canvas_new_child((ObCanvasId)parent, flags);
 }
 
+/* what each part of the grip does, and the cursor that says so */
+static const struct { ObFrameContext context; ObCursor cursor; }
+grips[OB_FRAME_NUM_GRIPS] = {
+    [OB_FRAME_GRIP_TOP]    = { OB_FRAME_CONTEXT_TOP, OB_CURSOR_NORTH },
+    [OB_FRAME_GRIP_BOTTOM] = { OB_FRAME_CONTEXT_BOTTOM, OB_CURSOR_SOUTH },
+    [OB_FRAME_GRIP_LEFT]   = { OB_FRAME_CONTEXT_LEFT, OB_CURSOR_WEST },
+    [OB_FRAME_GRIP_RIGHT]  = { OB_FRAME_CONTEXT_RIGHT, OB_CURSOR_EAST },
+    [OB_FRAME_GRIP_TL] = { OB_FRAME_CONTEXT_TLCORNER, OB_CURSOR_NORTHWEST },
+    [OB_FRAME_GRIP_TR] = { OB_FRAME_CONTEXT_TRCORNER, OB_CURSOR_NORTHEAST },
+    [OB_FRAME_GRIP_BL] = { OB_FRAME_CONTEXT_BLCORNER, OB_CURSOR_SOUTHWEST },
+    [OB_FRAME_GRIP_BR] = { OB_FRAME_CONTEXT_BRCORNER, OB_CURSOR_SOUTHEAST }
+};
+
+static void make_grip(ObFrame *self)
+{
+    guint i;
+
+    self->grip = (ObWindowId)ob_backend->canvas_new(OB_CANVAS_GRIP,
+                                                OB_SURFACE_NONE, 0);
+    for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i) {
+        self->grip_parts[i] = createWindow(self->grip,
+                                           OB_CANVAS_INPUT_POINTER |
+                                           OB_CANVAS_INVISIBLE);
+        ob_backend->set_cursor(self->grip_parts[i], grips[i].cursor);
+        ob_backend->canvas_show(self->grip_parts[i], TRUE);
+    }
+}
+
+/* Put the grip around the frame, or take it away where the window cannot be
+   resized from every side. The frame is above it and covers its middle. */
+static void adjust_grip(ObFrame *self)
+{
+    const ObClient *c = self->client;
+    const gint m = config_resize_margin;
+    Rect all;
+
+    if (!m || !self->visible || frame_iconify_animating(self) ||
+        !(self->decorations & OB_FRAME_DECOR_GRIPS) ||
+        !(c->functions & OB_CLIENT_FUNC_RESIZE) ||
+        c->max_horz || c->max_vert || c->fullscreen || c->shaded ||
+        c->shaped || c->shaped_input)
+    {
+        ob_backend->canvas_show(self->grip, FALSE);
+        return;
+    }
+
+    RECT_SET(all, self->area.x - m, self->area.y - m,
+             self->area.width + 2 * m, self->area.height + 2 * m);
+    ob_backend->canvas_place(self->grip, &all, NULL);
+    if (all.width != self->grip_size.width ||
+        all.height != self->grip_size.height)
+    {
+        /* the corners reach as far along the sides as the frame's do */
+        const gint cw = MIN(ob_rr_theme->grip_width + m, all.width / 2);
+        const gint ch = MIN(ob_rr_theme->grip_width + m, all.height / 2);
+        const gint w = all.width, h = all.height;
+        Rect p[OB_FRAME_NUM_GRIPS];
+        guint i;
+
+        RECT_SET(p[OB_FRAME_GRIP_TOP], cw, 0, MAX(1, w - 2 * cw), m);
+        RECT_SET(p[OB_FRAME_GRIP_BOTTOM], cw, h - m, MAX(1, w - 2 * cw), m);
+        RECT_SET(p[OB_FRAME_GRIP_LEFT], 0, ch, m, MAX(1, h - 2 * ch));
+        RECT_SET(p[OB_FRAME_GRIP_RIGHT], w - m, ch, m, MAX(1, h - 2 * ch));
+        RECT_SET(p[OB_FRAME_GRIP_TL], 0, 0, cw, ch);
+        RECT_SET(p[OB_FRAME_GRIP_TR], w - cw, 0, cw, ch);
+        RECT_SET(p[OB_FRAME_GRIP_BL], 0, h - ch, cw, ch);
+        RECT_SET(p[OB_FRAME_GRIP_BR], w - cw, h - ch, cw, ch);
+        for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i)
+            ob_backend->canvas_place(self->grip_parts[i], &p[i], NULL);
+        SIZE_SET(self->grip_size, w, h);
+    }
+    ob_backend->canvas_show(self->grip, TRUE);
+}
+
 ObFrame *frame_new(ObClient *client)
 {
     ObCanvasFlags flags;
@@ -120,6 +194,8 @@ ObFrame *frame_new(ObClient *client)
     self->rgriptop = createWindow(self->window, flags);
     self->rgripbottom = createWindow(self->window, flags);
 
+    make_grip(self);
+
     self->focused = FALSE;
 
     /* the other stuff is shown based on decor settings */
@@ -154,6 +230,7 @@ void frame_free(ObFrame *self)
 {
     free_theme_statics(self);
 
+    ob_backend->canvas_free(self->grip);
     ob_backend->canvas_free(self->window);
 
     g_slice_free(ObFrame, self);
@@ -170,6 +247,7 @@ void frame_show(ObFrame *self)
         grab_server(TRUE);
         ob_backend->surface_show(self->client->window, TRUE);
         ob_backend->canvas_show(self->window, TRUE);
+        adjust_grip(self);
         grab_server(FALSE);
     }
 }
@@ -180,6 +258,7 @@ void frame_hide(ObFrame *self)
         self->visible = FALSE;
         if (!frame_iconify_animating(self))
             ob_backend->canvas_show(self->window, FALSE);
+        adjust_grip(self);
         /* we unmap the client itself so that we can get MapRequest
            events, and because the ICCCM tells us to! */
         ob_backend->surface_show(self->client->window, FALSE);
@@ -189,6 +268,8 @@ void frame_hide(ObFrame *self)
 
 void frame_adjust_theme(ObFrame *self)
 {
+    /* the margin may be another one now */
+    SIZE_SET(self->grip_size, 0, 0);
     free_theme_statics(self);
     set_theme_statics(self);
 }
@@ -772,6 +853,8 @@ void frame_adjust_area(ObFrame *self, gboolean moved,
             self->oldsize = self->size;
         }
 
+        adjust_grip(self);
+
         /* if this occurs while we are focus cycling, the indicator needs to
            match the changes */
         if (focus_cycle_target == self->client)
@@ -888,6 +971,8 @@ void frame_adjust_icon(ObFrame *self)
 
 void frame_grab_client(ObFrame *self)
 {
+    guint i;
+
     /* DO NOT map the client window here. we used to do that, but it is bogus.
        we need to set up the client's dimensions and everything before we
        send a mapnotify or we create race conditions.
@@ -951,10 +1036,14 @@ void frame_grab_client(ObFrame *self)
     window_add(&self->rgripright, CLIENT_AS_WINDOW(self->client));
     window_add(&self->rgriptop, CLIENT_AS_WINDOW(self->client));
     window_add(&self->rgripbottom, CLIENT_AS_WINDOW(self->client));
+    for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i)
+        window_add(&self->grip_parts[i], CLIENT_AS_WINDOW(self->client));
 }
 
 void frame_release_client(ObFrame *self)
 {
+    guint i;
+
     /* if there was any animation going on, kill it */
     if (self->iconify_animation_timer)
         g_source_remove(self->iconify_animation_timer);
@@ -1009,6 +1098,8 @@ void frame_release_client(ObFrame *self)
     window_remove(self->rgripright);
     window_remove(self->rgriptop);
     window_remove(self->rgripbottom);
+    for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i)
+        window_remove(self->grip_parts[i]);
 
     if (self->flash_timer) g_source_remove(self->flash_timer);
 }
@@ -1298,6 +1389,7 @@ ObFrameContext frame_context(ObClient *client, ObWindowId win,
 {
     ObFrame *self;
     ObWindow *obwin;
+    guint i;
 
     if (moveresize_in_progress)
         return OB_FRAME_CONTEXT_MOVE_RESIZE;
@@ -1426,6 +1518,8 @@ ObFrameContext frame_context(ObClient *client, ObWindowId win,
     if (win == self->icon)              return OB_FRAME_CONTEXT_ICON;
     if (win == self->desk)              return OB_FRAME_CONTEXT_ALLDESKTOPS;
     if (win == self->shade)             return OB_FRAME_CONTEXT_SHADE;
+    for (i = 0; i < OB_FRAME_NUM_GRIPS; ++i)
+        if (win == self->grip_parts[i]) return grips[i].context;
 
     return OB_FRAME_CONTEXT_NONE;
 }
@@ -1714,6 +1808,7 @@ void frame_end_iconify_animation(gpointer data)
     self->iconify_animation_timer = 0;
 
     ob_backend->canvas_place(self->window, &self->area, NULL);
+    adjust_grip(self);
     /* we delay re-rendering until after we're done animating */
     framerender_frame(self);
     ob_backend->flush(FALSE);
@@ -1746,6 +1841,7 @@ void frame_begin_iconify_animation(ObFrame *self, gboolean iconifying)
     } else
         new_anim = TRUE;
     self->iconify_animation_going = iconifying ? 1 : -1;
+    adjust_grip(self);
 
     /* set the ending time */
     if (set_end)

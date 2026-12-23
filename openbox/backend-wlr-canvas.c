@@ -92,6 +92,7 @@ WlrLayer lw_canvas_layer(ObCanvasLayer layer)
 {
     switch (layer) {
     case OB_CANVAS_DECOR:
+    case OB_CANVAS_GRIP:
     case OB_CANVAS_DIALOG:
         return WLR_LAYER_WINDOWS;
     case OB_CANVAS_PANEL:
@@ -135,6 +136,13 @@ static WlrCanvas *canvas_make(struct wlr_scene_tree *parent,
     c->content->node.data = c;
     c->width = c->height = 1;
     c->cursor = OB_CURSOR_NONE;
+    if (layer == OB_CANVAS_GRIP) {
+        /* the scene finds what is under the pointer by what it shows */
+        static const float clear[4] = { 0, 0, 0, 0 };
+
+        c->fill = wlr_scene_rect_create(c->content, 1, 1, clear);
+        c->fill->node.data = c;
+    }
     /* like an X window, it shows once it is asked to */
     wlr_scene_node_set_enabled(&c->tree->node, FALSE);
     return c;
