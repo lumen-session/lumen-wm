@@ -92,7 +92,9 @@ quit; client "A can on"; until_ has "1 120 0 5000 3"; ok $? "and are there the n
 quit; printf '[A]\non=true\ngains=0;0;0;0;0;0;0;0;\nhighpass=maybe\nhighpass-hz=9999\nlowpass-hz=-5\nspace=cave\n' >"$INI"
 client "A can on"; until_ has "0 300 0 8000 0"; ok $? "what makes no sense is the default"
 tell high 0 80; sleep 0.7; ! grep -q 'pass\|space' "$INI"; ok $? "and the default is not written"
-tell compare 1; sleep 0.2; tell gain 0 -12; pactl set-default-sink B; until_ says "B can off"; pactl set-default-sink A
+# not in the same instant: PipeWire then has another default now and then without
+# telling its clients, pw-metadata neither
+tell compare 1; sleep 0.2; tell gain 0 -12; sleep 0.2; pactl set-default-sink B; until_ says "B can off"; pactl set-default-sink A
 until_ says "A can on"; until_ filter_is 1; play 60 0.2; until_ near A 50; ok $? "another output ends the comparison ($(level A))"
 # what tells the filter is late, and the output is another by then
 mkdir "$WORK/late"; printf '#!/bin/sh\n[ "$1" = set-param ] && [ -e %s/slow ] && sleep 2\nexec %s "$@"\n' "$WORK" "$(command -v pw-cli)" >"$WORK/late/pw-cli"
