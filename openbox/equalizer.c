@@ -270,6 +270,9 @@ static void start(void)
         E.starts = 0;
     }
     ++E.starts;
+    /* one that is late to tell the filter before would tell this one */
+    if (E.tool) kill(E.tool, SIGKILL);
+    E.tool = 0;
     if (!g_file_set_contents(name, text, -1, &err)) {
         g_message("Can't start the equalizer: %s", err->message);
         g_error_free(err);

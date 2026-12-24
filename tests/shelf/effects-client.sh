@@ -94,6 +94,12 @@ client "A can on"; until_ has "0 300 0 8000 0"; ok $? "what makes no sense is th
 tell high 0 80; sleep 0.7; ! grep -q 'pass\|space' "$INI"; ok $? "and the default is not written"
 tell compare 1; sleep 0.2; tell gain 0 -12; pactl set-default-sink B; until_ says "B can off"; pactl set-default-sink A
 until_ says "A can on"; until_ filter_is 1; play 60 0.2; until_ near A 50; ok $? "another output ends the comparison ($(level A))"
+# what tells the filter is late, and the output is another by then
+mkdir "$WORK/late"; printf '#!/bin/sh\n[ "$1" = set-param ] && [ -e %s/slow ] && sleep 2\nexec %s "$@"\n' "$WORK" "$(command -v pw-cli)" >"$WORK/late/pw-cli"
+chmod +x "$WORK/late/pw-cli"; quit; PATH=$WORK/late:$PATH client "A can on"; until_ filter_is 1; until_ near A 50
+touch "$WORK/slow"; tell gain 0 12; sleep 0.2; tell gain 0 -12; pactl set-default-sink B; until_ says "B can off"
+pactl set-default-sink A; until_ says "A can on"; until_ filter_is 1; until_ near A 50; sleep 2.2; near A 50
+ok $? "what was for the filter before is not for the next ($(level A))"; rm "$WORK/slow"
 quit
 
 # ---- a PipeWire without what the limiter is made of
