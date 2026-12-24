@@ -193,6 +193,7 @@ static void test_texts(void)
     p = eq_props(&s, FALSE, TRUE);
     dry = eq_props(&s, TRUE, TRUE);
     c = eq_config(&s, "a \"b\\c", FALSE, TRUE);
+    g_assert_nonnull(strstr(c, "rtportal.enabled = false"));
     plain = eq_config(&s, NULL, FALSE, FALSE);
     setlocale(LC_ALL, "C");
     has(p, "\"b1L:Gain\" 1.0");

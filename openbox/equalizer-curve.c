@@ -528,6 +528,9 @@ gchar *eq_config(const EqSettings *settings, const gchar *output,
 {
     Graph g = { g_string_new(NULL), g_string_new(NULL) };
     const gchar *end = limiter ? "out" : "mix";
+    /* the portal takes the request for a real time thread and may do nothing,
+       and then the sound breaks up when the computer is busy: RTKit is asked,
+       as who starts before there is a portal does */
     GString *s = g_string_new(
         "# Made by Lumen each time it starts the equalizer\n"
         "context.spa-libs = {\n"
@@ -535,7 +538,8 @@ gchar *eq_config(const EqSettings *settings, const gchar *output,
         "  support.* = support/libspa-support\n"
         "}\n"
         "context.modules = [\n"
-        "  { name = libpipewire-module-rt args = { }"
+        "  { name = libpipewire-module-rt"
+        " args = { rtportal.enabled = false }"
         " flags = [ ifexists nofail ] }\n"
         "  { name = libpipewire-module-protocol-native }\n"
         "  { name = libpipewire-module-client-node }\n"
