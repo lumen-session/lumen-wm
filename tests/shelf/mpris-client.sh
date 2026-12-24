@@ -32,7 +32,7 @@ now() { tail -1 "$WORK/out"; }
 says() { [ "$(now)" = "$1" ]; }
 do_() { echo "$*" >&3; }
 
-dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" >/dev/null 2>&1 &
+dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS" >/dev/null 2>&1 & BUS=$!
 until_ test -S "$WORK/bus"
 mkfifo "$WORK/in" "$WORK/a" "$WORK/b"
 "$CLIENT" <"$WORK/in" >"$WORK/out" 2>"$WORK/err" & PID=$!
@@ -72,6 +72,13 @@ ok $? "a title of none is of the one that plays"
 do_ close; do_ say; until_ says none; ok $? "closed, it knows nothing"
 lines=$(wc -l <"$WORK/out"); a track 0; a seek 3; sleep 0.4; [ "$(wc -l <"$WORK/out")" = "$lines" ]; ok $? "nor listens"
 
+# many changes at once are not as many questions
+do_ open Two; until_ says "Two|Band, Friend|Record|225|playing|>-no tags.ogg/|>Four/Band, Friend|>Five/Band, Friend"
+was=$(grep -c GetTracks "$WORK/a.out"); for i in $(seq 200); do echo "tracks One Two Six"; done >&5
+until_ says "Two|Band, Friend|Record|225|playing|>Six/Band, Friend"; sleep 0.3
+[ $(($(grep -c GetTracks "$WORK/a.out") - was)) -lt 100 ]; ok $? "200 changes of the list are not 200 questions ($(($(grep -c GetTracks "$WORK/a.out") - was)))"
+do_ close
+
 # one that does not answer
 a hang on; sleep 0.1; do_ open One; do_ close; do_ open One; do_ close; sleep 0.2; kill -0 $PID; ok $? "closed before it was answered"
 do_ open Three; until_ says "Three|Band, Friend|Record|225|paused"; ok $? "a player that hangs does not hide the other ($(now))"
@@ -88,10 +95,16 @@ if command -v cvlc >/dev/null && command -v ffmpeg >/dev/null; then
     if until_ sh -c 'dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames | grep -q MediaPlayer2.vlc'; then
         do_ open Uno; until_ sh -c "tail -1 '$WORK/out' | grep -q '^Uno|Grupo|.*|20|playing.*>Dos.*>Tres'"
         ok $? "VLC's list ($(now))"
-        do_ play 1; until_ sh -c "tail -1 '$WORK/out' | grep -q '^Tres|'"; ok $? "and it plays what is chosen ($(now))"
+        dos=$(dbus-send --session --print-reply --dest=org.mpris.MediaPlayer2.vlc /org/mpris/MediaPlayer2 org.freedesktop.DBus.Properties.Get string:org.mpris.MediaPlayer2.TrackList string:Tracks | grep -o '/org/videolan/vlc/playlist/[0-9]*' | sed -n 2p)
+        dbus-send --session --print-reply --dest=org.mpris.MediaPlayer2.vlc /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.TrackList.RemoveTrack objpath:"$dos" >/dev/null
+        until_ sh -c "tail -1 '$WORK/out' | grep -q '^Uno|.*playing|>Tres/Grupo$'"; ok $? "one that is taken from it goes ($(now))"
+        do_ play 0; until_ sh -c "tail -1 '$WORK/out' | grep -q '^Tres|'"; ok $? "and it plays what is chosen ($(now))"
     fi
     kill $VLC; wait $VLC 2>/dev/null
 fi
+# the end of the bus is not the end of who asks
+do_ open Uno; sleep 0.3; kill $BUS; wait $BUS 2>/dev/null; sleep 0.4; do_ close; do_ open Uno; sleep 0.2
+kill -0 $PID; ok $? "the bus ends, and it goes on"
 kill -0 $PID && [ ! -s "$WORK/err" ]; ok $? "nothing to complain about $(head -c 300 "$WORK/err")"
 echo "1..$n"
 [ "$fails" = 0 ]

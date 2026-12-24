@@ -4211,7 +4211,8 @@ static void info_changed(void)
 /* The card is of what the island says */
 static void info_ask(void)
 {
-    if (I.kind == INFO_MUSIC) {
+    /* without a bus, GLib would wait for one to start */
+    if (I.kind == INFO_MUSIC && tray_have_bus()) {
         gchar *title = feed_line(&S.media, 1);
         mpris_open(title, info_changed);
         g_free(title);
@@ -4263,7 +4264,8 @@ static gboolean info_leave(gpointer data)
 /* The pointer is on this island of the shelf, or on none */
 static void info_hover(InfoKind kind)
 {
-    if (kind == I.over) return;
+    /* one that closed by itself opens again */
+    if (kind == I.over && (kind == INFO_NONE || I.win || I.open_id)) return;
     I.over = kind;
     info_stop(&I.open_id);
     if (!config_shelf_previews || kind == INFO_NONE) {

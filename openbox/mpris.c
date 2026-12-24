@@ -53,6 +53,9 @@ static struct {
     gchar           *name;             /* the player, or NULL */
     guint            subs[3];
     gchar           *track;            /* the id of what plays, or NULL */
+    gboolean         asking, listing;  /* one of each at a time: what it tells
+                                          meanwhile is asked for after it */
+    gboolean         ask_again, list_again;
     gint64           position, at;     /* and when it was there; -1 */
     gdouble          rate;
     MprisNow         now;
@@ -181,15 +184,28 @@ static void got_props(GObject *bus, GAsyncResult *res, gpointer data)
         g_variant_is_of_type(v, G_VARIANT_TYPE_VARDICT)) took_props(v);
     if (v) g_variant_unref(v);
     g_free(data);
+    /* or that closed the card */
+    if (gone || !M.changed) return;
+    M.asking = FALSE;
+    if (M.ask_again) ask_player();
 }
 
 static void ask_player(void)
 {
+    M.ask_again = M.asking;
+    if (M.asking || !M.name) return;
+    M.asking = TRUE;
     call(M.name, PATH, PROPS, "GetAll", g_variant_new("(s)", PLAYER),
          got_props, g_strdup(M.name));
 }
 
 /* ---- its list ------------------------------------------------------------- */
+
+static void listed(void)
+{
+    M.listing = FALSE;
+    if (M.list_again) ask_list();
+}
 
 static void got_tracks(GObject *bus, GAsyncResult *res, gpointer data)
 {
@@ -231,11 +247,13 @@ static void got_tracks(GObject *bus, GAsyncResult *res, gpointer data)
     }
     if (v) g_variant_unref(v);
     g_free(data);
+    /* unless that closed the card */
+    if (!gone && M.changed) listed();
 }
 
 static void got_ids(GObject *bus, GAsyncResult *res, gpointer data)
 {
-    gboolean gone;
+    gboolean gone, more = FALSE;
     GVariant *v = reply(bus, res, &gone);
 
     if (gone) { if (v) g_variant_unref(v); g_free(data); return; }
@@ -246,7 +264,7 @@ static void got_ids(GObject *bus, GAsyncResult *res, gpointer data)
         const gchar **ids = g_variant_get_objv(v, &n);
         for (i = 0; i < n && !from; ++i)
             if (!g_strcmp0(ids[i], M.track)) from = i + 1;
-        if (from < n)
+        if ((more = from < n))
             call(M.name, PATH, LIST, "GetTracksMetadata",
                  g_variant_new("(@ao)", g_variant_new_objv(
                                    ids + from, MIN(n - from, TRACKS))),
@@ -259,11 +277,15 @@ static void got_ids(GObject *bus, GAsyncResult *res, gpointer data)
     }
     if (v) g_variant_unref(v);
     g_free(data);
+    if (!more && M.changed) listed();
 }
 
 /* A player without one answers with an error, and that is all */
 static void ask_list(void)
 {
+    M.list_again = M.listing;
+    if (M.listing || !M.name) return;
+    M.listing = TRUE;
     call(M.name, PATH, PROPS, "Get", g_variant_new("(ss)", LIST, "Tracks"),
          got_ids, g_strdup(M.track));
 }
@@ -282,7 +304,14 @@ static void got_signal(GDBusConnection *bus, const gchar *sender,
         g_variant_get(args, "(x)", &M.position);
         M.at = g_get_monotonic_time();
         M.changed();
-    } else ask_player();
+    } else {
+        /* VLC tells so of its list too */
+        const gchar *of = "";
+        if (g_variant_is_of_type(args, G_VARIANT_TYPE("(sa{sv}as)")))
+            g_variant_get_child(args, 0, "&s", &of);
+        if (!strcmp(of, LIST)) ask_list();
+        else if (!strcmp(of, PLAYER)) ask_player();
+    }
 }
 
 static void leave_player(void)
@@ -417,6 +446,8 @@ static void got_bus(GObject *source, GAsyncResult *res, gpointer data)
     GDBusConnection *bus = g_bus_get_finish(res, &err);
 
     (void)source; (void)data;
+    /* it would end the desktop with the bus */
+    if (bus) g_dbus_connection_set_exit_on_close(bus, FALSE);
     if (bus && M.changed && !M.bus) {
         M.bus = bus;
         look();

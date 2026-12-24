@@ -122,6 +122,7 @@ music Playing "Something else" Somebody; sleep 1.4
 at "$MX" $Y; until_ opened; sleep 0.5; high 146; ok $? "without a player, what the island knows ($(card))"
 shot alone
 music ""; until_ gone; ok $? "nothing plays any more: neither does the card"
+music Playing Again Somebody; sleep 1.5; at $((MX + 4)) $Y; until_ opened; ok $? "it plays again, and there it is"
 music Playing One "Band, Friend"; at 600 200; sleep 1.4
 
 # ---- the weather
