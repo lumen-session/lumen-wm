@@ -19,6 +19,8 @@
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
+#include "mpris.h"
+#include "weather-details.h"
 #include "equalizer.h"
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
@@ -1250,7 +1252,10 @@ static gint weather_days(Day days[3])
     gint i, n = 0;
     for (i = 2; i < 5; ++i) {
         gchar *l = feed_line(&S.weather, i);
-        gchar **v = g_strsplit(l, "|", 3);
+        gchar **v;
+
+        if (!*l) { g_free(l); break; }   /* the rest is for its card */
+        v = g_strsplit(l, "|", 3);
         if (g_strv_length(v) == 3) {
             days[n].day = g_strdup(v[0]);
             days[n].temp = g_strdup(v[1]);
@@ -3553,6 +3558,28 @@ static gboolean preview_find(void)
     return P.clients->len > 0;
 }
 
+/* An empty card of w by h, with s of room around it for its shadow */
+static void card_back(cairo_t *cr, gint s, gint w, gint h)
+{
+    const gint ww = w + 2 * s, wh = h + 2 * s;
+    const Material *m = S.m;
+
+    if (s) {
+        shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
+        shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
+    } else {
+        set_rgb(cr, m->body, 1);
+        cairo_paint(cr);
+    }
+    rrect(cr, s, s, w, h, s ? ISLAND_R : 0);
+    set_rgb(cr, m->body, 1);
+    cairo_fill(cr);
+    rrect(cr, s + 0.5, s + 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
+    cairo_set_line_width(cr, 1);
+    set_rgb(cr, m->stroke, m->stroke_a);
+    cairo_stroke(cr);
+}
+
 static void preview_card(gint n, gint *x, gint *y)
 {
     *x = CARD_PAD + (n % P.per_row) * (THUMB_W + 2 * CARD_PAD);
@@ -3572,21 +3599,8 @@ static void preview_paint(void)
     dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(dst);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-    if (s) {
-        shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
-        shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
-    } else {
-        set_rgb(cr, m->body, 1);
-        cairo_paint(cr);
-    }
+    card_back(cr, s, w, h);
     cairo_translate(cr, s, s);
-    rrect(cr, 0, 0, w, h, s ? ISLAND_R : 0);
-    set_rgb(cr, m->body, 1);
-    cairo_fill(cr);
-    rrect(cr, 0.5, 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
-    cairo_set_line_width(cr, 1);
-    set_rgb(cr, m->stroke, m->stroke_a);
-    cairo_stroke(cr);
 
     for (i = 0; i < P.clients->len; ++i) {
         ObClient *c = g_ptr_array_index(P.clients, i);
@@ -3805,6 +3819,503 @@ static void preview_client_gone(ObClient *c, gpointer data)
     }
 }
 
+/* One of the island's, HIT_PREV and on */
+static void media_button(gint h)
+{
+    const gchar *cmd = h == HIT_PREV ? config_shelf_media->previous :
+                       h == HIT_TOGGLE ? config_shelf_media->toggle :
+                       config_shelf_media->next;
+    if (!cmd) return;
+    launch(cmd);
+    /* show what the click changed (the track, play or pause) */
+    g_timeout_add(600, refresh_media_later, NULL);
+}
+
+/* ---- the cards of the weather and of the music ---------------------------- */
+
+#define INFO_W      320
+#define INFO_PAD    16
+#define INFO_IN     (INFO_W - 2 * INFO_PAD)
+#define INFO_MS     500  /* how often what they show is looked at */
+#define INFO_NOW_H  42   /* the temperature and the sky */
+#define INFO_FACT_H 20
+#define INFO_HOUR_H 62
+#define INFO_ROW_H  26   /* a day, and a track */
+#define INFO_GAP    12   /* and a line in its middle */
+#define INFO_ART    72
+#define INFO_BAR_H  26
+#define INFO_TRACKS 6    /* that are seen at a time */
+
+typedef enum { INFO_NONE, INFO_WEATHER, INFO_MUSIC } InfoKind;
+
+/* What an island has no room for, over it while the pointer is there */
+static struct {
+    InfoKind    kind;      /* the one that shows, or that will */
+    InfoKind    over;      /* the island under the pointer */
+    ObWindowId  win;       /* 0 when it isn't shown */
+    Rect        area;      /* on the screen, without the shadow */
+    gint        margin;
+    gint        buttons_y, tracks_y, tracks;   /* the music's, in the card */
+    guint       first;     /* of the tracks that are seen */
+    gint        hover;     /* a track, or HIT_PREV and on, or -1 */
+    guint       open_id, close_id, live_id;
+} I = { .hover = -1 };
+
+/* A line in w pixels from x, its middle at y */
+static void info_text(cairo_t *cr, const gchar *str, gdouble px,
+                      PangoWeight weight, PangoAlignment align, gdouble x,
+                      gdouble y, gdouble w, gdouble alpha)
+{
+    PangoLayout *l = text(cr, str, px, weight);
+    PangoRectangle lg;
+
+    pango_layout_set_single_paragraph_mode(l, TRUE);
+    pango_layout_set_width(l, w * PANGO_SCALE);
+    pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
+    pango_layout_set_alignment(l, align);
+    pango_layout_get_pixel_extents(l, NULL, &lg);
+    set_rgb(cr, S.m->ink, alpha);
+    cairo_move_to(cr, x, y - lg.height / 2.0);
+    pango_cairo_show_layout(cr, l);
+    g_object_unref(l);
+}
+
+static void info_rule(cairo_t *cr, gint y)
+{
+    cairo_rectangle(cr, INFO_PAD, y + INFO_GAP / 2, INFO_IN, 1);
+    set_rgb(cr, S.m->divider, S.m->divider_a);
+    cairo_fill(cr);
+}
+
+/* The weather's card. Without cr, only its height; the days are fewer when
+   they don't fit. */
+static gint info_weather(cairo_t *cr, const WeatherDetails *w, gint max_h)
+{
+    const gint facts = (w->n_facts + 1) / 2 * INFO_FACT_H;
+    gint y = INFO_PAD, days = w->n_days;
+    gint i;
+
+    if (cr) {
+        gchar *temp = feed_line(&S.weather, 0);
+        gchar *sky = feed_line(&S.weather, 1);
+        const gint tw = MIN(text_width(cr, temp, 32, PANGO_WEIGHT_SEMIBOLD),
+                            INFO_IN / 2);
+        info_text(cr, temp, 32, PANGO_WEIGHT_SEMIBOLD, PANGO_ALIGN_LEFT,
+                  INFO_PAD, y + INFO_NOW_H / 2 - 4, tw + 1, 1);
+        info_text(cr, sky, 15, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
+                  INFO_PAD + tw + 12, y + INFO_NOW_H / 2 - 2,
+                  INFO_IN - tw - 12, 0.75);
+        g_free(temp);
+        g_free(sky);
+    }
+    y += INFO_NOW_H;
+    for (i = 0; cr && i < (gint)w->n_facts; ++i) {
+        const gdouble cw = (INFO_IN - 20) / 2.0;
+        const gdouble x = INFO_PAD + i % 2 * (cw + 20);
+        const gdouble cy = y + i / 2 * INFO_FACT_H + INFO_FACT_H / 2.0;
+        const gint vw = MIN(text_width(cr, w->facts[i].value, 13,
+                                       PANGO_WEIGHT_SEMIBOLD), cw * 0.6);
+        info_text(cr, w->facts[i].name, 13, PANGO_WEIGHT_NORMAL,
+                  PANGO_ALIGN_LEFT, x, cy, cw - vw - 6, 0.62);
+        info_text(cr, w->facts[i].value, 13, PANGO_WEIGHT_SEMIBOLD,
+                  PANGO_ALIGN_RIGHT, x + cw - vw - 1, cy, vw + 1, 1);
+    }
+    y += facts;
+    if (w->n_hours) {
+        if (cr) info_rule(cr, y);
+        y += INFO_GAP;
+        for (i = 0; cr && i < (gint)w->n_hours; ++i) {
+            const gdouble cw = INFO_IN / (gdouble)w->n_hours;
+            const gdouble x = INFO_PAD + i * cw;
+            info_text(cr, w->hours[i].name, DATE_PX, PANGO_WEIGHT_MEDIUM,
+                      PANGO_ALIGN_CENTER, x, y + 10, cw, 0.62);
+            glyph_weather(cr, w->hours[i].glyph, x + cw / 2, y + 31,
+                          S.m->ink);
+            info_text(cr, w->hours[i].temp, 13, PANGO_WEIGHT_SEMIBOLD,
+                      PANGO_ALIGN_CENTER, x, y + 52, cw, 1);
+        }
+        y += INFO_HOUR_H;
+    }
+    max_h -= y + INFO_PAD + (w->foot ? INFO_FACT_H + INFO_GAP : 0) + INFO_GAP;
+    days = CLAMP(max_h / INFO_ROW_H, 0, days);
+    if (days) {
+        if (cr) info_rule(cr, y);
+        y += INFO_GAP;
+        for (i = 0; cr && i < days; ++i) {
+            const WeatherDay *d = &w->days[i];
+            const gdouble cy = y + i * INFO_ROW_H + INFO_ROW_H / 2.0;
+            info_text(cr, d->name, 13, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
+                      INFO_PAD, cy, 84, 1);
+            glyph_weather(cr, d->glyph, INFO_PAD + 104, cy, S.m->ink);
+            info_text(cr, d->rain, 12, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_RIGHT,
+                      INFO_PAD + 122, cy, 48, 0.62);
+            info_text(cr, d->low, 13, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_RIGHT,
+                      INFO_PAD + INFO_IN - 108, cy, 48, 0.62);
+            info_text(cr, d->high, 13, PANGO_WEIGHT_SEMIBOLD,
+                      PANGO_ALIGN_RIGHT, INFO_PAD + INFO_IN - 52, cy, 52, 1);
+        }
+        y += days * INFO_ROW_H;
+    }
+    if (w->foot) {
+        if (cr) {
+            info_rule(cr, y);
+            info_text(cr, w->foot, 12, PANGO_WEIGHT_NORMAL,
+                      PANGO_ALIGN_CENTER, INFO_PAD,
+                      y + INFO_GAP + INFO_FACT_H / 2.0, INFO_IN, 0.62);
+        }
+        y += INFO_GAP + INFO_FACT_H;
+    }
+    return y + INFO_PAD;
+}
+
+static gchar *info_time(gint64 us)
+{
+    const gint s = MIN(us / 1000000, 359999);
+
+    return s >= 3600 ?
+        g_strdup_printf("%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) :
+        g_strdup_printf("%d:%02d", s / 60, s % 60);
+}
+
+/* What the player says, if it is of what the island shows: it may be a moment
+   behind */
+static const MprisNow *info_player(void)
+{
+    const MprisNow *n = mpris_now();
+    gchar *title = feed_line(&S.media, 1);
+    const gboolean same = n && !strcmp(n->title, title);
+
+    g_free(title);
+    return same ? n : NULL;
+}
+
+/* The music's card, as the weather's: the tracks are fewer */
+static gint info_music(cairo_t *cr, gint max_h)
+{
+    const MprisNow *n = info_player();
+    const gint64 at = n ? mpris_position() : -1;
+    const guint tracks = n ? n->next->len : 0;
+    gint y = INFO_PAD;
+    guint i;
+
+    if (cr) {
+        gchar *title = feed_line(&S.media, 1);
+        gchar *artist = feed_line(&S.media, 2);
+        cairo_surface_t *ic = icon_scaled(S.art, INFO_ART, INFO_ART, TRUE);
+        const gint x = INFO_PAD + INFO_ART + 14, w = INFO_W - INFO_PAD - x;
+        const gboolean album = n && *n->album;
+
+        cairo_save(cr);
+        rrect(cr, INFO_PAD, y, INFO_ART, INFO_ART, 10);
+        cairo_clip(cr);
+        if (ic) cairo_set_source_surface(cr, ic, INFO_PAD, y);
+        else set_rgb(cr, S.m->ink, 0.14);
+        cairo_paint(cr);
+        cairo_restore(cr);
+        info_text(cr, title, 16, PANGO_WEIGHT_SEMIBOLD, PANGO_ALIGN_LEFT, x,
+                  y + (album ? 14 : 24), w, 1);
+        info_text(cr, artist, 13, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_LEFT, x,
+                  y + (album ? 37 : 48), w, 0.75);
+        if (album)
+            info_text(cr, n->album, 12, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_LEFT,
+                      x, y + 57, w, 0.55);
+        g_free(title);
+        g_free(artist);
+    }
+    y += INFO_ART + 6;
+    if (at >= 0 && n->length > 0) {
+        if (cr) {
+            const gdouble bx = INFO_PAD + 46, bw = INFO_IN - 92;
+            const gdouble cy = y + INFO_BAR_H / 2.0;
+            gchar *t = info_time(at);
+            info_text(cr, t, DATE_PX, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
+                      INFO_PAD, cy, 44, 0.62);
+            g_free(t);
+            t = info_time(n->length);
+            info_text(cr, t, DATE_PX, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_RIGHT,
+                      INFO_PAD + INFO_IN - 44, cy, 44, 0.62);
+            g_free(t);
+            rrect(cr, bx, cy - 2, bw, 4, 2);
+            set_rgb(cr, S.m->ink, 0.16);
+            cairo_fill(cr);
+            rrect(cr, bx, cy - 2, MAX(4, bw * at / n->length), 4, 2);
+            set_rgb(cr, S.m->accent, 1);
+            cairo_fill(cr);
+        }
+        y += INFO_BAR_H;
+    }
+    y += 4;
+    I.buttons_y = y;
+    for (i = 0; cr && i < 3; ++i) {
+        const gdouble cx = INFO_W / 2.0 + ((gint)i - 1) * (BTN + 14);
+        const gdouble cy = y + BTN / 2.0;
+        cairo_arc(cr, cx, cy, BTN / 2.0, 0, 2 * G_PI);
+        set_rgb(cr, S.m->ink, (i == 1 ? 0.18 : 0.09) +
+                (I.hover == HIT_PREV - (gint)i ? 0.10 : 0));
+        cairo_fill(cr);
+        if (i == 0) glyph_prev(cr, cx, cy, S.m->ink);
+        else if (i == 1) (media_playing() ? glyph_pause : glyph_play)
+                             (cr, cx, cy, S.m->ink);
+        else glyph_next(cr, cx, cy, S.m->ink);
+    }
+    y += BTN;
+    I.tracks = CLAMP((max_h - y - 2 * INFO_GAP - INFO_FACT_H) / INFO_ROW_H, 0,
+                     (gint)MIN(tracks, INFO_TRACKS));
+    I.first = MIN(I.first, tracks - I.tracks);
+    if (I.tracks) {
+        if (cr) {
+            info_rule(cr, y + 2);
+            info_text(cr, n->shuffle ? _("Playlist") : _("Up next"), 12,
+                      PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT, INFO_PAD,
+                      y + INFO_GAP + INFO_FACT_H / 2.0 + 2, INFO_IN, 0.62);
+        }
+        y += INFO_GAP + INFO_FACT_H + 2;
+        I.tracks_y = y;
+        for (i = 0; cr && (gint)i < I.tracks; ++i) {
+            const MprisTrack *t = g_ptr_array_index(n->next, I.first + i);
+            const gdouble ry = y + (gint)i * INFO_ROW_H;
+            gdouble tw;
+            if (I.hover == (gint)i) {
+                rrect(cr, INFO_PAD - 8, ry, INFO_IN + 16, INFO_ROW_H, 7);
+                set_rgb(cr, S.m->hover, S.m->hover_a);
+                cairo_fill(cr);
+            }
+            tw = MIN(text_width(cr, t->title, 13, PANGO_WEIGHT_MEDIUM) + 1,
+                     INFO_IN * (*t->artist ? 0.65 : 1));
+            info_text(cr, t->title, 13, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
+                      INFO_PAD, ry + INFO_ROW_H / 2.0, tw, 1);
+            info_text(cr, t->artist, 12, PANGO_WEIGHT_NORMAL,
+                      PANGO_ALIGN_LEFT, INFO_PAD + tw + 8,
+                      ry + INFO_ROW_H / 2.0, INFO_IN - tw - 8, 0.55);
+        }
+        y += I.tracks * INFO_ROW_H;
+        return y + INFO_PAD - 6;
+    }
+    return y + INFO_PAD;
+}
+
+static void info_stop(guint *id)
+{
+    if (*id) g_source_remove(*id);
+    *id = 0;
+}
+
+static void info_close(void)
+{
+    info_stop(&I.open_id);
+    info_stop(&I.close_id);
+    info_stop(&I.live_id);
+    mpris_close();
+    if (I.win) ob_backend->canvas_free(I.win);
+    I.win = 0;
+    I.kind = INFO_NONE;
+    I.hover = -1;
+    I.first = 0;
+}
+
+/* The island it is about: its middle and its width, both 0 without it */
+static void info_island(InfoKind kind, gint *x, gint *w)
+{
+    *x = *w = 0;
+    if (kind == INFO_WEATHER && S.weather_w) {
+        *x = S.weather_x;
+        *w = S.weather_w;
+    } else if (kind == INFO_MUSIC && S.media_w) {
+        *x = S.media_x;
+        *w = S.media_w;
+    }
+}
+
+/* The island at x, y of the shelf that has a card */
+static InfoKind info_at(gint x, gint y)
+{
+    InfoKind k;
+
+    if (y < S.island_y || y >= S.island_y + ISLAND_H) return INFO_NONE;
+    for (k = INFO_WEATHER; k <= INFO_MUSIC; ++k) {
+        gint ix, iw;
+        info_island(k, &ix, &iw);
+        if (iw && x >= ix && x < ix + iw) return k;
+    }
+    return INFO_NONE;
+}
+
+/* Draw it as it is now, over its island. FALSE when there is nothing to
+   show. */
+static gboolean info_show(void)
+{
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
+    const gint bottom = S.wy + S.island_y - 8, max_h = bottom - mon->y - 8;
+    WeatherDetails *w = NULL;
+    gint ix, iw, ww, wh;
+    cairo_surface_t *dst;
+    cairo_t *cr;
+    ObImage img;
+    Rect r;
+
+    info_island(I.kind, &ix, &iw);
+    if (!S.ready || !S.shown || !iw) return FALSE;
+    if (I.kind == INFO_WEATHER && !(w = weather_details(S.weather.out)))
+        return FALSE;
+
+    if (!I.win) {
+        I.win = (ObWindowId)ob_backend->canvas_new(
+            OB_CANVAS_POPUP, OB_SURFACE_NONE, OB_CANVAS_INPUT_PRESS |
+            OB_CANVAS_INPUT_MOTION | OB_CANVAS_INPUT_CROSSING |
+            OB_CANVAS_ALPHA);
+        I.margin = ob_backend->canvas_has_alpha(I.win) ? CARD_SHADOW : 0;
+    }
+    I.area.width = INFO_W;
+    I.area.height = w ? info_weather(NULL, w, max_h) :
+        info_music(NULL, max_h);
+    I.area.x = CLAMP(S.wx + ix + iw / 2 - INFO_W / 2, mon->x + 8,
+                     MAX(mon->x + 8, mon->x + mon->width - 8 - INFO_W));
+    I.area.y = bottom - I.area.height;
+    ww = I.area.width + 2 * I.margin;
+    wh = I.area.height + 2 * I.margin;
+    paint_place(I.win, I.area.x - I.margin, I.area.y - I.margin, ww, wh);
+    RECT_SET(r, I.margin, I.margin, I.area.width, I.area.height);
+    ob_backend->canvas_set_input(I.win, &r, 1);
+
+    dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
+    cr = cairo_create(dst);
+    cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
+    card_back(cr, I.margin, I.area.width, I.area.height);
+    cairo_translate(cr, I.margin, I.margin);
+    if (w) info_weather(cr, w, max_h);
+    else info_music(cr, max_h);
+    cairo_destroy(cr);
+    weather_details_free(w);
+    cairo_surface_flush(dst);
+    img.data = (const guint32*)cairo_image_surface_get_data(dst);
+    img.width = ww;
+    img.height = wh;
+    img.stride = cairo_image_surface_get_stride(dst);
+    ob_backend->canvas_present(I.win, &img, NULL);
+    cairo_surface_destroy(dst);
+    ob_backend->canvas_show(I.win, TRUE);
+    ob_backend->flush(FALSE);
+    return TRUE;
+}
+
+/* The player told something */
+static void info_changed(void)
+{
+    if (!I.win || I.kind != INFO_MUSIC) return;
+    /* it plays another already: the island does not wait to know */
+    if (mpris_now() && !info_player()) refresh_feed(&S.media);
+    if (!info_show()) info_close();
+}
+
+/* The card is of what the island says */
+static void info_ask(void)
+{
+    if (I.kind == INFO_MUSIC) {
+        gchar *title = feed_line(&S.media, 1);
+        mpris_open(title, info_changed);
+        g_free(title);
+    }
+}
+
+static gboolean info_live(gpointer data)
+{
+    gint x, y;
+
+    (void)data;
+    /* should the pointer have left unseen */
+    if (!I.close_id && I.over != I.kind &&
+        (!ob_backend->pointer_position(&x, &y) ||
+         !RECT_CONTAINS(I.area, x, y)))
+    {
+        I.live_id = 0;
+        info_close();
+        return FALSE;
+    }
+    info_ask();
+    if (info_show()) return TRUE;
+    I.live_id = 0;
+    info_close();
+    return FALSE;
+}
+
+static gboolean info_open(gpointer data)
+{
+    (void)data;
+    I.open_id = 0;
+    I.hover = -1;
+    I.first = 0;
+    if (I.kind != INFO_MUSIC) mpris_close();
+    if (!info_show()) { info_close(); return FALSE; }
+    info_ask();
+    if (!I.live_id) I.live_id = g_timeout_add(INFO_MS, info_live, NULL);
+    return FALSE;
+}
+
+static gboolean info_leave(gpointer data)
+{
+    (void)data;
+    I.close_id = 0;
+    info_close();
+    return FALSE;
+}
+
+/* The pointer is on this island of the shelf, or on none */
+static void info_hover(InfoKind kind)
+{
+    if (kind == I.over) return;
+    I.over = kind;
+    info_stop(&I.open_id);
+    if (!config_shelf_previews || kind == INFO_NONE) {
+        if (I.win && !I.close_id)
+            I.close_id = g_timeout_add(CLOSE_MS, info_leave, NULL);
+        return;
+    }
+    info_stop(&I.close_id);
+    if (I.win && I.kind == kind) return;
+    I.kind = kind;
+    /* at once from one to the other */
+    if (I.win) info_open(NULL);
+    else I.open_id = g_timeout_add(OPEN_MS, info_open, NULL);
+}
+
+static void info_input(const ObInputEvent *e)
+{
+    const gint x = e->x - I.margin, y = e->y - I.margin;
+    gint i, n = -1;
+
+    if (I.kind == INFO_MUSIC) {
+        for (i = 0; i < 3; ++i) {
+            const gint bx = INFO_W / 2 + (i - 1) * (BTN + 14) - BTN / 2;
+            if (x >= bx && x < bx + BTN && y >= I.buttons_y &&
+                y < I.buttons_y + BTN) n = HIT_PREV - i;
+        }
+        if (I.tracks && x >= INFO_PAD - 8 && x < INFO_W - INFO_PAD + 8 &&
+            y >= I.tracks_y && y < I.tracks_y + I.tracks * INFO_ROW_H)
+            n = (y - I.tracks_y) / INFO_ROW_H;
+    }
+    switch (e->type) {
+    case OB_INPUT_LEAVE:
+        n = -1;
+        if (!I.close_id)
+            I.close_id = g_timeout_add(CLOSE_MS, info_leave, NULL);
+        break;
+    case OB_INPUT_ENTER:
+    case OB_INPUT_MOTION:
+        info_stop(&I.close_id);
+        break;
+    case OB_INPUT_BUTTON_PRESS:
+        if (e->button == 1 && n >= 0) mpris_play(I.first + n);
+        else if (e->button == 1 && n <= HIT_PREV) media_button(n);
+        else if (e->button == 4 && I.first) { --I.first; info_changed(); }
+        else if (e->button == 5) { ++I.first; info_changed(); }
+        return;
+    default:
+        break;
+    }
+    if (n != I.hover) { I.hover = n; info_changed(); }
+}
+
 static gint hit(gint x, gint y);
 
 /* ---- the panels ----------------------------------------------------------- */
@@ -3841,7 +4352,6 @@ static struct {
 static cairo_surface_t *panel_back(gint ww, gint wh)
 {
     const gint s = PN.margin, w = PN.area.width, h = PN.area.height;
-    const Material *m = S.m;
     cairo_t *cr;
 
     if (PN.back && cairo_image_surface_get_width(PN.back) == ww &&
@@ -3849,20 +4359,7 @@ static cairo_surface_t *panel_back(gint ww, gint wh)
     if (PN.back) cairo_surface_destroy(PN.back);
     PN.back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(PN.back);
-    if (s) {
-        shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
-        shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
-    } else {
-        set_rgb(cr, m->body, 1);
-        cairo_paint(cr);
-    }
-    rrect(cr, s, s, w, h, s ? ISLAND_R : 0);
-    set_rgb(cr, m->body, 1);
-    cairo_fill(cr);
-    rrect(cr, s + 0.5, s + 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
-    cairo_set_line_width(cr, 1);
-    set_rgb(cr, m->stroke, m->stroke_a);
-    cairo_stroke(cr);
+    card_back(cr, s, w, h);
     cairo_destroy(cr);
     return PN.back;
 }
@@ -3943,6 +4440,7 @@ static void panel_open(const PanelKind *kind)
     if (PN.win || !S.shown || !kind->available() || event_input_second())
         return;
     preview_close();
+    info_close();
     menu_frame_hide_all();
     /* as the menus: every click comes here, and the ones outside close it */
     if (!grab_pointer(TRUE, FALSE, OB_CURSOR_POINTER)) return;
@@ -6322,6 +6820,8 @@ void shelf_shutdown(gboolean reconfig)
        would have to register once more */
     if (!reconfig) { tray_shutdown(); notify_shutdown(); }
     preview_close();
+    info_close();
+    I.over = INFO_NONE;
     panel_close();
     if (P.clients) g_ptr_array_free(P.clients, TRUE);
     memset(&P, 0, sizeof P);
@@ -7154,12 +7654,17 @@ gboolean shelf_input(const ObInputEvent *e)
         preview_input(e);
         return TRUE;
     }
+    if (I.win && e->over == (guintptr)I.win) {
+        info_input(e);
+        return TRUE;
+    }
     if (!S.win || e->over != (guintptr)S.win) return FALSE;
 
     switch (e->type) {
     case OB_INPUT_MOTION:
         h = hit(e->x, e->y);
         if (S.press && ABS(e->x - S.press_x) > 6) S.dragging = TRUE;
+        info_hover(S.dragging ? INFO_NONE : info_at(e->x, e->y));
         if (S.dragging) preview_close();
         else if (h != S.hover)
             preview_hover(h > 0 ? &g_array_index(S.tiles, Tile, h - 1) :
@@ -7181,6 +7686,7 @@ gboolean shelf_input(const ObInputEvent *e)
         break;
     case OB_INPUT_LEAVE:
         preview_hover(NULL);
+        info_hover(INFO_NONE);
         if (S.hover != -1) { S.hover = -1; paint(); }
         break;
     case OB_INPUT_BUTTON_PRESS:
@@ -7188,6 +7694,7 @@ gboolean shelf_input(const ObInputEvent *e)
         /* the click is the answer: not again until the pointer changes
            tiles */
         preview_close();
+        if (info_at(e->x, e->y) == INFO_NONE) info_close();
         if (h == HIT_KITTY) {
             if (e->button == 1) {
                 shelf_kitty_toggle(S.wx + S.kitty_x, S.wy + S.island_y,
@@ -7251,14 +7758,7 @@ gboolean shelf_input(const ObInputEvent *e)
             ObTrayItem *it = tray_nth(HIT_TRAY - h);
             if (it) tray_item_button(it, e->button, e->root_x, e->root_y);
         } else if (h <= HIT_PREV && e->button == 1) {
-            const gchar *cmd = h == HIT_PREV ? config_shelf_media->previous :
-                               h == HIT_TOGGLE ? config_shelf_media->toggle :
-                               config_shelf_media->next;
-            if (cmd) {
-                launch(cmd);
-                /* show what the click changed (the track, play or pause) */
-                g_timeout_add(600, refresh_media_later, NULL);
-            }
+            media_button(h);
         } else if (h > 0) {
             Tile *t = &g_array_index(S.tiles, Tile, h - 1);
             if (e->button == 3) {
