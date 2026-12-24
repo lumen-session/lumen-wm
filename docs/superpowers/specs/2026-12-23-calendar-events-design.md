@@ -36,4 +36,5 @@ come after over this one.
 - An end before the start is on the day after. The event is listed on the first.
 - A reminder is done when the notification server took it. One lock is held
   meanwhile, for two window managers with the same file.
+- One made when its reminder was past, and that is to come, is told of when it begins.
 - What can't be read in the file is put aside, never written over.

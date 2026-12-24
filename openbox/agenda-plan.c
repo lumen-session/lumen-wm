@@ -25,6 +25,16 @@
 
 /* ---- on what days --------------------------------------------------------- */
 
+gboolean agenda_valid(guint32 day)
+{
+    GDate d;
+
+    if (!g_date_valid_julian(day)) return FALSE;
+    g_date_clear(&d, 1);
+    g_date_set_julian(&d, day);
+    return g_date_get_year(&d) >= 1900 && g_date_get_year(&d) <= 9998;
+}
+
 /* The last one of a month that doesn't have that day */
 static guint32 day_of(gint year, gint month, gint day)
 {
@@ -119,7 +129,8 @@ static gint64 reminder(const AgendaEvent *e, guint32 day)
     return alarm_time(day, at / 60, at % 60) - e->remind * 60;
 }
 
-guint32 agenda_due(const AgendaEvent *e, gint64 now)
+/* The last day whose reminder's time is past, or 0 */
+static guint32 reminded(const AgendaEvent *e, gint64 now)
 {
     guint32 day;
 
@@ -127,19 +138,42 @@ guint32 agenda_due(const AgendaEvent *e, gint64 now)
     day = agenda_last_day(e, alarm_day(now) + e->remind / AGENDA_DAY + 1);
     while (day && reminder(e, day) > now)
         day = agenda_last_day(e, day - 1);
-    return day && reminder(e, day) > (e->behind ? e->behind : e->from) ?
-        day : 0;
+    return day;
+}
+
+guint32 agenda_due(const AgendaEvent *e, gint64 now)
+{
+    const guint32 day = reminded(e, now);
+
+    if (day && !e->from && !e->behind) {
+        /* nobody knows whether it was told of: not when it is over */
+        if (agenda_over(e, day) > now) return day;
+    } else if (day && reminder(e, day) > (e->behind ? e->behind : e->from))
+        return day;
+    return e->late && e->late <= now ? alarm_day(e->late) : 0;
+}
+
+gint64 agenda_late(const AgendaEvent *e, gint64 now)
+{
+    const gint at = e->start == AGENDA_ALL_DAY ? AGENDA_MORNING : e->start;
+    const guint32 day = reminded(e, now);
+    const gint64 begins = day ? alarm_time(day, at / 60, at % 60) : 0;
+
+    return begins > now ? begins : 0;
 }
 
 gint64 agenda_wake(const AgendaEvent *e, gint64 now)
 {
+    const gint64 late = e->late > now ? e->late : 0;
     guint32 day;
+    gint64 t;
 
-    if (e->remind < 0) return 0;
+    if (e->remind < 0) return late;
     day = agenda_next_day(e, alarm_day(now));
     while (day && reminder(e, day) <= now)
         day = agenda_next_day(e, day + 1);
-    return day ? reminder(e, day) : 0;
+    t = day ? reminder(e, day) : 0;
+    return late && (!t || late < t) ? late : t;
 }
 
 gint agenda_compare(const AgendaEvent *a, const AgendaEvent *b)
@@ -198,9 +232,9 @@ void agenda_edit_new(AgendaEdit *e, guint32 day, gint64 now)
 
     memset(e, 0, sizeof *e);
     e->name = g_string_new(NULL);
-    e->date = day;
+    e->date = agenda_valid(day) ? day : alarm_day(now);
     e->start = AGENDA_MORNING;
-    if (day == alarm_day(now)) {
+    if (e->date == alarm_day(now)) {
         localtime_r(&t, &tm);
         e->start = (tm.tm_hour + 1) % 24 * 60;
         /* the next o'clock is tomorrow's */
@@ -303,14 +337,7 @@ void agenda_edit_step(AgendaEdit *e, AgendaField field, gint by)
 
 void agenda_edit_day(AgendaEdit *e, gint by)
 {
-    GDate d;
-    const guint32 to = e->date + by;
-
-    if (!g_date_valid_julian(to)) return;
-    g_date_clear(&d, 1);
-    g_date_set_julian(&d, to);
-    if (g_date_get_year(&d) >= 1970 && g_date_get_year(&d) <= 9998)
-        e->date = to;
+    if (agenda_valid(e->date + by)) e->date += by;
 }
 
 void agenda_edit_repeat(AgendaEdit *e, gint by)

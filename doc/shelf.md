@@ -54,7 +54,8 @@ better.
   ```
 
   Without `start` it is all day; `repeat` is `week`, `month` or `year`; `remind` is in
-  minutes before, or before 9:00 for one that is all day.
+  minutes before, or before 9:00 for one that is all day. What can't be read there,
+  and comments, are kept in `events.ini.bad` when Lumen writes the file.
 
 
   The volume comes from the sound server (PipeWire or PulseAudio, through

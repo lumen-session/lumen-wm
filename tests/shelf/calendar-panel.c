@@ -248,6 +248,13 @@ static void test_rows(void)
                 g_assert_cmpint(slots, ==, CAL_EVENTS);
             }
         }
+    /* nor does one that rings put it out of a low one */
+    v.events = v.first_event = 0;
+    v.alarms = v.ringing = 1;
+    for (max = 520; max < 700; max += 10) {
+        cal_rows(r, &v, max, &h);
+        g_assert_cmpint(h, <=, max);
+    }
     v.planning = TRUE;
     n = cal_rows(r, &v, 700, &h);
     g_assert_cmpint(r[n - 1].type, ==, CAL_ROW_EV_BUTTONS);

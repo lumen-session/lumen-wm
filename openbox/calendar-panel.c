@@ -318,7 +318,8 @@ gint cal_rows(CalRow *rows, const CalView *v, gint max_h, gint *h)
     /* the same whatever events the day has: the month isn't to move when
        another day is chosen */
     while (slots > 1 && rest + slots * EVENT_H +
-           (gint)MIN(v->alarms, 2) * ALARM_H > max_h) --slots;
+           (gint)MIN(v->alarms, 2) * ALARM_H +
+           (gint)MIN(v->ringing, 2) * BUTTONS_H > max_h) --slots;
     rest += slots * EVENT_H;
 
     add(rows, &n, &y, CAL_ROW_TITLE, 0, TITLE_H);

@@ -1006,6 +1006,9 @@ msgstr "Nuevo evento"
 msgid "Edit event"
 msgstr "Editar evento"
 
+msgid "Some can't be read"
+msgstr "Algunos no se pueden leer"
+
 msgid "No events"
 msgstr "Sin eventos"
 

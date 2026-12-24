@@ -6201,7 +6201,11 @@ static void cal_plan_save(void)
     AgendaEvent e;
 
     agenda_edit_result(&C.plan, &e);
-    agenda_set(&e);
+    if (!agenda_set(&e) && e.id) {
+        /* it was deleted meanwhile: what was typed isn't lost */
+        e.id = 0;
+        agenda_set(&e);
+    }
     /* where it is to be seen */
     C.chosen = e.date;
     C.first_event = 0;

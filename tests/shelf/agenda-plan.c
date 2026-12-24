@@ -85,6 +85,7 @@ static void test_reminders(void)
     g_assert_cmpint(agenda_wake(&e, t), ==, 0);
     g_assert_cmpuint(agenda_due(&e, t - 1), ==, 0);
     g_assert_cmpuint(agenda_due(&e, t), ==, e.date);
+    e.from = 1;
     g_assert_cmpuint(agenda_due(&e, t + 40 * 86400), ==, e.date);
     e.from = t;
     g_assert_cmpuint(agenda_due(&e, t + 1), ==, 0);
@@ -115,6 +116,21 @@ static void test_reminders(void)
     e.start = 1320;
     e.end = 60;
     g_assert_cmpint(agenda_over(&e, e.date), ==, AT(2026, 12, 25, 1, 0));
+
+    /* made after its reminder's time it is told of when it begins */
+    e = event(day(2026, 12, 24), AGENDA_NEVER);
+    g_assert_cmpint(agenda_late(&e, t - 1), ==, 0);
+    g_assert_cmpint(agenda_late(&e, t + 300), ==, t + 600);
+    g_assert_cmpint(agenda_late(&e, t + 600), ==, 0);
+    e.from = t + 300;
+    e.late = t + 600;
+    g_assert_cmpuint(agenda_due(&e, t + 599), ==, 0);
+    g_assert_cmpint(agenda_wake(&e, t + 300), ==, t + 600);
+    g_assert_cmpuint(agenda_due(&e, t + 600), ==, e.date);
+    /* of one written by hand, only what isn't over */
+    e.from = e.late = 0;
+    g_assert_cmpuint(agenda_due(&e, t + 600), ==, e.date);
+    g_assert_cmpuint(agenda_due(&e, t + 5000), ==, 0);
 
     /* just after midnight is told of the day before */
     e = event(day(2026, 12, 24), AGENDA_WEEK);
@@ -272,11 +288,15 @@ static void test_typing(void)
     g_assert_cmpint(e.repeat, ==, AGENDA_YEAR);
     agenda_edit_repeat(&e, 1);
     g_assert_cmpint(e.repeat, ==, AGENDA_NEVER);
-    e.date = day(1970, 1, 1);
+    e.date = day(1900, 1, 1);
     agenda_edit_day(&e, -1);
-    g_assert_cmpuint(e.date, ==, day(1970, 1, 1));
+    g_assert_cmpuint(e.date, ==, day(1900, 1, 1));
     agenda_edit_day(&e, 1);
-    g_assert_cmpuint(e.date, ==, day(1970, 1, 2));
+    g_assert_cmpuint(e.date, ==, day(1900, 1, 2));
+    /* the first month there is shows days of the one before */
+    agenda_edit_new(&e, day(1899, 12, 31), AT(2026, 12, 24, 9, 0));
+    g_assert_cmpuint(e.date, ==, day(2026, 12, 24));
+    agenda_edit_clear(&e);
 
     e.name = g_string_new(NULL);
     for (i = 0; i < 200; ++i) agenda_edit_type(&e, 0xf1);

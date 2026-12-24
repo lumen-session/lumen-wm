@@ -30,10 +30,15 @@ typedef struct {
     AgendaRepeat repeat;
     gint         remind;    /* minutes before, or AGENDA_NO_REMINDER */
     gchar       *name;      /* or NULL */
-    gint64       from;      /* what was to be told until then is done with */
+    gint64       from;      /* what was to be told until then is done with; 0
+                               when that isn't known */
+    gint64       late;      /* told of then, too: the reminder of the first was
+                               past when it was made; or 0 */
     gint64       behind;    /* the clock is before from, since then; or 0 */
 } AgendaEvent;
 
+/* Whether an event can be on that day: some year from 1900 */
+gboolean agenda_valid(guint32 day);
 /* The first day it is on from day on, and the last up to it; 0 when none */
 guint32  agenda_next_day(const AgendaEvent *e, guint32 day);
 guint32  agenda_last_day(const AgendaEvent *e, guint32 day);
@@ -42,6 +47,8 @@ gboolean agenda_on(const AgendaEvent *e, guint32 day);
 gint64   agenda_over(const AgendaEvent *e, guint32 day);
 /* What day's it should tell of now, or 0 */
 guint32  agenda_due(const AgendaEvent *e, gint64 now);
+/* What late is for one that is made now */
+gint64   agenda_late(const AgendaEvent *e, gint64 now);
 /* When there is something to tell, after now; or 0 */
 gint64   agenda_wake(const AgendaEvent *e, gint64 now);
 /* The order of those of a day */

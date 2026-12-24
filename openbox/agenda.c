@@ -131,25 +131,60 @@ static gboolean read_time(const gchar *s, gint *to)
     return TRUE;
 }
 
-static AgendaEvent *read_one(GKeyFile *f, const gchar *group, gint64 now)
+/* What a key says, or NULL; odd when it isn't text */
+static gchar *read_text(GKeyFile *f, const gchar *group, const gchar *key,
+                        gboolean *odd)
 {
+    GError *err = NULL;
+    gchar *s = g_key_file_get_string(f, group, key, &err);
+
+    if (err && !g_error_matches(err, G_KEY_FILE_ERROR,
+                                G_KEY_FILE_ERROR_KEY_NOT_FOUND)) *odd = TRUE;
+    g_clear_error(&err);
+    return s;
+}
+
+/* And for a number, or none */
+static gint64 read_number(GKeyFile *f, const gchar *group, const gchar *key,
+                          gint64 none, gint64 most, gboolean *odd)
+{
+    GError *err = NULL;
+    gint64 n;
+
+    if (!g_key_file_has_key(f, group, key, NULL)) return none;
+    n = g_key_file_get_int64(f, group, key, &err);
+    if (!err && n >= 0 && n <= most) return n;
+    g_clear_error(&err);
+    *odd = TRUE;
+    return none;
+}
+
+/* odd when there is anything that would be lost if it were written again */
+static AgendaEvent *read_one(GKeyFile *f, const gchar *group, gboolean *odd)
+{
+    static const gchar *known[] = { "date", "start", "end", "repeat", "remind",
+                                    "name", "from", "late", NULL };
     AgendaEvent *e = g_new0(AgendaEvent, 1);
-    gchar *date = g_key_file_get_string(f, group, "date", NULL);
-    gchar *start = g_key_file_get_string(f, group, "start", NULL);
-    gchar *end = g_key_file_get_string(f, group, "end", NULL);
-    gchar *repeat = g_key_file_get_string(f, group, "repeat", NULL);
+    gchar *date = read_text(f, group, "date", odd);
+    gchar *start = read_text(f, group, "start", odd);
+    gchar *end = read_text(f, group, "end", odd);
+    gchar *repeat = read_text(f, group, "repeat", odd);
+    gchar **keys = g_key_file_get_keys(f, group, NULL, NULL);
     gint y, m, d, i;
     gchar more;
     gboolean good = date &&
         sscanf(date, "%d-%d-%d%c", &y, &m, &d, &more) == 3 &&
-        y >= 1970 && y <= 9998 && m > 0 && m < 13 && d > 0 &&
+        y > 0 && y <= 9998 && m > 0 && m < 13 && d > 0 && d < 32 &&
         g_date_valid_dmy(d, m, y);
 
+    for (i = 0; keys && keys[i]; ++i)
+        if (!g_strv_contains(known, keys[i])) *odd = TRUE;
     if (good) {
         GDate g;
         g_date_clear(&g, 1);
         g_date_set_dmy(&g, d, m, y);
         e->date = g_date_get_julian(&g);
+        good = agenda_valid(e->date);
     }
     e->start = e->end = AGENDA_ALL_DAY;
     if (start) {
@@ -162,30 +197,51 @@ static AgendaEvent *read_one(GKeyFile *f, const gchar *group, gint64 now)
         if (i < AGENDA_REPEATS) e->repeat = i;
         else good = FALSE;
     }
-    e->remind = AGENDA_NO_REMINDER;
-    if (g_key_file_has_key(f, group, "remind", NULL)) {
-        e->remind = g_key_file_get_integer(f, group, "remind", NULL);
-        good = good && e->remind >= 0 && e->remind <= AGENDA_REMIND_MAX;
-    }
-    e->name = g_key_file_get_string(f, group, "name", NULL);
+    e->remind = read_number(f, group, "remind", AGENDA_NO_REMINDER,
+                            AGENDA_REMIND_MAX, odd);
+    e->name = read_text(f, group, "name", odd);
     if (e->name && !*e->name) { g_free(e->name); e->name = NULL; }
-    /* one written by hand has nothing to catch up with */
-    e->from = g_key_file_has_key(f, group, "from", NULL) ?
-        g_key_file_get_int64(f, group, "from", NULL) : now;
+    /* one written by hand has none */
+    e->from = read_number(f, group, "from", 0, G_MAXINT64, odd);
+    e->late = read_number(f, group, "late", 0, G_MAXINT64, odd);
+    g_strfreev(keys);
     g_free(date);
     g_free(start);
     g_free(end);
     g_free(repeat);
     if (good) return e;
+    *odd = TRUE;
     event_free(e);
     return NULL;
+}
+
+/* What a file of these has that isn't there when it is written again, though
+   nothing in it is wrong */
+static gboolean has_comments(const gchar *data)
+{
+    for (; data; data = strchr(data, '\n')) {
+        data += strspn(data, "\n \t\r");
+        if (*data == '#') return TRUE;
+    }
+    return FALSE;
+}
+
+/* Two groups of a name are one for GKeyFile */
+static guint count_groups(const gchar *data)
+{
+    guint n = 0;
+
+    for (; data; data = strchr(data, '\n')) {
+        data += strspn(data, "\n \t\r");
+        n += *data == '[';
+    }
+    return n;
 }
 
 /* The events that data has; NULL when it is no such file. odd when there is
    anything else in it. */
 static GPtrArray *parse(const gchar *data, gboolean *odd)
 {
-    const gint64 now = alarms_now();
     GPtrArray *all = g_ptr_array_new_with_free_func(event_free);
     GKeyFile *f = g_key_file_new();
     gchar **groups;
@@ -200,9 +256,10 @@ static GPtrArray *parse(const gchar *data, gboolean *odd)
         return NULL;
     }
     groups = g_key_file_get_groups(f, NULL);
+    if (count_groups(data) != g_strv_length(groups)) *odd = TRUE;
     for (i = 0; groups[i]; ++i) {
         AgendaEvent *e = all->len < AGENDA_MAX ?
-            read_one(f, groups[i], now) : NULL;
+            read_one(f, groups[i], odd) : NULL;
         if (!e) { *odd = TRUE; continue; }
         /* the same for all who read it */
         if (sscanf(groups[i], "event %u", &e->id) != 1 || e->id > 1000000)
@@ -237,6 +294,8 @@ static gboolean reload(void)
         if (!none && !G.lost)
             g_message("Can't read the events: %s", err->message);
         g_error_free(err);
+        /* what couldn't be written is still only here */
+        if (none && G.unsaved) { g_free(file); return FALSE; }
         if (!none) {
             G.lost = G.odd = TRUE;
             g_free(file);
@@ -255,6 +314,7 @@ static gboolean reload(void)
         g_message("Not all of the file of events could be read");
         G.lost = TRUE;
     }
+    G.odd |= has_comments(data);
     changed();
     if (!all) return FALSE;
 
@@ -310,7 +370,8 @@ static void save(void)
         if (e->remind >= 0)
             g_key_file_set_integer(f, group, "remind", e->remind);
         if (e->name) g_key_file_set_string(f, group, "name", e->name);
-        g_key_file_set_int64(f, group, "from", e->from);
+        if (e->from) g_key_file_set_int64(f, group, "from", e->from);
+        if (e->late) g_key_file_set_int64(f, group, "late", e->late);
         g_free(group);
     }
     data = g_key_file_to_data(f, NULL, NULL);
@@ -321,7 +382,8 @@ static void save(void)
             g_free(aside);
             aside = g_strdup_printf("%s.bad%u", file, i);
         }
-        if (g_rename(file, aside) && errno != ENOENT)
+        /* it stays in its place until the new one is there */
+        if (link(file, aside) && g_rename(file, aside) && errno != ENOENT)
             g_message("Can't put %s aside: %s", file, g_strerror(errno));
         g_free(aside);
         G.odd = FALSE;
@@ -480,6 +542,7 @@ static void showed(GObject *src, GAsyncResult *res, gpointer data)
     if ((e = find(id))) {
         e->from = alarms_now();
         e->behind = 0;
+        if (e->late <= e->from) e->late = 0;
         save();
     }
     change_end();
@@ -553,6 +616,7 @@ static void show(const AgendaEvent *e, guint32 on, gint64 now)
         g_strdup_printf("%s, %s", day, hours);
 
     G.asked = e->id;
+    G.gone = 0;             /* a server that began again repeats its numbers */
     g_variant_builder_init(&actions, G_VARIANT_TYPE("as"));
     g_variant_builder_init(&hints, G_VARIANT_TYPE("a{sv}"));
     g_variant_builder_add(&hints, "{sv}", "urgency", g_variant_new_byte(1));
@@ -593,8 +657,9 @@ static const AgendaEvent *due(gint64 now, guint32 *day)
         /* the clock was wrong when it was told of, or is now */
         if (e->from <= now + 120) e->behind = 0;
         else if (!e->behind || e->behind > now + 120) e->behind = now;
-        if ((*day = agenda_due(e, now))) return e;
     }
+    for (i = 0; i < G.all->len; ++i)
+        if ((*day = agenda_due(G.all->pdata[i], now))) return G.all->pdata[i];
     return NULL;
 }
 
@@ -627,11 +692,14 @@ static void look(void)
         }
     }
     if (e && G.retry > mono) wait = (G.retry - mono) / 1000 + 1;
-    for (i = 0; i < G.all->len; ++i)
-        if ((wake = agenda_wake(G.all->pdata[i], now))) {
-            wake = (wake - now) * 1000;
-            if (wait < 0 || wake < wait) wait = wake;
-        }
+    for (i = 0; i < G.all->len; ++i) {
+        const AgendaEvent *o = G.all->pdata[i];
+        /* with none to come, the clock may still be set back */
+        wake = agenda_wake(o, now);
+        wake = wake ? (wake - now) * 1000 :
+            o->remind < 0 ? -1 : LOOK_SECS * 1000;
+        if (wake >= 0 && (wait < 0 || wake < wait)) wait = wake;
+    }
     if (wait >= 0)
         G.timer = g_timeout_add(CLAMP(wait, 1, LOOK_SECS * 1000), timed, NULL);
 }
@@ -728,7 +796,7 @@ gboolean agenda_full(void)
 const gchar *agenda_problem(void)
 {
     return G.unsaved ? N_("They can't be saved") :
-        G.lost ? N_("Some could not be read") : NULL;
+        G.lost ? N_("Some can't be read") : NULL;
 }
 
 guint agenda_set(const AgendaEvent *event)
@@ -739,7 +807,7 @@ guint agenda_set(const AgendaEvent *event)
     guint i, id = want.id;
     gchar *name;
 
-    if (!G.running) return 0;
+    if (!G.running || !agenda_valid(want.date)) return 0;
     name = want.name ? g_strstrip(g_strdup(want.name)) : NULL;
     if (name && !*name) { g_free(name); name = NULL; }
     change_begin();
@@ -747,6 +815,7 @@ guint agenda_set(const AgendaEvent *event)
     if (id ? !e : G.all->len >= AGENDA_MAX) {
         change_end();
         g_free(name);
+        look();
         return 0;
     }
     if (!e) {
@@ -762,6 +831,7 @@ guint agenda_set(const AgendaEvent *event)
     e->name = name;
     e->behind = 0;
     e->from = alarms_now();
+    e->late = agenda_late(e, e->from);
     settled();
     return id;
 }
@@ -772,7 +842,7 @@ void agenda_remove(guint id)
 
     if (!G.running) return;
     change_begin();
-    if (!(e = find(id))) { change_end(); return; }
+    if (!(e = find(id))) { change_end(); look(); return; }
     g_ptr_array_remove(G.all, e);
     settled();
 }

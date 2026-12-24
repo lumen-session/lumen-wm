@@ -92,6 +92,10 @@ clear_; do_ set 0 1260 1290 0 10 0 "Missed & <i>"; sleep 0.2; do_ now $((86400 *
 do_ now "$(at 12:00)"; sleep 0.2
 clear_; do_ set 0 700 700 0 10 0 Past; sleep 1.4; shown 0; ok $? "a new one that is past isn't told of"
 
+clear_; do_ now "$(at 14:55)"; do_ set 0 900 900 0 10 0 Soon; sleep 1.3; shown 0 && grep -q "^late=" "$FILE"; ok $? "one that is made after its reminder's time isn't told of then"
+do_ now "$(at 15:00)"; until_ noted "[Soon] [Today, 15:00]"; sleep 1.2; shown 1 && ! grep -q "^late=" "$FILE"; ok $? "but when it begins, once"
+do_ now "$(at 12:00)"; sleep 0.2
+
 # nobody to show them
 clear_; kill $NT; wait $NT 2>/dev/null; do_ set 0 750 750 0 0 0 Alone; do_ now "$(at 12:31)"; sleep 1.5; says Alone && shown 0; ok $? "with nobody to show it, it waits"
 notes 0; until_ noted "[Alone]"; ok $? "until there is somebody"
@@ -102,9 +106,35 @@ client "$(at 13:00 20)"; until_ shown 2; ok $? "what ends it before the answer d
 do_ set Dentist 1000 1000 1 -1 0 Doctor; until_ says "[Doctor 16:40]"; ! says Dentist && grep -q "^repeat=week" "$FILE"; ok $? "one is changed"
 do_ del Doctor; until_ eval '! says Doctor'; says birthday; ok $? "and one deleted"
 printf '\n[mine]\ndate=2026-12-22\nname=By hand\nrepeat=month\n' >>"$FILE"; until_ says "[By hand All day]"; ok $? "one written by hand is there"
-printf '\n[wrong]\ndate=2026-02-30\n\n[wrong 2]\ndate=2026-12-22\nend=10:00\n' >>"$FILE"; until_ says "Some could not be read:"; says "By hand"; ok $? "what can't be read is said"
+printf '\n[wrong]\ndate=2026-02-30\n\n[wrong 2]\ndate=2026-12-22\nend=10:00\n' >>"$FILE"; until_ says "Some can't be read:"; says "By hand"; ok $? "what can't be read is said"
 do_ set 0 60 60 0 -1 0 New; until_ says New; grep -q "2026-02-30" "$FILE.bad" && ! grep -q wrong "$FILE"; ok $? "and is kept aside"
 do_ quit; wait $CL; ok $? "it ends well"
+
+# what is written by hand
+rm -f "$FILE"*; clear_; client "$(at 07:00)"
+do_ set 0 -1 -1 3 -1 -24000 "Old birthday"; until_ grep -q "^date=1961-" "$FILE"; do_ restart; sleep 0.2; grep -q "Old birthday" "$FILE"; do_ set 0 60 60 0 -1 0 Other; until_ says Other
+grep -q "Old birthday" "$FILE" && [ ! -e "$FILE.bad" ]; ok $? "a birthday of long ago stays"
+printf '[event 1]\ndate=2026-12-22\nstart=16:00\nend=17:00\nremind=10\nname=By hand\n' >"$FILE"; until_ says "By hand"; do_ quit; wait $CL
+client "$(at 15:55)"; until_ noted "[By hand]"; ok $? "one written by hand is told of, though nobody was there at its time"
+until_ grep -q "^from=" "$FILE"; sleep 1.2; shown 1; ok $? "once"
+odd() { rm -f "$FILE".bad*; printf "$1" >"$FILE"; until_ says "$2"; do_ set 0 60 60 0 -1 0 Written; until_ grep -q "^name=Written" "$FILE"; grep -qa -- "$3" "$FILE.bad"; }
+odd '[event 1]\ndate=2026-12-22\nname=Hour\nremind=1h\n' Hour "remind=1h" && ! grep -q "^remind" "$FILE"; ok $? "a reminder that isn't a number is kept aside"
+odd '[event 1]\ndate=2026-12-22\nname=Caf\351\n' "- All day" "$(printf 'Caf\351')"; ok $? "a name that can't be read, too"
+odd '[event 1]\ndate=2026-12-22\nname=Where\nlocation=here\n' Where "location=here"; ok $? "and a key that isn't known"
+odd '[event 1]\ndate=2026-12-22\nname=First\n[event 1]\ndate=2026-12-22\nname=Again\n' Again "name=First"; ok $? "and two with the same number"
+do_ restart; rm -f "$FILE".bad*; printf '# mine\n[event 1]\ndate=2026-12-22\nname=Noted\n' >"$FILE"; until_ says "Noted"; says well: ; ok $? "a comment is nothing wrong"
+do_ set 0 60 60 0 -1 0 Written; until_ grep -q "# mine" "$FILE.bad"; ok $? "but is kept aside"
+do_ quit; wait $CL
+
+# a server that begins again counts from one
+rm -f "$FILE"*; clear_; client "$(at 10:00)"; kill $NT; wait $NT 2>/dev/null; notes 0
+do_ set 0 610 610 0 0 0 A; do_ now "$(at 10:10)"; until_ played 1; tell close 2; sleep 0.3
+do_ set 0 620 620 0 0 0 B; sleep 0.1; clear_; kill $NT; wait $NT 2>/dev/null; notes 0; do_ now "$(at 10:20)"; until_ shown 1; until_ played 1; ok $? "after the server begins again there is a sound"
+
+# the clock is set back while others wait to be told of
+kill $NT; wait $NT 2>/dev/null; clear_; do_ now "$(at 12:00)"; do_ set 0 725 725 0 0 0 P; do_ set 0 730 730 0 0 0 Q; do_ now "$(at 20:00)"; sleep 0.3; notes 0; until_ shown 2; ok $? "two that waited are told of"
+clear_; do_ now "$(at 12:00)"; sleep 1.5; do_ now "$(at 12:10)"; until_ noted "[P]" && until_ noted "[Q]"; ok $? "and again when the clock that was wrong gets there"
+do_ quit; wait $CL
 
 # two with the same file, one of them slow to be answered
 clear_; rm -f "$FILE"*; client "$(at 10:00)"; do_ set 0 610 610 0 0 0 Shared; until_ says Shared
