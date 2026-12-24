@@ -24,6 +24,7 @@
 #include "bluetooth-panel.h"
 #include "network.h"
 #include "network-panel.h"
+#include "agenda.h"
 #include "calendar-panel.h"
 #include "alarms.h"
 #include "compose.h"
@@ -3248,6 +3249,7 @@ static gboolean volume_timer(gpointer data)
 static void start_feeds(void)
 {
     alarms_startup(cal_panel_update, tray_have_bus());
+    agenda_startup(cal_panel_update, tray_have_bus());
     if (config_shelf_kitty) shelf_kitty_start(kitty_changed);
     if (config_shelf_media) {
         S.has_media = TRUE;
@@ -3301,6 +3303,7 @@ static void stop_feeds(gboolean reconfig)
         bluetooth_shutdown();
         network_shutdown();
         alarms_shutdown();
+        agenda_shutdown();
     }
     links_stop();
     volume_clear(&S.volume);
@@ -5476,6 +5479,11 @@ static struct {
     gboolean   editing;
     CalEdit    edit;
     guint32    edit_day;    /* the one that shows */
+    guint      first_event; /* the one at the top */
+    gboolean   planning;    /* an event is edited */
+    AgendaEdit plan;
+    gint       day_row, day_cell;   /* the day that was clicked last */
+    gint64     day_at;
 } C = { .cell = -1 };
 
 /* The first day of the week here, from Monday */
@@ -5513,13 +5521,20 @@ static void cal_go(guint32 day)
     C.month = g_date_get_month(&d);
 }
 
+/* The one whose events show */
+static guint32 cal_shown(void)
+{
+    return C.chosen ? C.chosen : C.today;
+}
+
 static void cal_opening(void)
 {
     C.today = alarm_day(alarms_now());
     cal_go(C.today);
     C.week_start = week_start();
     C.chosen = 0;
-    C.first = 0;
+    C.first = C.first_event = 0;
+    C.day_at = 0;
     C.n = 0;
     C.cell = -1;
 }
@@ -5531,9 +5546,15 @@ static void cal_layout(gint max_h, gint *w, gint *h)
     CalView v = { C.editing, alarms_count(), 0, C.first,
                   alarms_count() >= ALARMS_MAX };
     gint i;
+    guint32 shown;
 
     while (v.ringing < v.alarms && alarms_nth(v.ringing)->ringing) ++v.ringing;
     C.today = alarm_day(alarms_now());
+    shown = cal_shown();
+    v.planning = C.planning;
+    v.events = agenda_count(shown);
+    v.first_event = C.first_event;
+    C.first_event = 0;
     C.n = cal_rows(C.rows, &v, max_h, h);
     for (i = 0; i < C.n; ++i) {
         const CalRow *r = &C.rows[i];
@@ -5541,10 +5562,13 @@ static void cal_layout(gint max_h, gint *w, gint *h)
             r->type == CAL_ROW_RING;
         if (r->type == CAL_ROW_ALARM &&
             C.rows[i - 1].type == CAL_ROW_HEAD) C.first = r->n;
+        if (r->type == CAL_ROW_EVENT &&
+            C.rows[i - 1].type == CAL_ROW_DAY) C.first_event = r->n;
         now[i].type = r->type;
         now[i].y = r->y - *h;
-        now[i].name = one ?
-            g_strdup_printf("%u", alarms_nth(r->n)->id) : NULL;
+        now[i].name = one ? g_strdup_printf("%u", alarms_nth(r->n)->id) :
+            r->type == CAL_ROW_EVENT ?
+            g_strdup_printf("%u", agenda_nth(shown, r->n)->id) : NULL;
     }
     panel_spots(C.spots, old_n, now, C.n);
     *w = CAL_PANEL_W;
@@ -5564,10 +5588,14 @@ static gint cal_at(gint y)
 #define TIME_DX     46          /* from the middle to each number's */
 #define TIME_BOX_W  66
 #define TIME_BOX_H  46
+#define PLAN_BOX_W  52          /* of an event's times */
+
+/* From the middle to that of each number of an event's times */
+static const gint plan_dx[] = { -103, -39, 39, 103 };
 
 static gint cal_buttons(void)
 {
-    return C.edit.id ? 3 : 2;
+    return (C.planning ? C.plan.id : C.edit.id) ? 3 : 2;
 }
 
 /* What of a row is at a place of the panel, or -1 */
@@ -5580,7 +5608,20 @@ static gint cal_cell(gint row, gint x, gint y)
     switch (r->type) {
     case CAL_ROW_TITLE:
     case CAL_ROW_DATE:
+    case CAL_ROW_EV_DATE:
+    case CAL_ROW_EV_REPEAT:
+    case CAL_ROW_EV_REMIND:
         return x < 44 ? 0 : x >= CAL_W - 44 ? 2 : 1;
+    case CAL_ROW_DAY:
+    case CAL_ROW_EVENT:
+    case CAL_ROW_EV_NAME:
+    case CAL_ROW_EV_WHOLE:
+        return 0;
+    case CAL_ROW_EV_TIME:
+        x -= CAL_W / 2;
+        y -= r->y + r->h / 2;
+        return 3 * (x < -71 ? 0 : x < 0 ? 1 : x < 71 ? 2 : 3) +
+            (y < -TIME_BOX_H / 2 ? 0 : y >= TIME_BOX_H / 2 ? 2 : 1);
     case CAL_ROW_WEEK:
     case CAL_ROW_DAYS:
         return MIN(6, (gint)(x / CAL_COL));
@@ -5593,6 +5634,7 @@ static gint cal_cell(gint row, gint x, gint y)
         return (x >= CAL_W / 2 ? 3 : 0) +
             (y < -TIME_BOX_H / 2 ? 0 : y >= TIME_BOX_H / 2 ? 2 : 1);
     case CAL_ROW_BUTTONS:
+    case CAL_ROW_EV_BUTTONS:
         return MIN(cal_buttons() - 1, x * cal_buttons() / CAL_W);
     default:
         return -1;
@@ -5629,6 +5671,39 @@ static void cal_draw_ends(cairo_t *cr, const CalRow *r, gint cell,
             cell == 2 ? 1 : 0.62);
 }
 
+/* What stands for an event: the accent is that of the alarms */
+static Rgb cal_event_colour(const Material *m)
+{
+    static const Rgb on_dark = RGB(0xf5, 0x9e, 0x4b);
+    static const Rgb on_light = RGB(0xb4, 0x53, 0x09);
+
+    return luminance(m->body) < 0.18 ? on_dark : on_light;
+}
+
+static void cal_draw_event(cairo_t *cr, const CalRow *r, gboolean hover,
+                           const Material *m)
+{
+    const AgendaEvent *e = agenda_nth(cal_shown(), r->n);
+    const gint x = CAL_X + 100;
+    gchar *hours;
+
+    /* another window manager may have taken it from the file just now */
+    if (!e) return;
+    if (hover) {
+        rrect(cr, CAL_X, r->y + 1, CAL_W, r->h - 2, 8);
+        set_rgb(cr, m->hover, m->hover_a);
+        cairo_fill(cr);
+    }
+    rrect(cr, CAL_X + 8, r->y + 6, 3, r->h - 12, 1.5);
+    set_rgb(cr, cal_event_colour(m), 1);
+    cairo_fill(cr);
+    hours = agenda_hours(e);
+    panel_small(cr, hours, m, CAL_X + 18, r->y + r->h / 2.0, 78);
+    g_free(hours);
+    menu_text(cr, e->name ? e->name : _("Event"), ob_rr_theme->menu_font,
+              RR_JUSTIFY_LEFT, x, r->y, CAL_W - 100 - 8, r->h, m->ink, 1);
+}
+
 static void cal_draw_week(cairo_t *cr, const CalRow *r, gint cell,
                           const Material *m)
 {
@@ -5641,7 +5716,7 @@ static void cal_draw_week(cairo_t *cr, const CalRow *r, gint cell,
         const gdouble cx = CAL_X + (i + 0.5) * CAL_COL;
         const gboolean today = day == C.today;
         gchar s[4];
-        gint mark = 0;
+        gint mark = 0, dx = 0;
         gdouble alpha;
         guint k;
         GDate d;
@@ -5672,9 +5747,17 @@ static void cal_draw_week(cairo_t *cr, const CalRow *r, gint cell,
                      today ? 1 : alpha);
         for (k = 0; k < alarms_count(); ++k)
             mark = MAX(mark, cal_mark(alarms_nth(k), day, C.today));
+        if (agenda_count(day)) {
+            cairo_new_path(cr);
+            cairo_arc(cr, cx + (mark ? 3 : 0), cy + 10, 2, 0, 2 * G_PI);
+            set_rgb(cr, today ? m->body : cal_event_colour(m), alpha);
+            cairo_fill(cr);
+            dx = -3;
+        }
         if (mark) {
             cairo_new_path(cr);
-            cairo_arc(cr, cx, cy + 10, mark == 2 ? 2 : 1.5, 0, 2 * G_PI);
+            cairo_arc(cr, cx + dx, cy + 10, mark == 2 ? 2 : 1.5, 0,
+                      2 * G_PI);
             set_rgb(cr, today ? m->body : mark == 2 ? m->accent : m->ink,
                     mark == 2 ? 1 : 0.4);
             cairo_fill(cr);
@@ -5720,34 +5803,64 @@ static void cal_draw_alarm(cairo_t *cr, const CalRow *r, gboolean hover,
     panel_switch(cr, m, CAL_X + CAL_W - 8, cy, armed);
 }
 
+/* One of a time's, between its arrows; cell is what of it is under the
+   pointer, from the top */
+static void cal_draw_number(cairo_t *cr, gdouble cx, gdouble cy, gint w,
+                            gint size, gint value, gboolean here, gint cell,
+                            gdouble alpha, const Material *m)
+{
+    gchar s[8];
+
+    rrect(cr, cx - w / 2.0 + 0.5, cy - TIME_BOX_H / 2.0 + 0.5, w - 1,
+          TIME_BOX_H - 1, 8);
+    set_rgb(cr, m->ink, cell == 1 ? 0.12 : 0.06);
+    cairo_fill_preserve(cr);
+    if (here) {
+        cairo_set_line_width(cr, 1.5);
+        set_rgb(cr, m->accent, 1);
+        cairo_stroke(cr);
+    }
+    cairo_new_path(cr);
+    g_snprintf(s, sizeof s, "%02d", value);
+    centred_text(cr, s, size, PANGO_WEIGHT_MEDIUM, cx, cy, m->ink, alpha);
+    chevron(cr, cx, cy - TIME_BOX_H / 2.0 - 11, 0, -1, m->ink,
+            cell == 0 ? alpha : alpha / 2);
+    chevron(cr, cx, cy + TIME_BOX_H / 2.0 + 11, 0, 1, m->ink,
+            cell == 2 ? alpha : alpha / 2);
+}
+
+/* An event's: from, to */
+static void cal_draw_times(cairo_t *cr, const CalRow *r, gint cell,
+                           const Material *m)
+{
+    const gdouble cy = r->y + r->h / 2.0, mid = CAL_PANEL_W / 2.0;
+    const gdouble alpha = C.plan.all_day ? 0.3 : 1;
+    gint i;
+
+    for (i = 0; i < 4; ++i)
+        cal_draw_number(cr, mid + plan_dx[i], cy, PLAN_BOX_W, 26,
+                        agenda_edit_value(&C.plan, AGENDA_HOUR + i),
+                        C.plan.field == (AgendaField)(AGENDA_HOUR + i),
+                        cell < 0 ? -1 : cell - 3 * i, alpha, m);
+    for (i = 0; i < 2; ++i)
+        centred_text(cr, ":", 24, PANGO_WEIGHT_MEDIUM,
+                     mid + (plan_dx[2 * i] + plan_dx[2 * i + 1]) / 2.0,
+                     cy - 2, m->ink, 0.62 * alpha);
+    centred_text(cr, "\xe2\x80\x93", 20, PANGO_WEIGHT_MEDIUM, mid, cy, m->ink,
+                 0.62 * alpha);
+}
+
 static void cal_draw_time(cairo_t *cr, const CalRow *r, gint cell,
                           const Material *m)
 {
     const gdouble cy = r->y + r->h / 2.0;
     gint i;
 
-    for (i = 0; i < 2; ++i) {
-        const gdouble cx = CAL_PANEL_W / 2.0 + (i ? TIME_DX : -TIME_DX);
-        const gboolean here = C.edit.field == (i ? CAL_MINUTE : CAL_HOUR);
-        gchar s[8];
-
-        rrect(cr, cx - TIME_BOX_W / 2.0 + 0.5, cy - TIME_BOX_H / 2.0 + 0.5,
-              TIME_BOX_W - 1, TIME_BOX_H - 1, 8);
-        set_rgb(cr, m->ink, cell == 3 * i + 1 ? 0.12 : 0.06);
-        cairo_fill_preserve(cr);
-        if (here) {
-            cairo_set_line_width(cr, 1.5);
-            set_rgb(cr, m->accent, 1);
-            cairo_stroke(cr);
-        }
-        cairo_new_path(cr);
-        g_snprintf(s, sizeof s, "%02d", i ? C.edit.minute : C.edit.hour);
-        centred_text(cr, s, 30, PANGO_WEIGHT_MEDIUM, cx, cy, m->ink, 1);
-        chevron(cr, cx, cy - TIME_BOX_H / 2.0 - 11, 0, -1, m->ink,
-                cell == 3 * i ? 1 : 0.5);
-        chevron(cr, cx, cy + TIME_BOX_H / 2.0 + 11, 0, 1, m->ink,
-                cell == 3 * i + 2 ? 1 : 0.5);
-    }
+    for (i = 0; i < 2; ++i)
+        cal_draw_number(cr, CAL_PANEL_W / 2.0 + (i ? TIME_DX : -TIME_DX), cy,
+                        TIME_BOX_W, 30, i ? C.edit.minute : C.edit.hour,
+                        C.edit.field == (i ? CAL_MINUTE : CAL_HOUR),
+                        cell < 0 ? -1 : cell - 3 * i, 1, m);
     centred_text(cr, ":", 28, PANGO_WEIGHT_MEDIUM, CAL_PANEL_W / 2.0, cy - 2,
                  m->ink, 0.62);
 }
@@ -5779,11 +5892,11 @@ static void cal_draw_days(cairo_t *cr, const CalRow *r, gint cell,
     }
 }
 
-static void cal_draw_label(cairo_t *cr, const CalRow *r, const Material *m)
+static void cal_draw_label(cairo_t *cr, const CalRow *r, const GString *name,
+                           gboolean here, const gchar *hint, const Material *m)
 {
     const gint x = CAL_X + 4, w = CAL_W - 8, in = x + 10, in_w = w - 20;
     const gdouble cy = r->y + r->h / 2.0;
-    const gboolean here = C.edit.field == CAL_LABEL;
     PangoLayout *l;
     PangoRectangle p;
     gdouble at;
@@ -5793,7 +5906,7 @@ static void cal_draw_label(cairo_t *cr, const CalRow *r, const Material *m)
     set_rgb(cr, here ? m->accent : m->ink, here ? 1 : 0.2);
     cairo_stroke(cr);
 
-    l = text(cr, C.edit.name->str, 14, PANGO_WEIGHT_NORMAL);
+    l = text(cr, name->str, 14, PANGO_WEIGHT_NORMAL);
     pango_layout_set_single_paragraph_mode(l, TRUE);
     pango_layout_get_pixel_extents(l, NULL, &p);
     at = in + MIN(0, in_w - p.width);
@@ -5809,8 +5922,8 @@ static void cal_draw_label(cairo_t *cr, const CalRow *r, const Material *m)
     }
     cairo_restore(cr);
     g_object_unref(l);
-    if (!C.edit.name->len)
-        menu_text(cr, _("Name (optional)"), ob_rr_theme->menu_font,
+    if (!name->len)
+        menu_text(cr, hint, ob_rr_theme->menu_font,
                   RR_JUSTIFY_LEFT, in + 6, r->y, in_w - 6, r->h, m->ink, 0.45);
 }
 
@@ -5834,6 +5947,25 @@ static gchar *cal_edit_when(void)
     a.days = C.edit.days;
     a.date = C.edit_day = cal_edit_day(&C.edit, alarms_now());
     return alarm_when(&a, C.today);
+}
+
+/* Beside a list that has more than what shows */
+static void cal_draw_bar(cairo_t *cr, CalRowType type, guint all,
+                         const Material *m)
+{
+    const CalRow *top = NULL, *end = NULL;
+    guint shown = 0;
+    gint i;
+
+    for (i = 0; i < C.n; ++i)
+        if (C.rows[i].type == type) {
+            if (!top) top = &C.rows[i];
+            end = &C.rows[i];
+            ++shown;
+        }
+    if (top)
+        panel_bar(cr, m, CAL_PANEL_W - CAL_PANEL_PAD + 2, top->y,
+                  end->y + end->h - top->y, top->n, shown, all);
 }
 
 static void cal_draw(cairo_t *cr, const Material *m)
@@ -5917,27 +6049,74 @@ static void cal_draw(cairo_t *cr, const Material *m)
             g_free(s);
             break;
         case CAL_ROW_LABEL:
-            cal_draw_label(cr, r, m);
+            cal_draw_label(cr, r, C.edit.name, C.edit.field == CAL_LABEL,
+                           _("Name (optional)"), m);
             break;
+        case CAL_ROW_DAY:
+            if (hover && !agenda_full()) {
+                rrect(cr, CAL_X, r->y, CAL_W, r->h, 8);
+                set_rgb(cr, m->hover, m->hover_a);
+                cairo_fill(cr);
+            }
+            s = alarm_when_day(cal_shown(), C.today);
+            menu_text(cr, s, font, RR_JUSTIFY_LEFT, CAL_X + 8, r->y, 120, r->h,
+                      m->ink, 1);
+            g_free(s);
+            if (agenda_problem()) s = g_strdup(_(agenda_problem()));
+            else s = g_strdup_printf("+  %s", _("New event"));
+            if (agenda_problem() || !agenda_full())
+                menu_text(cr, s, font, RR_JUSTIFY_RIGHT, CAL_X + 130, r->y,
+                          CAL_W - 138, r->h, m->ink, 0.8);
+            g_free(s);
+            break;
+        case CAL_ROW_EVENT:
+            cal_draw_event(cr, r, hover, m);
+            break;
+        case CAL_ROW_FREE:
+            if (!r->n)
+                panel_small(cr, _("No events"), m, CAL_X + 8,
+                            r->y + r->h / 2.0, CAL_W - 16);
+            break;
+        case CAL_ROW_EV_EDIT:
+            menu_text(cr, C.plan.id ? _("Edit event") : _("New event"), font,
+                      RR_JUSTIFY_CENTER, CAL_X + 8, r->y, CAL_W - 16, r->h,
+                      m->ink, 1);
+            break;
+        case CAL_ROW_EV_NAME:
+            cal_draw_label(cr, r, C.plan.name, C.plan.field == AGENDA_NAME,
+                           _("Name"), m);
+            break;
+        case CAL_ROW_EV_DATE:
+            s = alarm_when_day(C.plan.date, C.today);
+            cal_draw_ends(cr, r, cell, s, m);
+            g_free(s);
+            break;
+        case CAL_ROW_EV_WHOLE:
+            menu_text(cr, _("All day"), font, RR_JUSTIFY_LEFT, CAL_X + 8, r->y,
+                      CAL_W - 24 - SWITCH_W, r->h, m->ink, hover ? 1 : 0.8);
+            panel_switch(cr, m, CAL_X + CAL_W - 8, r->y + r->h / 2.0,
+                         C.plan.all_day);
+            break;
+        case CAL_ROW_EV_TIME:
+            cal_draw_times(cr, r, cell, m);
+            break;
+        case CAL_ROW_EV_REPEAT:
+            cal_draw_ends(cr, r, cell, agenda_repeat_text(C.plan.repeat), m);
+            break;
+        case CAL_ROW_EV_REMIND:
+            s = agenda_remind_text(C.plan.remind, C.plan.all_day);
+            cal_draw_ends(cr, r, cell, s, m);
+            g_free(s);
+            break;
+        case CAL_ROW_EV_BUTTONS:
         case CAL_ROW_BUTTONS:
             cal_draw_buttons(cr, r, cell, cal_buttons(),
                              edit + 3 - cal_buttons(), m);
             break;
         }
     }
-    if (!C.editing) {
-        const CalRow *top = NULL, *end = NULL;
-        guint shown = 0;
-        for (i = 0; i < C.n; ++i)
-            if (C.rows[i].type == CAL_ROW_ALARM) {
-                if (!top) top = &C.rows[i];
-                end = &C.rows[i];
-                ++shown;
-            }
-        if (top)
-            panel_bar(cr, m, CAL_PANEL_W - CAL_PANEL_PAD + 2, top->y,
-                      end->y + end->h - top->y, top->n, shown, alarms_count());
-    }
+    cal_draw_bar(cr, CAL_ROW_EVENT, agenda_count(cal_shown()), m);
+    cal_draw_bar(cr, CAL_ROW_ALARM, alarms_count(), m);
 }
 
 /* The other view was asked for: only the second of a double click is not for
@@ -5997,6 +6176,40 @@ static void cal_edit_save(void)
     cal_turn();
 }
 
+static void cal_plan_end(void)
+{
+    if (!C.planning) return;
+    C.planning = FALSE;
+    agenda_edit_clear(&C.plan);
+    C.cell = -1;
+    compose_reset();
+}
+
+/* Of an event, or a new one for the day that shows */
+static void cal_plan_begin(const AgendaEvent *e)
+{
+    if (e) agenda_edit_from(&C.plan, e);
+    else if (agenda_full()) return;
+    else agenda_edit_new(&C.plan, cal_shown(), alarms_now());
+    C.planning = TRUE;
+    C.cell = -1;
+    cal_turn();
+}
+
+static void cal_plan_save(void)
+{
+    AgendaEvent e;
+
+    agenda_edit_result(&C.plan, &e);
+    agenda_set(&e);
+    /* where it is to be seen */
+    C.chosen = e.date;
+    C.first_event = 0;
+    cal_go(e.date);
+    cal_plan_end();
+    cal_turn();
+}
+
 static void cal_month(gint by)
 {
     cal_step(&C.year, &C.month, by);
@@ -6007,7 +6220,7 @@ static void cal_wheel(const ObInputEvent *e, gint row, gint dir)
 {
     const gint cell = cal_cell(row, e->root_x - PN.area.x,
                                e->root_y - PN.area.y);
-    const guint was = C.first;
+    guint was = C.first;
     gint i;
 
     if (row < 0) return;
@@ -6026,6 +6239,34 @@ static void cal_wheel(const ObInputEvent *e, gint row, gint dir)
     case CAL_ROW_DATE:
         if (C.edit.days) break;
         cal_edit_day_step(&C.edit, alarms_now(), dir);
+        panel_paint();
+        break;
+    case CAL_ROW_DAY:
+    case CAL_ROW_EVENT:
+        if (dir > 0 && !C.first_event) break;
+        was = C.first_event;
+        C.first_event -= dir;
+        panel_place();
+        if (C.first_event == was) break;
+        for (i = 0; i < C.n; ++i) C.spots[i].since = 0;
+        panel_paint();
+        break;
+    case CAL_ROW_EV_TIME:
+        if (cell < 0) break;
+        agenda_edit_step(&C.plan, AGENDA_HOUR + cell / 3,
+                         cell / 3 % 2 ? 5 * dir : dir);
+        panel_paint();
+        break;
+    case CAL_ROW_EV_DATE:
+        agenda_edit_day(&C.plan, dir);
+        panel_paint();
+        break;
+    case CAL_ROW_EV_REPEAT:
+        agenda_edit_repeat(&C.plan, -dir);
+        panel_paint();
+        break;
+    case CAL_ROW_EV_REMIND:
+        agenda_edit_remind(&C.plan, dir);
         panel_paint();
         break;
     case CAL_ROW_HEAD:
@@ -6081,6 +6322,71 @@ static void cal_press_edit(const CalRow *r, gint cell)
     panel_paint();
 }
 
+static void cal_press_plan(const CalRow *r, gint cell)
+{
+    switch (r->type) {
+    case CAL_ROW_EV_NAME:
+        C.plan.field = AGENDA_NAME;
+        C.plan.digits = 0;
+        break;
+    case CAL_ROW_EV_DATE:
+        agenda_edit_day(&C.plan, cell - 1);
+        break;
+    case CAL_ROW_EV_WHOLE:
+        agenda_edit_all_day(&C.plan, !C.plan.all_day);
+        break;
+    case CAL_ROW_EV_TIME:
+        /* who wants an hour doesn't want all the day */
+        agenda_edit_all_day(&C.plan, FALSE);
+        C.plan.field = AGENDA_HOUR + cell / 3;
+        C.plan.digits = 0;
+        if (cell % 3 != 1)
+            agenda_edit_step(&C.plan, C.plan.field,
+                             (cell % 3 ? -1 : 1) * (cell / 3 % 2 ? 5 : 1));
+        break;
+    case CAL_ROW_EV_REPEAT:
+        agenda_edit_repeat(&C.plan, cell ? 1 : -1);
+        break;
+    case CAL_ROW_EV_REMIND:
+        agenda_edit_remind(&C.plan, cell ? 1 : -1);
+        break;
+    case CAL_ROW_EV_BUTTONS:
+        cell += 3 - cal_buttons();
+        if (cell == 2) cal_plan_save();
+        else {
+            if (cell == 0) agenda_remove(C.plan.id);
+            cal_plan_end();
+            cal_turn();
+        }
+        return;
+    default:
+        return;
+    }
+    panel_paint();
+}
+
+/* A second click on the same place soon is for a new event, whatever day the
+   first one left there */
+static void cal_press_day(const CalRow *r, gint row, gint cell)
+{
+    const gint64 now = g_get_monotonic_time();
+    const gboolean twice = row == C.day_row && cell == C.day_cell &&
+        now - C.day_at < 400000;
+
+    C.day_row = row;
+    C.day_cell = cell;
+    C.day_at = twice ? 0 : now;
+    if (twice) {
+        cal_plan_begin(NULL);
+        return;
+    }
+    C.chosen = cal_first(C.year, C.month, C.week_start) + 7 * r->n + cell;
+    C.first_event = 0;
+    cal_go(C.chosen);
+    panel_place();
+    panel_paint();
+}
+
 static void cal_press(const ObInputEvent *e, gint row)
 {
     const CalRow *r = &C.rows[row];
@@ -6096,19 +6402,29 @@ static void cal_press(const ObInputEvent *e, gint row)
         cal_press_edit(r, cell);
         return;
     }
+    if (C.planning) {
+        cal_press_plan(r, cell);
+        return;
+    }
     switch (r->type) {
     case CAL_ROW_TITLE:
         if (cell != 1) cal_month(cell - 1);
         else {
             C.chosen = 0;
+            C.first_event = 0;
             cal_go(C.today);
+            panel_place();
             panel_paint();
         }
         break;
     case CAL_ROW_WEEK:
-        C.chosen = cal_first(C.year, C.month, C.week_start) + 7 * r->n + cell;
-        cal_go(C.chosen);
-        panel_paint();
+        cal_press_day(r, row, cell);
+        break;
+    case CAL_ROW_DAY:
+        cal_plan_begin(NULL);
+        break;
+    case CAL_ROW_EVENT:
+        if (id && agenda_find(id)) cal_plan_begin(agenda_find(id));
         break;
     case CAL_ROW_ALARM:
         if (!a) break;
@@ -6182,9 +6498,50 @@ static gboolean cal_key_edit(const ObInputEvent *e)
     return TRUE;
 }
 
+static gboolean cal_key_plan(const ObInputEvent *e)
+{
+    gunichar typed[8];
+    gboolean any = FALSE;
+    guint i, n;
+
+    switch (e->keysym) {
+    case XKB_KEY_Escape:
+        cal_plan_end();
+        cal_turn();
+        return TRUE;
+    case XKB_KEY_Return:
+    case XKB_KEY_KP_Enter:
+        cal_plan_save();
+        return TRUE;
+    case XKB_KEY_Tab:
+    case XKB_KEY_ISO_Left_Tab:
+        compose_reset();
+        agenda_edit_field(&C.plan, e->keysym == XKB_KEY_Tab &&
+                          !(e->mods & OB_MOD_SHIFT) ? 1 : -1);
+        any = TRUE;
+        break;
+    case XKB_KEY_Up:
+    case XKB_KEY_Down:
+        agenda_edit_step(&C.plan, C.plan.field,
+                         e->keysym == XKB_KEY_Up ? 1 : -1);
+        any = TRUE;
+        break;
+    case XKB_KEY_BackSpace:
+        compose_reset();
+        any = agenda_edit_back(&C.plan);
+        break;
+    default:
+        n = panel_text(e, typed, G_N_ELEMENTS(typed));
+        for (i = 0; i < n; ++i) any |= agenda_edit_type(&C.plan, typed[i]);
+    }
+    if (any) panel_paint();
+    return TRUE;
+}
+
 static gboolean cal_key_pressed(const ObInputEvent *e)
 {
     if (sound_key(e->keysym)) return FALSE;
+    if (C.planning) return cal_key_plan(e);
     if (C.editing) return cal_key_edit(e);
     switch (e->keysym) {
     case XKB_KEY_Left:
@@ -6207,6 +6564,7 @@ static gboolean cal_key_pressed(const ObInputEvent *e)
 static void cal_closed(void)
 {
     cal_edit_end();
+    cal_plan_end();
     panel_spots_clear(C.spots, C.n);
     C.n = 0;
 }
@@ -6273,6 +6631,7 @@ void shelf_startup(gboolean reconfig)
         bluetooth_shutdown();
         network_shutdown();
         alarms_shutdown();
+        agenda_shutdown();
         return;
     }
 

@@ -959,3 +959,64 @@ msgstr "No se pueden guardar"
 #: openbox/alarms.c
 msgid "Some could not be read"
 msgstr "Algunas no se pudieron leer"
+
+msgid "Calendar"
+msgstr "Calendario"
+
+msgid "Missed event"
+msgstr "Evento perdido"
+
+msgid "Event"
+msgstr "Evento"
+
+msgid "All day"
+msgstr "Todo el día"
+
+msgid "Doesn't repeat"
+msgstr "No se repite"
+
+msgid "Every week"
+msgstr "Cada semana"
+
+msgid "Every month"
+msgstr "Cada mes"
+
+msgid "Every year"
+msgstr "Cada año"
+
+msgid "No reminder"
+msgstr "Sin aviso"
+
+msgid "Reminder that day at 9:00"
+msgstr "Aviso ese día a las 9:00"
+
+msgid "Reminder the day before at 9:00"
+msgstr "Aviso el día antes a las 9:00"
+
+msgid "Reminder at the time"
+msgstr "Aviso a la hora"
+
+#, c-format
+msgid "Reminder %d min before"
+msgstr "Aviso %d min antes"
+
+msgid "New event"
+msgstr "Nuevo evento"
+
+msgid "Edit event"
+msgstr "Editar evento"
+
+msgid "No events"
+msgstr "Sin eventos"
+
+#, c-format
+msgid "Reminder %d day before"
+msgid_plural "Reminder %d days before"
+msgstr[0] "Aviso %d día antes"
+msgstr[1] "Aviso %d días antes"
+
+#, c-format
+msgid "Reminder %d hour before"
+msgid_plural "Reminder %d hours before"
+msgstr[0] "Aviso %d hora antes"
+msgstr[1] "Aviso %d horas antes"

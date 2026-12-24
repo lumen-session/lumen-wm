@@ -4,6 +4,7 @@ asked of it and takes commands on its input, on the last one shown:
   click ACTION     one of its buttons
   close REASON     1 it went from sight, 2 by hand
   slow on|off      answers a second later
+  dnd on|off       what is shown goes from sight at once, as when it isn't to disturb
 """
 import sys
 
@@ -20,7 +21,7 @@ XML = """<node><interface name="org.freedesktop.Notifications">
 </interface></node>"""
 bus = Gio.bus_get_sync(Gio.BusType.SESSION)
 loop = GLib.MainLoop()
-last, slow = 0, False
+last, slow, dnd = 0, False, False
 
 
 def log(*words):
@@ -48,10 +49,13 @@ def call(conn, sender, path, iface, method, args, inv):
         GLib.timeout_add(1000, lambda: inv.return_value(answer) and False)
     else:
         inv.return_value(answer)
+    if dnd:
+        GLib.idle_add(lambda: bus.emit_signal(None, PATH, NAME, "NotificationClosed",
+                                              GLib.Variant("(uu)", (nid, 1))) and False)
 
 
 def command(chan, cond):
-    global slow
+    global slow, dnd
     line = sys.stdin.readline().split()
     if not line:
         loop.quit()
@@ -63,6 +67,8 @@ def command(chan, cond):
         bus.emit_signal(None, PATH, NAME, "NotificationClosed", GLib.Variant("(uu)", (last, int(line[1]))))
     elif line[0] == "slow":
         slow = line[1] == "on"
+    elif line[0] == "dnd":
+        dnd = line[1] == "on"
     return True
 
 

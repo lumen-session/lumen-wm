@@ -434,14 +434,13 @@ static gboolean lock(void)
 
 /* ---- the sound ------------------------------------------------------------ */
 
-static gchar *sound_file(void)
+gchar *alarms_sound_file(const gchar *const *names)
 {
-    static const gchar *names[] = { "alarm-clock-elapsed", "complete", "bell" };
     const gchar *const *dirs = g_get_system_data_dirs();
     guint i;
     gint d;
 
-    for (i = 0; i < G_N_ELEMENTS(names); ++i)
+    for (i = 0; names[i]; ++i)
         for (d = -1; d < 0 || dirs[d]; ++d) {
             gchar *base = g_strconcat(names[i], ".oga", NULL);
             gchar *file = g_build_filename(
@@ -491,7 +490,9 @@ static gboolean sound_play(gpointer data)
         { "paplay", "--property=media.role=alarm", NULL },
         { "pw-play", "--media-role=Alarm", NULL },
         { "canberra-gtk-play", "-f", NULL } };
-    gchar *file = sound_file();
+    static const gchar *const names[] = { "alarm-clock-elapsed", "complete",
+                                          "bell", NULL };
+    gchar *file = alarms_sound_file(names);
     guint i;
     gint out;
 
