@@ -61,6 +61,15 @@ move 600 400; xdotool keydown alt mousedown 1; move 600 500; move 600 600; xdoto
 framed 0 0 1200 800; ok $? "a fullscreen one stays"
 key super+f; until_ framed $WIDE; ok $? "and is as large after it as before"
 
+# taken by its middle, with Alt
+for y in 200 700; do
+    window 300 300; key super+m; until_ framed $WIDE
+    move 600 $y; xdotool keydown alt mousedown 1; move 620 $((y - 20)); move 640 $((y - 40)); xdotool mouseup 1 keyup alt; sleep 0.3
+    read -r fx fy fw fh <<<"$(frame)"
+    ! maximised && [ 640 -ge "$fx" ] && [ 640 -lt $((fx + fw)) ] && [ $((y - 40)) -ge "$fy" ] && [ $((y - 40)) -lt $((fy + fh)) ]
+    ok $? "taken with Alt at $y down, it is under the pointer too ($(frame))"
+done
+
 # to another monitor
 rc; start $ONE 900x1400+1200+0
 window 300 300; small=$(size); key super+m; until_ framed $WIDE

@@ -53,7 +53,8 @@ static gboolean moving = FALSE; /* TRUE - moving, FALSE - resizing */
 /* starting geometry for the window being moved/resized, so it can be
    restored */
 static gint start_x, start_y, start_cx, start_cy, start_cw, start_ch;
-static gint move_cx;     /* start_cx, as the pointer drags it */
+static gint move_cx, move_cy;     /* start_cx and start_cy, as the pointer
+                                     drags it */
 static gboolean was_max_horz, was_max_vert;
 static Rect pre_max_area;
 static gint cur_x, cur_y, cur_w, cur_h;
@@ -173,6 +174,17 @@ static void popup_coords(ObClient *c, const gchar *format, gint a, gint b)
     g_free(text);
 }
 
+/* What is dragged is this size from now on, with the pointer as far along it
+   as it was; above it, on the title bar, it stays as high */
+static void own_size(const Rect *own)
+{
+    move_cx = start_x - (start_x - start_cx) * own->width / start_cw;
+    if (start_y > start_cy)
+        move_cy = start_y - (start_y - start_cy) * own->height / start_ch;
+    cur_w = own->width;
+    cur_h = own->height;
+}
+
 void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
 {
     ObCursor cur;
@@ -272,11 +284,11 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
     /* dragged out of its zone, a snapped window is its own size again, with
        the pointer as far along it as it was.  only cancelling goes back */
     move_cx = start_cx;
+    move_cy = start_cy;
     if (cnr == OB_MOVERESIZE_MOVE && client_snapped(c)) {
-        move_cx = x - (x - start_cx) * c->snapped_from.width / start_cw;
+        own_size(&c->snapped_from);
         cur_x = move_cx;
-        cur_w = c->snapped_from.width;
-        cur_h = c->snapped_from.height;
+        cur_y = move_cy;
     }
 
     snap_drag_start(x, y);
@@ -895,12 +907,10 @@ static void unmaximize_to_move(void)
     /* maximized from a zone, that is not its own size either */
     if (own.width == c->snapped_to.width && own.height == c->snapped_to.height)
         own = c->snapped_from;
-    move_cx = start_x - (start_x - start_cx) * own.width / start_cw;
-    cur_w = own.width;
-    cur_h = own.height;
+    own_size(&own);
 
     /* straight to where it is dragged, and not first to where it was */
-    RECT_SET(c->pre_max_area, move_cx, start_cy, cur_w, cur_h);
+    RECT_SET(c->pre_max_area, move_cx, move_cy, cur_w, cur_h);
     client_maximize(c, FALSE, 0);
 }
 
@@ -949,7 +959,7 @@ gboolean moveresize_event(const ObInputEvent *e)
                  ABS(e->root_y - start_y) >= far))
                 unmaximize_to_move();
             cur_x = move_cx + e->root_x - start_x;
-            cur_y = start_cy + e->root_y - start_y;
+            cur_y = move_cy + e->root_y - start_y;
             do_move(FALSE, 0);
             if (corner == OB_MOVERESIZE_MOVE)
                 snap_drag_motion(moveresize_client, e->root_x, e->root_y);
