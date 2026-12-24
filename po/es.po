@@ -533,6 +533,14 @@ msgstr "Ajustes de sonido..."
 msgid "Equalizer"
 msgstr "Ecualizador"
 
+#: openbox/shelf.c
+msgid "Playlist"
+msgstr "Lista de reproducción"
+
+#: openbox/shelf.c
+msgid "Up next"
+msgstr "A continuación"
+
 #: openbox/equalizer-curve.c
 msgid "Flat"
 msgstr "Plano"

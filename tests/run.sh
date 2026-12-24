@@ -32,6 +32,8 @@ t tests/shelf/network-client.sh "$PREFIX"
 t tests/shelf/network.sh "$PREFIX"
 t tests/shelf/alarms-client.sh "$PREFIX"
 t tests/shelf/calendar.sh "$PREFIX"
+t tests/shelf/mpris-client.sh
+t tests/shelf/popups.sh "$PREFIX"
 t tests/keys/run.sh "$PREFIX"
 t tests/snap/run.sh "$PREFIX"
 t tests/snap/maximised.sh "$PREFIX"

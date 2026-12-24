@@ -250,7 +250,10 @@
   <kitty><enabled>yes</enabled></kitty>
   -->
   <!-- optional islands between the dock and the clock. A command prints what
-       they show (see doc/shelf.md); no output hides the island. -->
+       they show (see doc/shelf.md); no output hides the island. With
+       <previews>, the pointer on one opens a card with the rest: what the
+       weather's command prints after an empty line, and what the player
+       plays next. -->
   <!--
   <media>
     <command>playerctl-shelf</command>
