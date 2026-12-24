@@ -23,6 +23,7 @@ typedef struct {
     gint      volume;    /* per cent; over 100 when a program amplifies it */
     gboolean  muted;
     gint      channels;
+    gboolean  filter;    /* it is one itself, that plays on another */
 } ObAudioDevice;
 
 /* Connect, and again whenever the server goes. changed is called after
@@ -46,11 +47,16 @@ const ObAudioDevice *audio_default(ObAudioKind kind);
 void audio_set_volume(ObAudioKind kind, gint percent);
 void audio_toggle_mute(ObAudioKind kind);
 
+/* An output takes what plays with it, and what is remembered with another one
+   as soon as it plays */
 void audio_set_default(ObAudioKind kind, guint n);
 
 /* The server is PipeWire */
 gboolean audio_pipewire(void);
 /* It has the equalizer's filter, that is not among the outputs */
 gboolean audio_filter(void);
+/* What comes into the equalizer's filter, whenever there is one, as pairs of
+   the left and the right side at 48000 a second. NULL: no more. */
+void audio_listen(void (*heard)(const gfloat *samples, guint frames));
 
 #endif

@@ -351,8 +351,11 @@ executable('lumen-wm',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
   'openbox/volume-panel.c',
+  'openbox/mpris.c',
+  'openbox/weather-details.c',
   'openbox/equalizer.c',
   'openbox/equalizer-curve.c',
+  'openbox/equalizer-spectrum.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
   'openbox/agenda.c',
@@ -446,7 +449,9 @@ executable('bt-client', 'tests/shelf/bt-client.c', 'openbox/bluetooth.c',
 
 if use_audio
   executable('eq-client', 'tests/shelf/eq-client.c', 'openbox/audio.c',
+             'openbox/panel-common.c',
              'openbox/equalizer.c', 'openbox/equalizer-curve.c',
+             'openbox/equalizer-spectrum.c',
              include_directories: include_directories('.', 'openbox'),
              c_args: ['-DUSE_AUDIO'],
              dependencies: [glib, libm] + pulse)
@@ -472,6 +477,10 @@ executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
            c_args: ['-DRECONNECT_SECS=1', '-DSWITCH_SECS=2'],  # for its tests
            dependencies: gio)
 
+executable('mpris-client', 'tests/shelf/mpris-client.c', 'openbox/mpris.c',
+           include_directories: include_directories('.', 'openbox'),
+           dependencies: gio)
+
 rendertest = executable('rendertest', 'obrender/test.c',
   c_args: '-DG_LOG_DOMAIN="RenderTest"',
   dependencies: [obrender, obt, glib, xml])
@@ -493,6 +502,11 @@ test('button-glyph', executable('button-glyph',
   include_directories: include_directories('.'),
   dependencies: [obrender, glib]))
 
+test('weather-details', executable('weather-details',
+  'tests/shelf/weather-details.c', 'openbox/weather-details.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib]))
+
 test('volume-panel', executable('volume-panel',
   'tests/shelf/volume-panel.c', 'openbox/volume-panel.c',
   include_directories: include_directories('.', 'openbox'),
@@ -500,6 +514,12 @@ test('volume-panel', executable('volume-panel',
 
 test('equalizer-curve', executable('equalizer-curve',
   'tests/shelf/equalizer-curve.c', 'openbox/equalizer-curve.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib, libm]))
+
+test('equalizer-spectrum', executable('equalizer-spectrum',
+  'tests/shelf/equalizer-spectrum.c', 'openbox/equalizer-spectrum.c',
+  'openbox/equalizer-curve.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib, libm]))
 

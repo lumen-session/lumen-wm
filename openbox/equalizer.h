@@ -27,10 +27,18 @@ void equalizer_follow(void);
 gboolean    equalizer_available(void);
 gboolean    equalizer_on(void);
 const gint *equalizer_gains(void);
+const EqSettings *equalizer_settings(void);
+/* How much everything is lowered now, in dB */
+gdouble     equalizer_lowered(void);
 
 /* Of the default output: heard at once, and saved */
 void equalizer_set_on(gboolean on);
 void equalizer_set_gain(guint band, gint db);
 void equalizer_set_gains(const gint *gains);
+void equalizer_set(const EqSettings *settings);
+/* While it is TRUE what is heard is the sound without the equalizer, about as
+   loud. It is of now, not of the output. */
+void equalizer_compare(gboolean compare);
+gboolean equalizer_comparing(void);
 
 #endif

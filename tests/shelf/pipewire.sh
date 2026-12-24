@@ -3,7 +3,7 @@
 # pw_missing says what is not installed, pw_start starts it, pw_stop stops it.
 pw_missing() {
     local c d
-    for c in pipewire pipewire-pulse wireplumber pw-cli pw-play pactl parec python3; do
+    for c in pipewire pipewire-pulse wireplumber pw-cli pw-play pw-record pw-link pactl python3; do
         command -v "$c" >/dev/null || { echo "$c"; return; }
     done
     for d in /usr/share /usr/local/share; do
@@ -36,7 +36,8 @@ sink_() {
 {
     echo "context.objects = ["
     sink_ A Speakers "FL FR" 1000
-    sink_ B Headphones "FL FR" 900
+    # as some headsets call themselves
+    sink_ B '"  Head\n phones\r\n"' "FL FR" 900
     sink_ C Cinema "FL FR FC LFE RL RR" 800
     echo "]"
 } >"$HOME/.config/pipewire/pipewire.conf.d/test.conf"
@@ -58,15 +59,17 @@ pw_stop() { kill $PW 2>/dev/null; wait $PW 2>/dev/null; rm -f "$WORK"/run/pipewi
 
 filters() { pactl list short sinks | awk '$2 == "lumen_eq"' | wc -l; }
 filter_is() { [ "$(filters)" = "$1" ]; }
-# play HZ LEVEL: a tone, until it is stopped
+# play HZ LEVEL [left]: a tone, on both sides or one, until it is stopped
 play() {
     stop
-    python3 - "$1" "$2" "$WORK/tone.wav" <<'X'
+    python3 - "$1" "$2" "$WORK/tone.wav" "${3:-}" <<'X'
 import math, struct, sys, wave
 hz, level = float(sys.argv[1]), float(sys.argv[2])
 with wave.open(sys.argv[3], "wb") as w:
     w.setparams((2, 2, 48000, 0, "NONE", ""))
-    one = b"".join(struct.pack("<hh", *[round(32767 * level * math.sin(2 * math.pi * hz * i / 48000))] * 2)
+    right = 0 if sys.argv[4] == "left" else 1
+    one = b"".join(struct.pack("<hh", *[round(32767 * level * side * math.sin(2 * math.pi * hz * i / 48000))
+                                        for side in (1, right)])
                    for i in range(4800))    # whole periods of multiples of 10 Hz
     w.writeframes(one * 600)
 X
@@ -75,13 +78,22 @@ X
 }
 TONE=
 stop() { [ -n "$TONE" ] && { kill "$TONE"; wait "$TONE"; } 2>/dev/null; TONE=; }
-# level OUTPUT: the peak of what it plays, in thousandths
+# level OUTPUT: the peak of what it plays, in thousandths. Linked by hand: what
+# records an output's monitor is given the filter's, from before it
 level() {
-    timeout 0.5 parec -d "$1.monitor" --format=float32le --rate=48000 --channels=2 \
-        --latency-msec=20 >"$WORK/heard" 2>/dev/null
-    python3 - "$WORK/heard" <<'X'
+    local ear i
+    rm -f "$WORK/heard.wav"
+    pw-record -P '{ node.name = ear node.autoconnect = false }' --format=f32 --rate=48000 \
+        --channels=2 "$WORK/heard.wav" >/dev/null 2>&1 3>&- & ear=$!
+    for i in $(seq 40); do pw-link -i 2>/dev/null | grep -q '^ear:input_FR' && break; sleep 0.05; done
+    pw-link "$1:monitor_FL" ear:input_FL 2>/dev/null
+    pw-link "$1:monitor_FR" ear:input_FR 2>/dev/null
+    sleep 0.4
+    kill -INT "$ear"; wait "$ear" 2>/dev/null
+    python3 - "$WORK/heard.wav" <<'X'
 import array, sys
 data = open(sys.argv[1], "rb").read()
+data = data[data.find(b"data") + 8:]
 a = array.array("f"); a.frombytes(data[:len(data) // 4 * 4])
 print(round(1000 * max(map(abs, a[len(a) // 2:]), default=0)))
 X

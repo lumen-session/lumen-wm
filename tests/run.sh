@@ -23,6 +23,8 @@ t tests/shelf/kitty.sh "$PREFIX"
 t tests/shelf/status.sh "$PREFIX"
 t tests/shelf/volume.sh "$PREFIX"
 t tests/shelf/equalizer-client.sh
+t tests/shelf/outputs-client.sh
+t tests/shelf/effects-client.sh
 t tests/shelf/equalizer.sh "$PREFIX"
 t tests/shelf/bluetooth-client.sh "$PREFIX"
 t tests/shelf/bluetooth.sh "$PREFIX"
@@ -32,8 +34,11 @@ t tests/shelf/alarms-client.sh "$PREFIX"
 t tests/shelf/agenda-client.sh "$PREFIX"
 t tests/shelf/calendar.sh "$PREFIX"
 t tests/shelf/calendar-events.sh "$PREFIX"
+t tests/shelf/mpris-client.sh
+t tests/shelf/popups.sh "$PREFIX"
 t tests/keys/run.sh "$PREFIX"
 t tests/snap/run.sh "$PREFIX"
+t tests/snap/maximised.sh "$PREFIX"
 t tests/snap/edges.sh "$PREFIX"
 t tests/buttons/run.sh "$PREFIX"
 t tests/margin/run.sh "$PREFIX"

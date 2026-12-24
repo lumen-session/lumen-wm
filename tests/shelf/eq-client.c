@@ -2,6 +2,7 @@
    what each line of its input says */
 #include "openbox/audio.h"
 #include "openbox/equalizer.h"
+#include "openbox/equalizer-spectrum.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +39,7 @@ static void say(void)
 
 static gboolean line(GIOChannel *in, GIOCondition cond, gpointer data)
 {
+    EqSettings e = *equalizer_settings();
     gchar *s = NULL;
     gint a, b;
 
@@ -51,6 +53,34 @@ static gboolean line(GIOChannel *in, GIOCondition cond, gpointer data)
     if (!strcmp(s, "on")) equalizer_set_on(TRUE);
     else if (!strcmp(s, "off")) equalizer_set_on(FALSE);
     else if (!strcmp(s, "say")) say();
+    else if (sscanf(s, "label %d", &a) == 1) {
+        const ObAudioDevice *d = audio_nth(OB_AUDIO_OUTPUT, a);
+        printf("<%s>\n", d ? d->label : "");
+        fflush(stdout);
+    }
+    else if (sscanf(s, "choose %d", &a) == 1)
+        audio_set_default(OB_AUDIO_OUTPUT, a);
+    else if (sscanf(s, "listen %d", &a) == 1)
+        audio_listen(a ? spectrum_feed : NULL);
+    else if (sscanf(s, "graph %d", &a) == 1) {
+        const gint i = a * SPECTRUM_PER_BAND + SPECTRUM_PER_BAND / 2;
+        /* as long after the last one as makes it fall at once */
+        spectrum_update(&e, equalizer_lowered(), 1);
+        printf("%.0f %.0f\n", 100 * spectrum_before()[i],
+               100 * spectrum_after()[i]);
+        fflush(stdout);
+    } else if (sscanf(s, "compare %d", &a) == 1) equalizer_compare(a);
+    else if (sscanf(s, "high %d %d", &a, &b) == 2) {
+        e.high = a; e.high_hz = b; equalizer_set(&e);
+    } else if (sscanf(s, "low %d %d", &a, &b) == 2) {
+        e.low = a; e.low_hz = b; equalizer_set(&e);
+    } else if (sscanf(s, "space %d", &a) == 1) {
+        e.space = a; equalizer_set(&e);
+    } else if (!strcmp(s, "effects")) {
+        printf("%d %d %d %d %d\n", e.high, e.high_hz, e.low, e.low_hz,
+               e.space);
+        fflush(stdout);
+    }
     else if (sscanf(s, "gain %d %d", &a, &b) == 2) equalizer_set_gain(a, b);
     else if (sscanf(s, "preset %d", &a) == 1)
         equalizer_set_gains(eq_presets[a].gains);

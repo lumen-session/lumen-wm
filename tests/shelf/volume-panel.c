@@ -134,8 +134,14 @@ static void test_equalizer(void)
     g_assert_null(row_of(r, n, VOLUME_ROW_BANDS));
     n = volume_rows(r, count, chosen, VOLUME_EQ_ON, TRUE, 1000, &on);
     g_assert_cmpint(on, >, off + 100);
-    g_assert_cmpint(r[7].type, ==, VOLUME_ROW_PRESETS);
-    g_assert_cmpint(r[8].type, ==, VOLUME_ROW_BANDS);
+    g_assert_cmpint(r[7].type, ==, VOLUME_ROW_GRAPH);
+    g_assert_cmpint(r[8].type, ==, VOLUME_ROW_PRESETS);
+    g_assert_cmpint(r[9].type, ==, VOLUME_ROW_BANDS);
+    g_assert_cmpint(r[10].type, ==, VOLUME_ROW_EFFECTS);
+    g_assert_cmpint(r[10].n, ==, 0);
+    g_assert_cmpint(r[11].type, ==, VOLUME_ROW_EFFECTS);
+    g_assert_cmpint(r[11].n, ==, 1);
+    g_assert_cmpint(r[12].type, ==, VOLUME_ROW_RULE);
     /* no room for the bands: the switch still shows, and it all fits */
     for (max = 420; max < 3000; max += 20) {
         n = volume_rows(r, many, chosen, VOLUME_EQ_ON, TRUE, max, &h);
@@ -144,6 +150,9 @@ static void test_equalizer(void)
         g_assert_nonnull(row_of(r, n, VOLUME_ROW_EQ));
         g_assert_true(!row_of(r, n, VOLUME_ROW_BANDS) == (max < 480));
         g_assert_true(!row_of(r, n, VOLUME_ROW_PRESETS) == (max < 480));
+        /* the graph is the first to go, and then the effects */
+        g_assert_true(!row_of(r, n, VOLUME_ROW_EFFECTS) == (max < 543));
+        g_assert_true(!row_of(r, n, VOLUME_ROW_GRAPH) == (max < 635));
     }
 }
 
@@ -167,6 +176,14 @@ static void test_bands(void)
     g_assert_cmpint(volume_preset_at(VOLUME_PANEL_W - VOLUME_PANEL_PAD - 1),
                     ==, 3);
     g_assert_cmpint(volume_preset_at(0), ==, -1);
+    for (i = 0; i < VOLUME_EFFECTS; ++i) {
+        row.n = i / 3;
+        g_assert_cmpint(volume_effect_at(&row, volume_effect_x(i)), ==, i);
+        g_assert_cmpint(volume_effect_at(&row, volume_effect_x(i) +
+                                         VOLUME_EFFECT_W - 1), ==, i);
+    }
+    g_assert_cmpint(volume_effect_at(&row, 0), ==, -1);
+    g_assert_cmpint(volume_effect_at(&row, VOLUME_PANEL_W - 5), ==, -1);
 }
 
 int main(int argc, char **argv)

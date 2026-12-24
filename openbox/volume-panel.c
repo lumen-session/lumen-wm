@@ -24,6 +24,8 @@
 #define RULE_H    13
 #define PRESETS_H 34
 #define BANDS_H   142
+#define GRAPH_H   92
+#define EFFECTS_H 32
 #define BAND_W    ((VOLUME_PANEL_W - 2 * VOLUME_PANEL_PAD) / EQ_BANDS)
 #define BAND_TOP  26      /* over the track, for the level in figures */
 #define DB_H      4
@@ -70,7 +72,7 @@ gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
                  VolumeEq eq, gboolean settings, gint max_h, gint *height)
 {
     gint n = 0, y = VOLUME_PANEL_PAD, k, i, room, show[2];
-    gboolean bands = eq == VOLUME_EQ_ON;
+    gboolean bands = eq == VOLUME_EQ_ON, effects, graph;
 
     /* the devices share what the rest leaves; one asks for less, the other
        gets it */
@@ -79,6 +81,10 @@ gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
         (eq != VOLUME_EQ_NONE ? RULE_H + DEVICE_H : 0);
     if (bands && room - PRESETS_H - BANDS_H < 2 * DEVICE_H) bands = FALSE;
     if (bands) room -= PRESETS_H + BANDS_H;
+    effects = bands && room - 2 * EFFECTS_H >= 2 * DEVICE_H;
+    if (effects) room -= 2 * EFFECTS_H;
+    graph = effects && room - GRAPH_H >= 2 * DEVICE_H;
+    if (graph) room -= GRAPH_H;
     room = MAX(2, room / DEVICE_H);
     show[0] = MIN((gint)MIN(count[0], KIND_MAX),
                   MAX(room - room / 2, room - (gint)MIN(count[1], KIND_MAX)));
@@ -88,10 +94,13 @@ gint volume_rows(VolumeRow *rows, const guint count[2], const gint chosen[2],
         if (k) add(rows, &n, &y, VOLUME_ROW_RULE, k - 1, 0, RULE_H);
         if (k && eq != VOLUME_EQ_NONE) {
             add(rows, &n, &y, VOLUME_ROW_EQ, 0, 0, DEVICE_H);
+            if (graph) add(rows, &n, &y, VOLUME_ROW_GRAPH, 0, 0, GRAPH_H);
             if (bands) {
                 add(rows, &n, &y, VOLUME_ROW_PRESETS, 0, 0, PRESETS_H);
                 add(rows, &n, &y, VOLUME_ROW_BANDS, 0, 0, BANDS_H);
             }
+            for (i = 0; effects && i < 2; ++i)
+                add(rows, &n, &y, VOLUME_ROW_EFFECTS, 0, i, EFFECTS_H);
             add(rows, &n, &y, VOLUME_ROW_RULE, 0, 0, RULE_H);
         }
         add(rows, &n, &y, VOLUME_ROW_TITLE, k, 0, TITLE_H);
@@ -155,4 +164,16 @@ gint volume_preset_at(gint x)
     x -= VOLUME_PANEL_PAD;
     return x < 0 || x >= EQ_PRESETS * VOLUME_PRESET_W ? -1 :
         x / VOLUME_PRESET_W;
+}
+
+gint volume_effect_at(const VolumeRow *row, gint x)
+{
+    x -= VOLUME_PANEL_PAD;
+    return x < 0 || x >= VOLUME_EFFECT_ROW * VOLUME_EFFECT_W ? -1 :
+        row->n * VOLUME_EFFECT_ROW + x / VOLUME_EFFECT_W;
+}
+
+gint volume_effect_x(VolumeEffect effect)
+{
+    return VOLUME_PANEL_PAD + effect % VOLUME_EFFECT_ROW * VOLUME_EFFECT_W;
 }
