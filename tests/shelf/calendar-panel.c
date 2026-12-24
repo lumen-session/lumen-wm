@@ -189,7 +189,7 @@ static void test_marks(void)
 static void test_rows(void)
 {
     CalRow r[CAL_ROWS_MAX];
-    CalView v = { FALSE, 0, 0, 0, FALSE };
+    CalView v = { FALSE, 0, 0, 0, FALSE, FALSE, 0, 0 };
     guint a, ringing, first;
     gint h, n, i, max, alarms;
 
@@ -217,6 +217,49 @@ static void test_rows(void)
                     if (first >= a && a)
                         g_assert_cmpint(r[n - 2].n, ==, a - 1);
                 }
+    /* the events take the same room however many the day has */
+    for (max = 100; max < 1000; max += 50)
+        for (a = 0; a < 5; ++a) {
+            gint empty, slots = 0;
+            guint k;
+            v.alarms = a; v.ringing = 0; v.first = 0;
+            v.events = 0;
+            cal_rows(r, &v, max, &empty);
+            for (k = 0; k < 9; ++k)
+                for (first = 0; first < 10; ++first) {
+                    gint shown = 0, last = -1;
+                    v.events = k; v.first_event = first;
+                    n = cal_rows(r, &v, max, &h);
+                    g_assert_cmpint(h, ==, empty);
+                    for (i = 0, slots = 0; i < n; ++i) {
+                        slots += r[i].type == CAL_ROW_EVENT ||
+                            r[i].type == CAL_ROW_FREE;
+                        if (r[i].type != CAL_ROW_EVENT) continue;
+                        ++shown;
+                        last = r[i].n;
+                    }
+                    g_assert_cmpint(slots, >=, 1);
+                    g_assert_cmpint(shown, ==, MIN((gint)k, slots));
+                    if (first >= k && k) g_assert_cmpint(last, ==, k - 1);
+                }
+            /* a screen of 768 has room for all, with an alarm or two */
+            if (max >= 650 && a < 3) {
+                g_assert_cmpint(h, <=, max);
+                g_assert_cmpint(slots, ==, CAL_EVENTS);
+            }
+        }
+    /* nor does one that rings put it out of a low one */
+    v.events = v.first_event = 0;
+    v.alarms = v.ringing = 1;
+    for (max = 520; max < 700; max += 10) {
+        cal_rows(r, &v, max, &h);
+        g_assert_cmpint(h, <=, max);
+    }
+    v.planning = TRUE;
+    n = cal_rows(r, &v, 700, &h);
+    g_assert_cmpint(r[n - 1].type, ==, CAL_ROW_EV_BUTTONS);
+    g_assert_cmpint(cal_row_at(r, n, r[4].y)->type, ==, CAL_ROW_EV_TIME);
+    v.planning = FALSE;
     v.editing = TRUE;
     n = cal_rows(r, &v, 700, &h);
     g_assert_cmpint(cal_row_at(r, n, r[1].y)->type, ==, CAL_ROW_TIME);

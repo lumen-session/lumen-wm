@@ -269,6 +269,8 @@ gint cal_mark(const ObAlarm *a, guint32 day, guint32 today)
 #define DAYS_H      44
 #define DATE_H      36
 #define LABEL_H     48
+#define DAY_H       32
+#define EVENT_H     28
 
 static void add(CalRow *rows, gint *n, gint *y, CalRowType type, gint which,
                 gint h)
@@ -284,9 +286,9 @@ static void add(CalRow *rows, gint *n, gint *y, CalRowType type, gint which,
 
 gint cal_rows(CalRow *rows, const CalView *v, gint max_h, gint *h)
 {
-    const gint rest = 2 * CAL_PANEL_PAD + TITLE_H + NAMES_H +
-        CAL_WEEKS * WEEK_H + RULE_H + HEAD_H + (v->full ? 0 : NEW_H);
-    gint n = 0, y = CAL_PANEL_PAD, i, room;
+    gint rest = 2 * CAL_PANEL_PAD + TITLE_H + NAMES_H + CAL_WEEKS * WEEK_H +
+        RULE_H + DAY_H + RULE_H + HEAD_H + (v->full ? 0 : NEW_H);
+    gint n = 0, y = CAL_PANEL_PAD, i, room, slots = CAL_EVENTS;
     guint a, first, shown;
 
     if (v->editing) {
@@ -300,10 +302,37 @@ gint cal_rows(CalRow *rows, const CalView *v, gint max_h, gint *h)
         return n;
     }
 
+    if (v->planning) {
+        add(rows, &n, &y, CAL_ROW_EV_EDIT, 0, TITLE_H);
+        add(rows, &n, &y, CAL_ROW_EV_NAME, 0, LABEL_H);
+        add(rows, &n, &y, CAL_ROW_EV_DATE, 0, DATE_H);
+        add(rows, &n, &y, CAL_ROW_EV_WHOLE, 0, DATE_H);
+        add(rows, &n, &y, CAL_ROW_EV_TIME, 0, TIME_H);
+        add(rows, &n, &y, CAL_ROW_EV_REPEAT, 0, DATE_H);
+        add(rows, &n, &y, CAL_ROW_EV_REMIND, 0, DATE_H);
+        add(rows, &n, &y, CAL_ROW_EV_BUTTONS, 0, BUTTONS_H);
+        *h = y + CAL_PANEL_PAD;
+        return n;
+    }
+
+    /* the same whatever events the day has: the month isn't to move when
+       another day is chosen */
+    while (slots > 1 && rest + slots * EVENT_H +
+           (gint)MIN(v->alarms, 2) * ALARM_H +
+           (gint)MIN(v->ringing, 2) * BUTTONS_H > max_h) --slots;
+    rest += slots * EVENT_H;
+
     add(rows, &n, &y, CAL_ROW_TITLE, 0, TITLE_H);
     add(rows, &n, &y, CAL_ROW_NAMES, 0, NAMES_H);
     for (i = 0; i < CAL_WEEKS; ++i) add(rows, &n, &y, CAL_ROW_WEEK, i, WEEK_H);
     add(rows, &n, &y, CAL_ROW_RULE, 0, RULE_H);
+    add(rows, &n, &y, CAL_ROW_DAY, 0, DAY_H);
+    first = v->events > (guint)slots ?
+        MIN(v->first_event, v->events - slots) : 0;
+    for (a = first; a < first + slots; ++a)
+        add(rows, &n, &y, a < v->events ? CAL_ROW_EVENT : CAL_ROW_FREE, a,
+            EVENT_H);
+    add(rows, &n, &y, CAL_ROW_RULE, 1, RULE_H);
     add(rows, &n, &y, CAL_ROW_HEAD, 0, HEAD_H);
 
     room = max_h - rest;

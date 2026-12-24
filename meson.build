@@ -358,6 +358,8 @@ executable('lumen-wm',
   'openbox/equalizer-spectrum.c',
   'openbox/bluetooth-panel.c',
   'openbox/bluetooth.c',
+  'openbox/agenda.c',
+  'openbox/agenda-plan.c',
   'openbox/alarms.c',
   'openbox/calendar-panel.c',
   'openbox/compose.c',
@@ -461,6 +463,13 @@ executable('alarms-client', 'tests/shelf/alarms-client.c', 'openbox/alarms.c',
            c_args: ['-DALARMS_TEST_CLOCK=test_clock', '-DRING_SECS=3',
                     '-DRETRY_SECS=1', '-DRETRY_SLOW=8'],       # for its tests
            dependencies: [glib, gio])
+executable('agenda-client', 'tests/shelf/agenda-client.c', 'openbox/agenda.c',
+           'openbox/agenda-plan.c', 'openbox/alarms.c',
+           'openbox/calendar-panel.c',
+           include_directories: include_directories('.', 'openbox'),
+           c_args: ['-DALARMS_TEST_CLOCK=test_clock', '-DAGENDA_RETRY=1',
+                    '-DLOOK_SECS=1'],                      # for its tests
+           dependencies: [glib, gio])
 executable('net-client', 'tests/shelf/net-client.c', 'openbox/network.c',
            'openbox/sysbus.c',
            'openbox/network-panel.c', 'openbox/panel-common.c',
@@ -522,6 +531,11 @@ test('bluetooth-panel', executable('bluetooth-panel',
 
 test('calendar-panel', executable('calendar-panel',
   'tests/shelf/calendar-panel.c', 'openbox/calendar-panel.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: glib))
+test('agenda-plan', executable('agenda-plan',
+  'tests/shelf/agenda-plan.c', 'openbox/agenda-plan.c',
+  'openbox/calendar-panel.c',
   include_directories: include_directories('.', 'openbox'),
   dependencies: glib))
 test('network-panel', executable('network-panel',

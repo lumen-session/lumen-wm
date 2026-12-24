@@ -16,7 +16,8 @@ better.
   Before them, the applications' status icons (StatusNotifierItem).
   With a network cable connected, its download and upload rates.
 
-  A click on the time or the date opens the month, and the alarms under it. The
+  A click on the time or the date opens the month, with the events of a day and the
+  alarms under it. The
   arrows, the wheel and the arrow keys go to other months, the title comes back to
   today. *New alarm* is for the day that was clicked, or for the next time that it is
   that hour: once, or every week on the days that are chosen. The hour is typed, or
@@ -32,6 +33,29 @@ better.
   `~/.local/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga`. The alarms are
   in `~/.local/share/lumen/alarms.ini`. A second Lumen of the same person, on another
   screen, has the same ones: one of the two rings, and either answers.
+
+  A click on a day shows its events, and a dot marks the days that have any. *New
+  event*, or a double click on the day, makes one: all day or from an hour to another,
+  for once or every week, month or year, with a reminder or none. A click on an event
+  changes or deletes it, on all of its days when it repeats. The 31st of a month that
+  has none is its last day. The reminder is a notification and one sound
+  (`complete`, played as that of the alarms), without the sound in *do not disturb*;
+  one that couldn't be shown in its time is shown afterwards. The events are in
+  `~/.local/share/lumen/events.ini`, and aren't shared with any other calendar:
+
+  ```ini
+  [event 1]
+  date=2026-12-24
+  start=16:00
+  end=17:00
+  repeat=year
+  remind=10
+  name=Dentist
+  ```
+
+  Without `start` it is all day; `repeat` is `week`, `month` or `year`; `remind` is in
+  minutes before, or before 9:00 for one that is all day. What can't be read there,
+  and comments, are kept in `events.ini.bad` when Lumen writes the file.
 
 
   The volume comes from the sound server (PipeWire or PulseAudio, through

@@ -62,19 +62,25 @@ gint     cal_mark(const ObAlarm *a, guint32 day, guint32 today);
 #define CAL_PANEL_PAD   12
 #define CAL_WEEKS       6       /* always: the arrows stay where they are */
 #define CAL_SHOWN       4       /* alarms, before they scroll */
-#define CAL_ROWS_MAX    24
+#define CAL_EVENTS      3       /* events, before they scroll */
+#define CAL_ROWS_MAX    28
 
 typedef enum {
     CAL_ROW_TITLE, CAL_ROW_NAMES, CAL_ROW_WEEK, CAL_ROW_RULE, CAL_ROW_HEAD,
     CAL_ROW_ALARM, CAL_ROW_RING, CAL_ROW_NEW,
+    /* the events of a day; the room of those there aren't */
+    CAL_ROW_DAY, CAL_ROW_EVENT, CAL_ROW_FREE,
     /* of one alarm */
     CAL_ROW_EDIT, CAL_ROW_TIME, CAL_ROW_DAYS, CAL_ROW_DATE, CAL_ROW_LABEL,
-    CAL_ROW_BUTTONS
+    CAL_ROW_BUTTONS,
+    /* of one event */
+    CAL_ROW_EV_EDIT, CAL_ROW_EV_NAME, CAL_ROW_EV_DATE, CAL_ROW_EV_WHOLE,
+    CAL_ROW_EV_TIME, CAL_ROW_EV_REPEAT, CAL_ROW_EV_REMIND, CAL_ROW_EV_BUTTONS
 } CalRowType;
 
 typedef struct {
     CalRowType type;
-    gint       n;           /* the week, or the alarm */
+    gint       n;           /* the week, the alarm or the event */
     gint       y, h;
 } CalRow;
 
@@ -83,6 +89,9 @@ typedef struct {
     guint    alarms, ringing;   /* those that ring are the first ones */
     guint    first;             /* the alarm at the top */
     gboolean full;              /* there can't be more */
+    gboolean planning;          /* one event is edited */
+    guint    events;            /* of the day that shows */
+    guint    first_event;
 } CalView;
 
 gint          cal_rows(CalRow *rows, const CalView *v, gint max_h, gint *h);

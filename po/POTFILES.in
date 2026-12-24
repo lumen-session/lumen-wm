@@ -17,6 +17,8 @@ openbox/prompt.c
 openbox/screen.c
 openbox/session.c
 openbox/bluetooth-panel.c
+openbox/agenda.c
+openbox/agenda-plan.c
 openbox/alarms.c
 openbox/calendar-panel.c
 openbox/network-panel.c

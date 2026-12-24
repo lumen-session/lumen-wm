@@ -40,5 +40,8 @@ void           alarms_snooze(guint id);
 void           alarms_stop(guint id);
 
 gint64         alarms_now(void);
+/* The first of these sounds, to NULL, that there is; one's own before that of
+   the system. NULL when there is none. */
+gchar         *alarms_sound_file(const gchar *const *names);
 
 #endif
