@@ -537,6 +537,42 @@ msgstr "Ecualizador"
 msgid "Flat"
 msgstr "Plano"
 
+#: openbox/shelf.c
+msgid "High pass"
+msgstr "Paso alto"
+
+#. the high pass, with its frequency
+#: openbox/shelf.c
+#, c-format
+msgid "High %d"
+msgstr "P. alto %d"
+
+#: openbox/shelf.c
+msgid "Low pass"
+msgstr "Paso bajo"
+
+#. the low pass, with its frequency
+#: openbox/shelf.c
+#, c-format
+msgid "Low %dk"
+msgstr "P. bajo %dk"
+
+#: openbox/shelf.c
+msgid "Stereo+"
+msgstr "Estéreo+"
+
+#: openbox/shelf.c
+msgid "Mono"
+msgstr "Mono"
+
+#: openbox/shelf.c
+msgid "Headphones"
+msgstr "Auriculares"
+
+#: openbox/shelf.c
+msgid "Compare"
+msgstr "Comparar"
+
 #: openbox/equalizer-curve.c
 msgid "Bass"
 msgstr "Graves"

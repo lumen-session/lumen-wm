@@ -20,6 +20,7 @@
 #include "audio.h"
 #include "volume-panel.h"
 #include "equalizer.h"
+#include "equalizer-spectrum.h"
 #include "bluetooth.h"
 #include "bluetooth-panel.h"
 #include "network.h"
@@ -4061,10 +4062,118 @@ static struct {
     gint       clicked_y;
     gint64     clicked_at;
     gboolean   settings;   /* there is a program for them */
+    guint      graph_id;   /* while the graph is there */
+    gint64     graph_at;
 } V = { .drag = -1, .band = -1, .clicked = -1 };
 
 static void panel_switch(cairo_t *cr, const Material *m, gdouble right,
                          gdouble cy, gboolean on);
+
+/* One of several in a row */
+static void equalizer_button(cairo_t *cr, const VolumeRow *r,
+                             const Material *m, gint x, gint w,
+                             const gchar *text, gboolean on)
+{
+    rrect(cr, x + 3, r->y + 4, w - 6, r->h - 8, 8);
+    if (on) set_rgb(cr, m->accent, 1);
+    else set_rgb(cr, m->ink, 0.1);
+    cairo_fill(cr);
+    menu_text(cr, text, ob_rr_theme->menu_font, RR_JUSTIFY_CENTER, x + 5, r->y,
+              w - 10, r->h, on ? m->body : m->ink, 1);
+}
+
+static void equalizer_effects(cairo_t *cr, const VolumeRow *r,
+                              const Material *m)
+{
+    const EqSettings *s = equalizer_settings();
+    gint i;
+
+    for (i = r->n * VOLUME_EFFECT_ROW;
+         i < (r->n + 1) * VOLUME_EFFECT_ROW && i < VOLUME_EFFECTS; ++i) {
+        gchar *t = NULL;
+        const gchar *name = NULL;
+        gboolean on = FALSE;
+
+        switch ((VolumeEffect)i) {
+        case VOLUME_EFFECT_HIGH:
+            name = _("High pass");
+            if ((on = s->high))
+                name = t = g_strdup_printf(_("High %d"), s->high_hz);
+            break;
+        case VOLUME_EFFECT_LOW:
+            name = _("Low pass");
+            if ((on = s->low))
+                name = t = g_strdup_printf(_("Low %dk"), s->low_hz / 1000);
+            break;
+        case VOLUME_EFFECT_WIDE:
+            name = _("Stereo+");
+            on = s->space == EQ_SPACE_WIDE;
+            break;
+        case VOLUME_EFFECT_MONO:
+            name = _("Mono");
+            on = s->space == EQ_SPACE_MONO;
+            break;
+        case VOLUME_EFFECT_PHONES:
+            name = _("Headphones");
+            on = s->space == EQ_SPACE_PHONES;
+            break;
+        case VOLUME_EFFECT_COMPARE:
+            name = _("Compare");
+            on = equalizer_comparing();
+            break;
+        case VOLUME_EFFECTS:
+            break;
+        }
+        equalizer_button(cr, r, m, volume_effect_x(i), VOLUME_EFFECT_W, name,
+                         on);
+        g_free(t);
+    }
+}
+
+#define GRAPH_DB 18.0   /* the curve's, up and down */
+
+/* What comes in, what goes out, and the curve between them, over the sliders'
+   columns */
+static void equalizer_graph(cairo_t *cr, const VolumeRow *r, const Material *m)
+{
+    const gint band = volume_band_x(1) - volume_band_x(0);
+    const gdouble col = (gdouble)band / SPECTRUM_PER_BAND;
+    const gdouble x = volume_band_x(0) - band / 2.0, w = band * EQ_BANDS;
+    const gdouble top = r->y + 4, h = r->h - 10, middle = top + h / 2;
+    const gdouble *before = spectrum_before(), *after = spectrum_after();
+    const EqSettings *s = equalizer_settings();
+    const gdouble lowered = equalizer_lowered();
+    gint i, k;
+
+    cairo_save(cr);
+    rrect(cr, x, top, w, h, 8);
+    set_rgb(cr, m->ink, 0.06);
+    cairo_fill_preserve(cr);
+    cairo_clip(cr);
+    for (k = 0; k < 2; ++k) {
+        const gdouble *v = k ? after : before;
+        for (i = 0; i < SPECTRUM_COLUMNS; ++i)
+            if (v[i] > 0)
+                cairo_rectangle(cr, x + i * col + 0.5, top + h * (1 - v[i]),
+                                col - 1, h * v[i]);
+        set_rgb(cr, k ? m->accent : m->ink, k ? 0.6 : 0.28);
+        cairo_fill(cr);
+    }
+    cairo_rectangle(cr, x, floor(middle), w, 1);
+    set_rgb(cr, m->divider, m->divider_a);
+    cairo_fill(cr);
+    cairo_new_path(cr);
+    for (i = 0; i <= w / 2; ++i) {
+        const gdouble db = equalizer_comparing() ? 0 :
+            eq_response(s, spectrum_hz(2.0 * i / band)) - lowered;
+        cairo_line_to(cr, x + 2 * i, middle - h / 2 *
+                      CLAMP(db / GRAPH_DB, -1.1, 1.1));
+    }
+    cairo_set_line_width(cr, 1.5);
+    set_rgb(cr, m->ink, 0.85);
+    cairo_stroke(cr);
+    cairo_restore(cr);
+}
 
 static void equalizer_presets(cairo_t *cr, const VolumeRow *r,
                               const Material *m)
@@ -4072,17 +4181,9 @@ static void equalizer_presets(cairo_t *cr, const VolumeRow *r,
     const gint chosen = eq_preset_of(equalizer_gains());
     gint i;
 
-    for (i = 0; i < EQ_PRESETS; ++i) {
-        const gint x = VOLUME_PANEL_PAD + i * VOLUME_PRESET_W;
-
-        rrect(cr, x + 3, r->y + 4, VOLUME_PRESET_W - 6, r->h - 8, 8);
-        if (i == chosen) set_rgb(cr, m->accent, 1);
-        else set_rgb(cr, m->ink, 0.1);
-        cairo_fill(cr);
-        menu_text(cr, _(eq_presets[i].name), ob_rr_theme->menu_font,
-                  RR_JUSTIFY_CENTER, x + 5, r->y, VOLUME_PRESET_W - 10, r->h,
-                  i == chosen ? m->body : m->ink, 1);
-    }
+    for (i = 0; i < EQ_PRESETS; ++i)
+        equalizer_button(cr, r, m, VOLUME_PANEL_PAD + i * VOLUME_PRESET_W,
+                         VOLUME_PRESET_W, _(eq_presets[i].name), i == chosen);
 }
 
 static void equalizer_bands(cairo_t *cr, const VolumeRow *r, const Material *m)
@@ -4231,6 +4332,12 @@ static void volume_draw(cairo_t *cr, const Material *m)
         case VOLUME_ROW_BANDS:
             equalizer_bands(cr, r, m);
             break;
+        case VOLUME_ROW_GRAPH:
+            equalizer_graph(cr, r, m);
+            break;
+        case VOLUME_ROW_EFFECTS:
+            equalizer_effects(cr, r, m);
+            break;
         }
     }
 }
@@ -4243,18 +4350,56 @@ static void volume_opening(void)
     g_free(settings);
 }
 
+#define GRAPH_MS 33
+
+static gboolean graph_tick(gpointer data)
+{
+    const gint64 now = g_get_monotonic_time();
+    const gboolean same = equalizer_comparing();
+    EqSettings none;
+
+    (void)data;
+    eq_defaults(&none);
+    /* compared, what goes out is what comes in */
+    if (spectrum_update(same ? &none : equalizer_settings(),
+                        same ? 0 : equalizer_lowered(),
+                        (now - V.graph_at) / 1e6))
+        panel_paint();
+    V.graph_at = now;
+    return TRUE;
+}
+
+/* The sound is listened to while the graph is there, and not more */
+static void graph_show(gboolean show)
+{
+    if (show == !!V.graph_id) return;
+    if (show) {
+        spectrum_reset();
+        V.graph_at = g_get_monotonic_time();
+        V.graph_id = g_timeout_add(GRAPH_MS, graph_tick, NULL);
+    } else {
+        g_source_remove(V.graph_id);
+        V.graph_id = 0;
+    }
+    audio_listen(show ? spectrum_feed : NULL);
+}
+
 static void volume_layout(gint max_h, gint *w, gint *h)
 {
     const guint count[2] = { audio_count(OB_AUDIO_OUTPUT),
                              audio_count(OB_AUDIO_INPUT) };
     const gint chosen[2] = { audio_chosen(OB_AUDIO_OUTPUT),
                              audio_chosen(OB_AUDIO_INPUT) };
+    gboolean graph = FALSE;
+    gint i;
 
     V.n = volume_rows(V.rows, count, chosen, !equalizer_available() ?
                       VOLUME_EQ_NONE : equalizer_on() ? VOLUME_EQ_ON :
                       VOLUME_EQ_OFF, V.settings, max_h, h);
     *w = VOLUME_PANEL_W;
     if (PN.hover >= V.n) PN.hover = -1;
+    for (i = 0; i < V.n; ++i) graph |= V.rows[i].type == VOLUME_ROW_GRAPH;
+    graph_show(graph);
 }
 
 static gint volume_at(gint y)
@@ -4344,11 +4489,50 @@ static void press_band(const ObInputEvent *e, const VolumeRow *r)
     panel_paint();
 }
 
+static void step_effect(VolumeEffect effect, gint dir)
+{
+    EqSettings s = *equalizer_settings();
+
+    /* one that is off has no number to see */
+    if (effect == VOLUME_EFFECT_HIGH && s.high)
+        s.high_hz = eq_pass_step(TRUE, s.high_hz, dir);
+    else if (effect == VOLUME_EFFECT_LOW && s.low)
+        s.low_hz = eq_pass_step(FALSE, s.low_hz, dir);
+    else return;
+    equalizer_set(&s);
+    panel_paint();
+}
+
+static void press_effect(VolumeEffect effect)
+{
+    static const EqSpace spaces[VOLUME_EFFECTS] = {
+        [VOLUME_EFFECT_WIDE] = EQ_SPACE_WIDE,
+        [VOLUME_EFFECT_MONO] = EQ_SPACE_MONO,
+        [VOLUME_EFFECT_PHONES] = EQ_SPACE_PHONES
+    };
+    EqSettings s = *equalizer_settings();
+
+    if (effect == VOLUME_EFFECT_COMPARE) {
+        equalizer_compare(TRUE);
+    } else {
+        if (effect == VOLUME_EFFECT_HIGH) s.high = !s.high;
+        else if (effect == VOLUME_EFFECT_LOW) s.low = !s.low;
+        else s.space = s.space == spaces[effect] ? EQ_SPACE_NONE :
+            spaces[effect];
+        equalizer_set(&s);
+    }
+    panel_paint();
+}
+
 static void volume_wheel(const ObInputEvent *e, gint row, gint dir)
 {
     if (row >= 0 && V.rows[row].type == VOLUME_ROW_BANDS) {
         const gint band = volume_band_at(e->root_x - PN.area.x);
         if (band >= 0) set_band(band, equalizer_gains()[band] + dir);
+    } else if (row >= 0 && V.rows[row].type == VOLUME_ROW_EFFECTS) {
+        const gint effect = volume_effect_at(&V.rows[row],
+                                             e->root_x - PN.area.x);
+        if (effect >= 0) step_effect(effect, dir);
     } else if (row >= 0 && V.rows[row].type <= VOLUME_ROW_DEVICE)
         step_volume(V.rows[row].kind, 5 * dir);
     else if (e->over == (guintptr)S.win && hit(e->x, e->y) == HIT_VOL)
@@ -4383,6 +4567,9 @@ static void volume_press(const ObInputEvent *e, gint row)
         panel_paint();
     } else if (r->type == VOLUME_ROW_BANDS) {
         press_band(e, r);
+    } else if (r->type == VOLUME_ROW_EFFECTS) {
+        const gint effect = volume_effect_at(r, e->root_x - PN.area.x);
+        if (effect >= 0) press_effect(effect);
     }
 }
 
@@ -4401,8 +4588,9 @@ static gboolean volume_motion(const ObInputEvent *e)
 
 static void volume_release(const ObInputEvent *e)
 {
-    if (V.drag < 0 && V.band < 0) return;
+    if (V.drag < 0 && V.band < 0 && !equalizer_comparing()) return;
     V.drag = V.band = -1;
+    equalizer_compare(FALSE);
     panel_paint();
 }
 
@@ -4411,6 +4599,8 @@ static void volume_closed(void)
     g_free(V.drag_name);
     V.drag_name = NULL;
     V.drag = V.band = V.clicked = -1;
+    equalizer_compare(FALSE);
+    graph_show(FALSE);
 }
 
 static const PanelKind volume_panel = {
