@@ -861,6 +861,30 @@ static void alt_drag_moves(void)
     ct_window_destroy(w);
 }
 
+/* Dragged, a maximized window is not maximized any more: it is its own size
+   again, and under the pointer. */
+static void drag_unmaximizes(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "drag maximized", SMALL);
+    ct_rect before = ct_window_frame(w), max, f;
+
+    ct_request_state(w, CT_STATE_MAXIMIZED, true);
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), maximized_area()));
+    ct_settle();
+    max = ct_window_frame(w);
+
+    ct_input_drag_at(max.x + max.w / 2, max.y + 10, 40, 120);
+    CT_EVENTUALLY(!ct_window_has_state(w, CT_STATE_MAXIMIZED));
+    CT_EVENTUALLY(ct_window_frame(w).w == before.w &&
+                  ct_window_frame(w).h == before.h);
+    f = ct_window_frame(w);
+    CT_CHECK(f.x < max.x + max.w / 2 + 40 &&
+             f.x + f.w > max.x + max.w / 2 + 40);
+    CT_CHECK(f.y < max.y + 130 && f.y + f.h > max.y + 130);
+    ct_window_destroy(w);
+}
+
 /* With focus following the mouse (configs/follow-mouse.sed), pointing at a
    window focuses it, and pointing at the desktop leaves the focus where it
    is. The pointer coming back from a grab (here the window menu, A-space in
@@ -943,6 +967,7 @@ const ct_case ct_cases[] = {
     { "root_menu_opens_and_closes", root_menu_opens_and_closes },
     { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
+    { "drag_unmaximizes", drag_unmaximizes },
     { "client_move_follows_pointer", client_move_follows_pointer },
     { "late_client_move_leaves_the_next_click",
       late_client_move_leaves_the_next_click },
