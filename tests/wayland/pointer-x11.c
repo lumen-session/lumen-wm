@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <wayland-client.h>
 
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
@@ -189,6 +190,40 @@ static void game(bool takes)
     XSync(x, True);
 }
 
+/*! A window asks for attention, takes it back, asks again and goes: nothing
+  of it may blink after that. */
+static void urgent(void)
+{
+    XWMHints h = { .flags = XUrgencyHint };
+    Window other;
+    XEvent e;
+    int i;
+
+    win = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, W, H, 0, 0, 0);
+    XSelectInput(x, win, FocusChangeMask);
+    XMapWindow(x, win);
+    next(FocusIn, &e);
+    other = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, W, H, 0, 0, 0);
+    XMapWindow(x, other);
+    ok(next(FocusOut, &e), "a window without the focus");
+    for (i = 0; i < 5; ++i) {
+        h.flags = i % 2 ? 0 : XUrgencyHint;
+        XSetWMHints(x, win, &h);
+        XSync(x, False);
+        /* Lumen hears of each, the first maybe before the focus is gone, and
+           all of them before a blink */
+        usleep(50000);
+    }
+    XWithdrawWindow(x, win, DefaultScreen(x));
+    XWithdrawWindow(x, other, DefaultScreen(x));
+    XSync(x, False);
+    usleep(800000);
+    ok(wl_display_roundtrip(dpy) >= 0, "stops asking for attention with it");
+    XDestroyWindow(x, win);
+    XDestroyWindow(x, other);
+    XSync(x, True);
+}
+
 int main(void)
 {
     if (!(dpy = wl_display_connect(NULL))) {
@@ -210,6 +245,7 @@ int main(void)
     }
     game(true);
     game(false);
+    urgent();
     XCloseDisplay(x);
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
     wl_display_disconnect(dpy);
