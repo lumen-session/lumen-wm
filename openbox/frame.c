@@ -1796,7 +1796,8 @@ static gboolean frame_animate_iconify(gpointer p)
     return time > 0; /* repeat until we're out of time */
 }
 
-void frame_end_iconify_animation(gpointer data)
+/*! The animation's timer is gone, at its end or before */
+static void frame_iconify_animation_ended(gpointer data)
 {
     ObFrame *self = data;
     /* see if there is an animation going */
@@ -1822,6 +1823,13 @@ void frame_end_iconify_animation(gpointer data)
     /* we delay re-rendering until after we're done animating */
     framerender_frame(self);
     ob_backend->flush(FALSE);
+}
+
+void frame_end_iconify_animation(ObFrame *self)
+{
+    /* with its timer, that would go on with a frame that may be freed */
+    if (self->iconify_animation_timer)
+        g_source_remove(self->iconify_animation_timer);
 }
 
 void frame_begin_iconify_animation(ObFrame *self, gboolean iconifying)
@@ -1864,8 +1872,7 @@ void frame_begin_iconify_animation(ObFrame *self, gboolean iconifying)
             g_timeout_add_full(G_PRIORITY_DEFAULT,
                                FRAME_ANIMATE_ICONIFY_STEP_TIME,
                                frame_animate_iconify, self,
-                               frame_end_iconify_animation);
-                               
+                               frame_iconify_animation_ended);
 
         /* do the first step */
         frame_animate_iconify(self);

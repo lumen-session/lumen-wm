@@ -809,6 +809,26 @@ static void keyboard_move_ends_over_title(void)
     ct_window_destroy(w);
 }
 
+/* A window that is still coming back from being iconified is moved, and goes
+   away before it is all there. */
+static void restore_move_destroy(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "restored", SMALL);
+    ct_request_state(w, CT_STATE_ICONIC, true);
+    CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_ICONIC));
+    ct_settle();
+    ct_settle();
+
+    ct_request_state(w, CT_STATE_ICONIC, false);
+    ct_request_keyboard_move(w);
+    ct_pump();
+    ct_window_destroy(w);
+    CT_EVENTUALLY(!ct_window_managed(w));
+    ct_settle();
+    ct_window_destroy(mapped(CT_WIN_NORMAL, "after it", SMALL));
+}
+
 /* Bars that leave no room: a maximized window still has a size. */
 static void maximize_without_room(void)
 {
@@ -1036,6 +1056,7 @@ const ct_case ct_cases[] = {
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },
     { "keyboard_move_ends_over_title", keyboard_move_ends_over_title },
+    { "restore_move_destroy", restore_move_destroy },
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
