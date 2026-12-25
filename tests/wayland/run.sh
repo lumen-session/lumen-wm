@@ -220,7 +220,8 @@ fake_seat 1
 run_test seat held
 stop_wm
 
-# must_fail WHAT: Lumen exits by itself, soon, with an error of its own
+# must_fail WHAT WHY: Lumen exits by itself, soon, with an error of its own,
+# and WHY is in its log
 must_fail() {
     i=0
     while kill -0 $wm 2>/dev/null && [ $i -lt 50 ]; do
@@ -243,14 +244,20 @@ must_fail() {
         sed 's/^/#   /' "$WORK/wm.log"
         status=1
     fi
-    echo "1..1"
+    if grep -q "$2" "$WORK/home/.cache/openbox/openbox.log"; then
+        echo "ok 2 - and its log says why"
+    else
+        echo "not ok 2 - and its log says why"
+        status=1
+    fi
+    echo "1..2"
     bad=0
 }
 for what in backend screens session renderer; do
     fake_seat 1
     run_test seat lose $what
-    must_fail "the $what is gone"
+    must_fail "the $what is gone" "wlroots lost its"
 done
 fake_seat 1 FAKE_SEAT=broken
-must_fail "the backend does not start"
+must_fail "the backend does not start" "could not start its backend"
 exit $status

@@ -109,7 +109,8 @@ Rules:
   nothing is drawn and clients get no frame callbacks.
 - **Losing the screen**: when the backend, the session, the renderer or the last backend with outputs is gone,
   Lumen exits with an error (`lost` in `ObBackendEvents`) instead of staying as a black screen, and the display
-  manager can offer to log in again.
+  manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
+  dialogs; what wlroots itself reports goes only there.
 
 ## How to get there
 
