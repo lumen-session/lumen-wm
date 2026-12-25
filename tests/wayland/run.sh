@@ -199,7 +199,8 @@ max_free_fill_size=65536:free_fill_byte=221"
     printf '#!/bin/sh\necho $$ >"%s"\nexec "%s" "$@"\n' \
         "$WORK/xwayland.pid" "$real" >"$WORK/Xwayland"
     chmod 755 "$WORK/Xwayland"
-    start_wm 1 WLR_XWAYLAND="$WORK/Xwayland"
+    start_wm 1 WLR_XWAYLAND="$WORK/Xwayland" LD_PRELOAD="$BUILD/closes.so" \
+        ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
     if [ -n "$real" ] && [ -n "$X11" ]; then
         export DISPLAY="$X11"
         run_test x11-death redirect
@@ -207,6 +208,8 @@ max_free_fill_size=65536:free_fill_byte=221"
         kill -9 "$(cat "$WORK/xwayland.pid")"
         sleep 0.5
         check "it lives on without Xwayland" kill -0 $wm
+        check "no descriptor is closed twice" \
+            ! grep -q 'closed twice' "$WORK/wm.log"
     fi
     stop_wm
 fi

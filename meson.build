@@ -622,6 +622,12 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
   executable('fake-xwayland',
     'tests/wayland/fake-xwayland.c',
     c_args: ['-std=gnu99'])
+  # descriptors closed twice, preloaded into the Lumen under test
+  shared_module('closes',
+    'tests/wayland/closes.c',
+    name_prefix: '',
+    c_args: ['-std=gnu99'],
+    dependencies: [cc.find_library('dl', required: false)])
   # clients without a pid, preloaded into the Lumen under test
   shared_module('no-pid',
     'tests/wayland/no-pid.c',

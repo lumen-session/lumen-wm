@@ -500,6 +500,9 @@ static void xwayland_start(struct wl_listener *l, void *data)
 
 static void xwayland_ready(struct wl_listener *l, void *data)
 {
+    /* the xwm's connection closes it, and wlroots 0.18 would once more: by
+       then it may be another's */
+    xwayland->server->wm_fd[0] = -1;
     wlr_xwayland_set_seat(xwayland, lw_seat);
     g_thread_unref(g_thread_new("atoms", intern_atoms,
                                 g_strdup(xwayland->display_name)));
