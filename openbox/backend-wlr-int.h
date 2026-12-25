@@ -127,6 +127,7 @@ struct _WlrSurface {
     struct wl_listener request_activate, set_hints, set_decorations;
     /* waiting for the answer to a ping */
     struct wl_event_source *ping_check;
+    struct wl_listener ping_timeout;
     guint32 ping_serial;
     guint kill_later;                   /* its client is to be killed */
 };

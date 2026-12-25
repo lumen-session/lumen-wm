@@ -298,6 +298,7 @@ static void surface_destroy(struct wl_listener *l, void *data)
     wl_list_remove(&s->set_title.link);
     wl_list_remove(&s->set_app_id.link);
     wl_list_remove(&s->set_parent.link);
+    wl_list_remove(&s->ping_timeout.link);
     /* the xdg surface, and its tree with it, may outlive the toplevel */
     s->toplevel->base->data = NULL;
     if (s->tree) wlr_scene_node_destroy(&s->tree->node);
@@ -433,6 +434,15 @@ static void set_parent(struct wl_listener *l, void *data)
     emit_changed(s, OB_SURFACE_INFO_PARENT);
 }
 
+/*! wlroots gives up on an answer, and forgets the ping as it does when it is
+  answered. The core asks again. */
+static void ping_timeout(struct wl_listener *l, void *data)
+{
+    WlrSurface *s = wl_container_of(l, s, ping_timeout);
+
+    if (s->ping_check) wl_event_source_timer_update(s->ping_check, 0);
+}
+
 static void tree_destroyed(struct wl_listener *l, void *data)
 {
     WlrSurface *s = wl_container_of(l, s, tree_destroy);
@@ -481,6 +491,8 @@ static void new_toplevel(struct wlr_xdg_toplevel *t)
     wl_signal_add(&t->events.set_app_id, &s->set_app_id);
     s->set_parent.notify = set_parent;
     wl_signal_add(&t->events.set_parent, &s->set_parent);
+    s->ping_timeout.notify = ping_timeout;
+    wl_signal_add(&t->base->events.ping_timeout, &s->ping_timeout);
 }
 
 /* popups */
