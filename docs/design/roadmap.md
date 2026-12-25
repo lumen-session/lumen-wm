@@ -97,13 +97,18 @@ keeps that behaviour for now).
 - [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.18, so pagers wait for
   the move to a newer wlroots.
 - [x] XWayland for X11 applications, started when the first one connects.
+- [x] Monitors: position, rotation, mode, scale and on/off through `zwlr_output_manager_v1` (wlr-randr, kanshi),
+  remembered for each set of monitors.
+- [x] Pointer capture for games: relative-pointer and pointer-constraints, also for X11 games under XWayland.
 - [x] The screen lock through ext-session-lock (swaylock).
 - [x] `--reconfigure`, `--restart` (a reconfigure, since the compositor holds the clients) and `--exit`.
 - [x] A Wayland contract driver on wlroots' headless backend (`tests/contract/driver-wayland.c`, reading back
   through `lumen_state_v1`, a test-only protocol), with both drivers running in CI.
 - [x] Packaging and docs: a `wayland-sessions` entry, the README, this page and [backends.md](backends.md).
 
-Left for later: ext-workspace and a newer wlroots, hiding the panels' layer under a fullscreen window, and the
+Left for later: locking or turning monitors off when idle (no ext-idle-notify or output power protocol yet),
+night light (no gamma control), the Displays page of Lumen Settings, which still calls xrandr and so can't set up
+monitors on Wayland, ext-workspace and a newer wlroots, hiding the panels' layer under a fullscreen window, and the
 keyboard for X11 popups (override-redirect windows) under XWayland.
 
 ## What the user sees, and when

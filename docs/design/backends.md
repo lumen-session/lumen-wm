@@ -93,10 +93,15 @@ Rules:
   from each other.
 - **Monitors** are X11's to set up (xrandr). On Wayland the backend does it, asked by tools such as wlr-randr and
   kanshi through `zwlr_output_manager_v1`, and remembers the layout of each set of monitors in
-  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`).
+  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`). Output power and gamma control aren't there yet, and
+  Lumen Settings' Displays page still calls xrandr.
 - **The screen lock** (Wayland only): swaylock and similar work through ext-session-lock (`backend-wlr-lock.c`).
   An opaque cover sits above the whole scene and only lock surfaces get input until the lock's client unlocks. If
-  that client dies the session stays locked, and another one can take over.
+  that client dies the session stays locked, and another one can take over. Nothing locks an idle session yet: that
+  needs ext-idle-notify.
+- **Pointer capture** is a pointer grab on X11. On Wayland games ask for relative motion and for the pointer to be
+  locked or confined (`backend-wlr-constraints.c`). It holds only while the client has the pointer and the keyboard:
+  a key binding, a menu or the screen lock ends it, and it comes back after.
 
 ## How to get there
 
@@ -193,10 +198,11 @@ Every step is its own small PR, and the contract tests stay green on X11 through
    (`startupnotify.c`) and Xrm for theme files (`obrender/theme.c`, no display needed). Themes are unchanged, and
    `tools/shelf-themes.sh` checks that they still read.
 5. **backend-wlroots** (`openbox/backend-wlr*.c`): a compositor on wlroots' scene graph with xdg-shell,
-   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel, pointer capture and XWayland (ext-workspace waits for a wlroots
-   newer than 0.18, which has no server side for it). The contract tests have a Wayland driver that runs on
-   wlroots' headless backend and reads back through `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered
-   only with `LUMEN_TEST_PROTOCOL` set), and both drivers run in CI.
+   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel, output management, pointer capture, the screen
+   lock and XWayland (ext-workspace waits for a wlroots newer than 0.18, which has no server side for it). The
+   contract tests have a Wayland driver that runs on wlroots' headless backend and reads back through
+   `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered only with `LUMEN_TEST_PROTOCOL` set), and both
+   drivers run in CI.
 
 Step 3 is the long one. The order puts the steps with the least behaviour first, and leaves the event split,
 which carries the most behaviour, for after the smaller seams have shaped the interface.
