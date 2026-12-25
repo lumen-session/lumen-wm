@@ -38,7 +38,6 @@ struct wlr_surface;
 struct wlr_output;
 struct wlr_xwayland_surface;
 struct wlr_compositor;
-struct wlr_pointer_motion_event;
 
 typedef struct _WlrCanvas WlrCanvas;
 typedef struct _WlrSurface WlrSurface;
@@ -294,8 +293,10 @@ void lw_constraints_check_later(void);
   may not move. */
 gboolean lw_constrain_motion(gdouble x, gdouble y, gdouble *to_x,
                              gdouble *to_y);
-/*! Tell the client under the pointer how far the device moved. */
-void lw_relative_motion(const struct wlr_pointer_motion_event *e);
+/*! Tell the client under the pointer how far the device moved, and how far
+  before acceleration. */
+void lw_relative_motion(guint32 time, gdouble dx, gdouble dy, gdouble raw_dx,
+                        gdouble raw_dy);
 /*! What the core gave the keyboard, whoever holds it now. */
 struct wlr_surface *lw_keyboard_given(void);
 /*! The screen was locked (lw_locked() already says so): what was going on is

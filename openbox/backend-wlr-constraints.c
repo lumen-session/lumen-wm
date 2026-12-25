@@ -33,7 +33,6 @@
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_seat.h>
-#include <wlr/util/region.h>
 
 typedef struct {
     struct wlr_pointer_constraint_v1 *wlr;
@@ -243,30 +242,63 @@ void lw_constraints_check_later(void)
             wl_display_get_event_loop(lw_display), check_now, NULL);
 }
 
+/*! Moves x, y towards to_x, to_y, a pixel at a time and along the edges it
+  meets, without leaving r. wlr_region_confine() is not used, as in wlroots
+  0.18 some regions keep it going around for ever. */
+static void slide(pixman_region32_t *r, gdouble x, gdouble y, gdouble *to_x,
+                  gdouble *to_y)
+{
+    const pixman_box32_t *e = pixman_region32_extents(r);
+    /* further than across it is the same */
+    gdouble dx = CLAMP(*to_x - x, e->x1 - e->x2, e->x2 - e->x1);
+    gdouble dy = CLAMP(*to_y - y, e->y1 - e->y2, e->y2 - e->y1);
+    gint i, n = ceil(MAX(fabs(dx), fabs(dy)));
+    gboolean stop_x = FALSE, stop_y = FALSE, straight = TRUE;
+
+    for (i = 0; i < n && !(stop_x && stop_y); ++i) {
+        gdouble nx = x + dx / n, ny = y + dy / n;
+
+        stop_x = stop_y = FALSE;
+        if (!inside(r, nx, ny)) {
+            straight = FALSE;
+            if (inside(r, nx, y)) stop_y = TRUE;
+            else {
+                stop_x = TRUE;
+                stop_y = !inside(r, x, ny);
+            }
+        }
+        if (!stop_x) x = nx;
+        if (!stop_y) y = ny;
+    }
+    /* all the way, without what the steps rounded */
+    if (straight && inside(r, *to_x, *to_y)) return;
+    /* to the edge itself, at the pixel it is in */
+    *to_x = stop_x ? floor(x) : x;
+    *to_y = stop_y ? floor(y) : y;
+}
+
 gboolean lw_constrain_motion(gdouble x, gdouble y, gdouble *to_x,
                              gdouble *to_y)
 {
     pixman_region32_t r;
-    gdouble cx, cy;
 
     if (!active) return TRUE;
     if (active->wlr->type == WLR_POINTER_CONSTRAINT_V1_LOCKED) return FALSE;
     layout_region(active, &r);
-    if (wlr_region_confine(&r, x, y, *to_x, *to_y, &cx, &cy)) {
-        *to_x = cx;
-        *to_y = cy;
-    } else
+    if (inside(&r, x, y))
+        slide(&r, x, y, to_x, to_y);
+    else
         nearest(&r, to_x, to_y);
     pixman_region32_fini(&r);
     return TRUE;
 }
 
-void lw_relative_motion(const struct wlr_pointer_motion_event *e)
+void lw_relative_motion(guint32 time, gdouble dx, gdouble dy, gdouble raw_dx,
+                        gdouble raw_dy)
 {
     if (lw_input_taken()) return;
     wlr_relative_pointer_manager_v1_send_relative_motion(relative, lw_seat,
-        (guint64)e->time_msec * 1000, e->delta_x, e->delta_y,
-        e->unaccel_dx, e->unaccel_dy);
+        (guint64)time * 1000, dx, dy, raw_dx, raw_dy);
 }
 
 /* the clients' side */

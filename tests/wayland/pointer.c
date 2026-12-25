@@ -479,6 +479,14 @@ static void test_relative(Win *a)
     key(KEY_ESC, true);
     key(KEY_ESC, false);
     WAIT(over == a->surface);
+
+    /* tablets, and the pointers of virtual machines */
+    move_in(a, 100, 100);
+    rel_events = 0;
+    rel_dx = rel_dy = 0;
+    move_in(a, 130, 90);
+    ok(rel_events == 1 && rel_dx == 30 && rel_dy == -10,
+       "absolute motion is told as relative motion too");
 }
 
 static void test_lock(Win *a)
@@ -503,6 +511,12 @@ static void test_lock(Win *a)
     move_to(a->x + 5, a->y + 5);
     ok(motions == m && enters == e && leaves == l,
        "the pointer stays where it is, also for absolute motion");
+    rel_events = 0;
+    rel_dx = rel_dy = 0;
+    move_to(a->x + 25, a->y + 10);
+    move_to(a->x + 25, a->y + 10);
+    ok(rel_dx == 20 && rel_dy == 5,
+       "which tells how far the device moved, not how far it is");
     presses = releases = axes = 0;
     press(BTN_LEFT, true);
     press(BTN_LEFT, false);
@@ -573,6 +587,28 @@ static void test_confine(Win *a)
     unhold(&h);
     move_in(a, 200, 200);
     ok(at(200, 200), "the pointer is free after it");
+
+    /* a slit one pixel wide, where wlr_region_confine() of wlroots 0.18
+       never comes back from this very motion */
+    {
+        static const int slit[][4] = {
+            { 15, 28, 11, 14 }, { 29, 24, 2, 3 }, { 29, 18, 2, 6 },
+            { 15, 18, 13, 6 }, { 15, 17, 23, 1 }, { 29, 12, 2, 5 },
+            { 15, 12, 13, 5 }, { 29, 11, 2, 1 }
+        };
+
+        r = wl_compositor_create_region(compositor);
+        for (int i = 0; i < 8; ++i)
+            wl_region_add(r, slit[i][0], slit[i][1], slit[i][2], slit[i][3]);
+        move_in(a, 30, 18);
+        move_by(149 / 256.0, 121 / 256.0);
+        confine(&h, a->surface, r);
+        ok(on(&h), "a region with a slit confines");
+        move_by(-594 / 256.0, -535 / 256.0);
+        ok(over == a->surface && px >= 15 && px < 31 && py >= 11 && py < 19,
+           "and the pointer slides along it");
+        unhold(&h);
+    }
 
     /* a subsurface, off its window's corner */
     sub = wl_compositor_create_surface(compositor);

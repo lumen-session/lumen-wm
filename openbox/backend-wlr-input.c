@@ -827,7 +827,8 @@ static void cursor_motion(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_event *e = data;
 
-    lw_relative_motion(e);
+    lw_relative_motion(e->time_msec, e->delta_x, e->delta_y, e->unaccel_dx,
+                       e->unaccel_dy);
     cursor_to(&e->pointer->base, cursor->x + e->delta_x,
               cursor->y + e->delta_y, e->time_msec);
 }
@@ -835,10 +836,20 @@ static void cursor_motion(struct wl_listener *l, void *data)
 static void cursor_motion_absolute(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_absolute_event *e = data;
-    gdouble x, y;
+    /* where the last of these devices was: the pointer may be held, or have
+       been moved by another */
+    static struct wlr_pointer *last;
+    static gdouble last_x, last_y;
+    gdouble x, y, dx, dy;
 
     wlr_cursor_absolute_to_layout_coords(cursor, &e->pointer->base, e->x,
                                          e->y, &x, &y);
+    dx = x - (last == e->pointer ? last_x : cursor->x);
+    dy = y - (last == e->pointer ? last_y : cursor->y);
+    last = e->pointer;
+    last_x = x;
+    last_y = y;
+    if (dx || dy) lw_relative_motion(e->time_msec, dx, dy, dx, dy);
     cursor_to(&e->pointer->base, x, y, e->time_msec);
 }
 
