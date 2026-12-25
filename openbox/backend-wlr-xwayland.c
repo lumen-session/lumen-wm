@@ -59,8 +59,10 @@ typedef struct {
     struct wlr_xwayland_surface *xw;
     struct wlr_scene_tree *tree;
     struct wl_listener associate, dissociate, map, unmap, destroy;
-    struct wl_listener set_geometry;
+    struct wl_listener set_geometry, set_override_redirect;
 } Unmanaged;
+
+static void adopt(struct wlr_xwayland_surface *xw);
 
 static gboolean has_atom(const xcb_atom_t *list, size_t n, guint which)
 {
@@ -140,7 +142,22 @@ static void or_destroy(struct wl_listener *l, void *data)
     wl_list_remove(&u->associate.link);
     wl_list_remove(&u->dissociate.link);
     wl_list_remove(&u->destroy.link);
+    wl_list_remove(&u->set_override_redirect.link);
     g_free(u);
+}
+
+/*! It is to be managed after all: it starts anew. */
+static void or_set_override_redirect(struct wl_listener *l, void *data)
+{
+    Unmanaged *u = wl_container_of(l, u, set_override_redirect);
+    struct wlr_xwayland_surface *xw = u->xw;
+
+    if (xw->surface) {
+        if (xw->surface->mapped) or_unmap(&u->unmap, NULL);
+        or_dissociate(&u->dissociate, NULL);
+    }
+    or_destroy(&u->destroy, NULL);
+    adopt(xw);
 }
 
 static void new_unmanaged(struct wlr_xwayland_surface *xw)
@@ -156,6 +173,14 @@ static void new_unmanaged(struct wlr_xwayland_surface *xw)
     wl_signal_add(&xw->events.dissociate, &u->dissociate);
     u->destroy.notify = or_destroy;
     wl_signal_add(&xw->events.destroy, &u->destroy);
+    u->set_override_redirect.notify = or_set_override_redirect;
+    wl_signal_add(&xw->events.set_override_redirect,
+                  &u->set_override_redirect);
+    /* it was the other kind, and has been told already */
+    if (xw->surface) {
+        or_associate(&u->associate, NULL);
+        if (xw->surface->mapped) or_map(&u->map, NULL);
+    }
 }
 
 /* managed X11 clients */
@@ -355,8 +380,23 @@ static void xw_destroy(struct wl_listener *l, void *data)
     wl_list_remove(&s->set_parent.link);
     wl_list_remove(&s->set_hints.link);
     wl_list_remove(&s->set_decorations.link);
+    wl_list_remove(&s->set_override_redirect.link);
     s->xw->data = NULL;
     lw_surface_free(s);
+}
+
+/*! It is not to be managed any more: it starts anew. */
+static void xw_set_override_redirect(struct wl_listener *l, void *data)
+{
+    WlrSurface *s = wl_container_of(l, s, set_override_redirect);
+    struct wlr_xwayland_surface *xw = s->xw;
+
+    if (xw->surface) {
+        if (xw->surface->mapped) xw_unmap(&s->unmap, NULL);
+        xw_dissociate(&s->dissociate, NULL);
+    }
+    xw_destroy(&s->destroy, NULL);
+    adopt(xw);
 }
 
 static void new_managed(struct wlr_xwayland_surface *xw)
@@ -395,16 +435,27 @@ static void new_managed(struct wlr_xwayland_surface *xw)
     wl_signal_add(&xw->events.set_hints, &s->set_hints);
     s->set_decorations.notify = xw_set_decorations;
     wl_signal_add(&xw->events.set_decorations, &s->set_decorations);
+    s->set_override_redirect.notify = xw_set_override_redirect;
+    wl_signal_add(&xw->events.set_override_redirect,
+                  &s->set_override_redirect);
+    /* it was the other kind, and has been told already */
+    if (xw->surface) {
+        xw_associate(&s->associate, NULL);
+        if (xw->surface->mapped) xw_map(&s->map, NULL);
+    }
 }
 
-static void xwayland_new_surface(struct wl_listener *l, void *data)
+static void adopt(struct wlr_xwayland_surface *xw)
 {
-    struct wlr_xwayland_surface *xw = data;
-
     if (xw->override_redirect)
         new_unmanaged(xw);
     else
         new_managed(xw);
+}
+
+static void xwayland_new_surface(struct wl_listener *l, void *data)
+{
+    adopt(data);
 }
 
 /*! Atoms are the server's: look them up once, on a connection of our own.

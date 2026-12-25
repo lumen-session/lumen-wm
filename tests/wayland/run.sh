@@ -179,6 +179,24 @@ for backend in x11 wayland; do
 done
 bad=0
 
+# X11 windows that change their mind, and Xwayland dying
+if [ -x "$BUILD/x11-death" ]; then
+    real=${WLR_XWAYLAND:-$(command -v Xwayland)}
+    printf '#!/bin/sh\necho $$ >"%s"\nexec "%s" "$@"\n' \
+        "$WORK/xwayland.pid" "$real" >"$WORK/Xwayland"
+    chmod 755 "$WORK/Xwayland"
+    start_wm 1 WLR_XWAYLAND="$WORK/Xwayland"
+    if [ -n "$real" ] && [ -n "$X11" ]; then
+        export DISPLAY="$X11"
+        run_test x11-death redirect
+        unset DISPLAY
+        kill -9 "$(cat "$WORK/xwayland.pid")"
+        sleep 0.5
+        check "it lives on without Xwayland" kill -0 $wm
+    fi
+    stop_wm
+fi
+
 # X11 windows that die: what wlroots says of them is logged, not shown
 if [ -x "$BUILD/x11-death" ]; then
     CONFIG=$WORK/rc.xml

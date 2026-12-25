@@ -125,6 +125,7 @@ struct _WlrSurface {
     /* X11 clients */
     struct wl_listener associate, dissociate, request_configure;
     struct wl_listener request_activate, set_hints, set_decorations;
+    struct wl_listener set_override_redirect;
     /* waiting for the answer to a ping */
     struct wl_event_source *ping_check;
     struct wl_listener ping_timeout;

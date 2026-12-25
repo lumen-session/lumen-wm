@@ -4,7 +4,8 @@
    killed, or destroys them while they show. The window left gets the focus
    and the keys, and no dialog of Lumen's takes them, whatever wlroots logs.
    "x11-death dialog" presses W-F12 instead, which run.sh binds to an action
-   that Lumen complains about: that is still a dialog. Prints TAP. */
+   that Lumen complains about: that is still a dialog. "x11-death redirect" has
+   windows that change their mind about being managed. Prints TAP. */
 
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
@@ -207,6 +208,66 @@ static void deaths(Window left, bool left_takes, bool takes, bool killed)
     ok(typed == ROUNDS, "and the one left gets the keys");
 }
 
+/*! Whether the window manager put W in a frame, as it says in WM_STATE. */
+static bool managed(Window w)
+{
+    Atom state = XInternAtom(x, "WM_STATE", False), type;
+    unsigned long n = 0, left;
+    unsigned char *data = NULL;
+    int format;
+
+    XGetWindowProperty(x, w, state, 0, 2, False, AnyPropertyType, &type,
+                       &format, &n, &left, &data);
+    if (data) XFree(data);
+    return n > 0;
+}
+
+/*! Windows that turn override-redirect, or stop being it, before they show
+  or after. */
+static void redirects(void)
+{
+    XSetWindowAttributes a;
+    int to, shown;
+
+    for (to = 1; to >= 0; --to)
+        for (shown = 0; shown < 2; ++shown) {
+            char what[100];
+            Window w;
+            XEvent e;
+
+            a.override_redirect = !to;
+            w = XCreateWindow(x, DefaultRootWindow(x), 10, 10, 200, 100, 0,
+                              CopyFromParent, InputOutput, CopyFromParent,
+                              CWOverrideRedirect, &a);
+            XSelectInput(x, w, StructureNotifyMask | FocusChangeMask);
+            XSync(x, False);
+            /* the window manager has seen it as it was */
+            usleep(100000);
+            if (shown) {
+                XMapWindow(x, w);
+                next(x, MapNotify, &e, 3000);
+                usleep(200000);
+            }
+            /* a window that shows asks nobody to manage it */
+            if (shown && !to) XUnmapWindow(x, w);
+            a.override_redirect = to;
+            XChangeWindowAttributes(x, w, CWOverrideRedirect, &a);
+            XMapWindow(x, w);
+            /* it is told with the next change of its place */
+            XMoveWindow(x, w, 30, 30);
+            XSync(x, False);
+            usleep(300000);
+            snprintf(what, sizeof(what), "a window %s override-redirect %s",
+                     to ? "turns" : "is no longer",
+                     shown ? "once it showed" : "before it shows");
+            ok(wl_display_roundtrip(dpy) >= 0 && (to || managed(w)), what);
+            XDestroyWindow(x, w);
+            XSync(x, False);
+            usleep(100000);
+            ok(wl_display_roundtrip(dpy) >= 0, "and goes");
+        }
+}
+
 int main(int argc, char **argv)
 {
     Window left;
@@ -238,6 +299,10 @@ int main(int argc, char **argv)
         key(KEY_F12, false);
         key(KEY_LEFTMETA, false);
         ok(next(x, FocusOut, &e, 3000), "Lumen's own messages are dialogs");
+    } else if (argc > 1 && !strcmp(argv[1], "redirect")) {
+        redirects();
+        left = show(x, false);
+        ok(next(x, FocusIn, &e, 3000), "a window after them gets the focus");
     } else for (i = 0; i < 2; ++i) {
         printf("# over a window that %s\n",
                i ? "takes the focus itself" : "is given the focus");
