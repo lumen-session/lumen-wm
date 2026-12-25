@@ -779,6 +779,36 @@ static void keyboard_move_steps(void)
     ct_window_destroy(w);
 }
 
+/* A move with the keyboard ends with the pointer over the window's title
+   bar, where it finds the window anew. */
+static void keyboard_move_ends_over_title(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "title move", SMALL);
+    ct_settle();
+    ct_input_title_click(w, 1);
+    ct_settle();
+    ct_rect before = ct_window_frame(w);
+
+    ct_request_keyboard_move(w);
+    ct_settle();
+    ct_input_keys("Right");
+    ct_input_keys("Return");
+    CT_EVENTUALLY(ct_window_frame(w).x > before.x);
+    ct_settle();
+    ct_rect after = ct_window_frame(w);
+    CT_CHECK(after.y == before.y);
+
+    /* cancelled, it goes back */
+    ct_request_keyboard_move(w);
+    ct_settle();
+    ct_input_keys("Right");
+    ct_input_keys("Escape");
+    ct_settle();
+    CT_CHECK(ct_rect_eq(ct_window_frame(w), after));
+    ct_window_destroy(w);
+}
+
 /* Double-clicking the title bar maximizes (the default binding); a single
    click doesn't. */
 static void title_double_click_maximizes(void)
@@ -979,6 +1009,7 @@ const ct_case ct_cases[] = {
     { "margin_resizes", margin_resizes },
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },
+    { "keyboard_move_ends_over_title", keyboard_move_ends_over_title },
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
