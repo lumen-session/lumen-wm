@@ -172,13 +172,61 @@ static guint key_mod(xkb_keysym_t sym)
     return 0;
 }
 
+/*! The value of a variable in the text of a shell file, or NULL. */
+static gchar *shell_value(const gchar *text, const gchar *name)
+{
+    gchar **lines = g_strsplit(text, "\n", -1), *value = NULL;
+    const gsize n = strlen(name);
+    gint i;
+
+    for (i = 0; lines[i]; ++i) {
+        const gchar *line = g_strstrip(lines[i]);
+
+        if (strncmp(line, name, n) || line[n] != '=') continue;
+        g_free(value);
+        value = g_shell_unquote(line + n + 1, NULL);
+    }
+    g_strfreev(lines);
+    return value;
+}
+
+/*! The XKB_DEFAULT_* environment variables pick the layout, or else the
+  keyboard the machine is set up with, as for X and the console on Debian. */
 static struct xkb_keymap *make_keymap(void)
 {
     struct xkb_context *ctx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    /* the XKB_DEFAULT_* environment variables pick the layout */
-    struct xkb_keymap *map = xkb_keymap_new_from_names(
-        ctx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    struct xkb_keymap *map = NULL;
+    const gchar *path = g_getenv("LUMEN_KEYBOARD_FILE"); /* for the tests */
+    gchar *text;
 
+    if (!g_getenv("XKB_DEFAULT_LAYOUT") &&
+        g_file_get_contents(path ? path : "/etc/default/keyboard", &text,
+                            NULL, NULL))
+    {
+        gchar *layout = shell_value(text, "XKBLAYOUT");
+        gchar *variant = shell_value(text, "XKBVARIANT");
+        gchar *model = shell_value(text, "XKBMODEL");
+        gchar *options = shell_value(text, "XKBOPTIONS");
+        /* those that are NULL come from the environment */
+        const struct xkb_rule_names names = {
+            .layout = layout, .variant = variant,
+            .model = g_getenv("XKB_DEFAULT_MODEL") ? NULL : model,
+            .options = g_getenv("XKB_DEFAULT_OPTIONS") ? NULL : options
+        };
+
+        if (layout && *layout &&
+            !(map = xkb_keymap_new_from_names(ctx, &names,
+                                              XKB_KEYMAP_COMPILE_NO_FLAGS)))
+            g_message("The keyboard layout \"%s\" does not work", layout);
+        g_free(layout);
+        g_free(variant);
+        g_free(model);
+        g_free(options);
+        g_free(text);
+    }
+    if (!map)
+        map = xkb_keymap_new_from_names(ctx, NULL,
+                                        XKB_KEYMAP_COMPILE_NO_FLAGS);
     xkb_context_unref(ctx);
     return map;
 }

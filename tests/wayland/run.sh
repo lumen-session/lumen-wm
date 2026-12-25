@@ -315,6 +315,18 @@ for layout in us es; do
     run_test seat $layout
     stop_wm
 done
+# the layout of the machine, as X has it
+printf '# KEYBOARD\nXKBMODEL="pc105"\nXKBLAYOUT="es"\nXKBVARIANT=""\n' \
+    >"$WORK/keyboard"
+unset XKB_DEFAULT_LAYOUT
+fake_seat 1 LUMEN_KEYBOARD_FILE="$WORK/keyboard"
+run_test seat es
+stop_wm
+printf 'XKBLAYOUT="none-such"\n' >"$WORK/keyboard"
+fake_seat 1 LUMEN_KEYBOARD_FILE="$WORK/keyboard"
+run_test seat us
+stop_wm
+export XKB_DEFAULT_LAYOUT=us
 fake_seat 1 FAKE_SEAT=refuse
 run_test seat refuse
 stop_wm

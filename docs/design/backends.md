@@ -112,6 +112,8 @@ Rules:
   manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
   dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`). The
   log of the Lumen before is `openbox.log.old`.
+- **The keyboard layout** is the X server's on X11. On Wayland it comes from the `XKB_DEFAULT_*` environment
+  variables or, without `XKB_DEFAULT_LAYOUT`, from `/etc/default/keyboard`.
 - **User services** (portals and what else D-Bus or systemd start) are told `WAYLAND_DISPLAY` by
   `openbox-autostart`, in a session started with `LUMEN_BACKEND=wayland`.
 
