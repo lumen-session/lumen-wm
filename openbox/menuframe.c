@@ -1154,6 +1154,7 @@ static void menu_frame_hide(ObMenuFrame *self)
     ObMenu *const menu = self->menu;
     GList *it = g_list_find(menu_frame_visible, self);
     gulong ignore_start;
+    gboolean last;
 
     if (!it)
         return;
@@ -1175,17 +1176,20 @@ static void menu_frame_hide(ObMenuFrame *self)
 
     menu_frame_visible = g_list_delete_link(menu_frame_visible, it);
 
-    if (menu_frame_visible == NULL) {
-        /* last menu shown */
-        ungrab_pointer();
-        ungrab_keyboard();
-    }
+    last = menu_frame_visible == NULL;
 
     ignore_start = event_start_ignore_all_enters();
     ob_backend->canvas_show(self->window, FALSE);
     event_end_ignore_all_enters(ignore_start);
 
     menu_frame_free(self);
+
+    if (last) {
+        /* after it is gone: on Wayland the pointer is told at once of what is
+           under it, and this menu would select an entry again */
+        ungrab_pointer();
+        ungrab_keyboard();
+    }
 
     if (menu->cleanup_func)
         menu->cleanup_func(menu, menu->data);

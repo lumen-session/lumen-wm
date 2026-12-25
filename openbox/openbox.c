@@ -358,6 +358,9 @@ gint main(gint argc, gchar **argv)
                 xmlprompt = NULL;
             }
 
+            /* while what it shows, and the windows, are still there */
+            actions_interactive_cancel_act();
+
             if (!reconfigure)
                 window_unmanage_all();
 

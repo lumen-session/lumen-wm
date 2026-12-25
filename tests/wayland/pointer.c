@@ -3,7 +3,8 @@
    Pointer capture, as games do it: relative motion, and locking and
    confining the pointer. The pointer moves through a virtual one, as in the
    contract tests, and lumen_state_v1 says where the windows are.
-   Prints TAP.
+   At the end, what the pointer and the keys do to Lumen's own menu and window
+   switcher. Prints TAP.
 
    "pointer --die" locks the pointer and goes away without a word, for the
    test of that. */
@@ -11,6 +12,7 @@
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -769,6 +771,49 @@ static void test_deaths(Win *a, const char *self)
     ok(at(110, 110), "and the pointer is free");
 }
 
+/*! Lumen's menu and window switcher go away under the pointer. */
+static void test_own(Win *a, Win *b)
+{
+    const char *env = getenv("LUMEN_PID");
+    pid_t pid = env ? atoi(env) : 0;
+
+    lumen_state_v1_activate(state, a->surface);
+    WAIT(a->states & LUMEN_STATE_V1_STATE_FOCUSED);
+    for (int i = 0; i < 12; ++i) {
+        key(KEY_LEFTALT, true);
+        key(KEY_SPACE, true);
+        key(KEY_SPACE, false);
+        key(KEY_LEFTALT, false);
+        move_to(a->x + 30, a->y + 5 + i * 10);
+        key(KEY_ESC, true);
+        key(KEY_ESC, false);
+        /* longer than an entry waits to open its submenu */
+        usleep(120000);
+        sync_all();
+    }
+    move_in(a, 200, 200);
+    WAIT(over == a->surface);
+    ok(over == a->surface,
+       "a menu closes wherever the pointer is on it");
+
+    if (pid <= 0) return;
+    key(KEY_LEFTALT, true);
+    key(KEY_TAB, true);
+    key(KEY_TAB, false);
+    WAIT(!over);
+    kill(pid, SIGUSR2);
+    WAIT(over == a->surface);
+    ok(over == a->surface && a->states & LUMEN_STATE_V1_STATE_FOCUSED,
+       "reading the configuration again cancels the window switcher");
+    key(KEY_LEFTALT, false);
+    key(KEY_LEFTALT, true);
+    key(KEY_TAB, true);
+    key(KEY_TAB, false);
+    key(KEY_LEFTALT, false);
+    WAIT(b->states & LUMEN_STATE_V1_STATE_FOCUSED);
+    ok(b->states & LUMEN_STATE_V1_STATE_FOCUSED, "which works after it");
+}
+
 int main(int argc, char **argv)
 {
     Win a, b;
@@ -795,6 +840,7 @@ int main(int argc, char **argv)
     test_confine(&a);
     test_core(&a, &b);
     test_deaths(&a, argv[0]);
+    test_own(&a, &b);
     window_free(&a);
     window_free(&b);
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
