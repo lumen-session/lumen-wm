@@ -154,6 +154,31 @@ check "with LUMEN_WLR_DEBUG they are in it" grep -q '^wlroots-Debug' "$LOG"
 run_test survive held
 stop_wm
 
+# services learn where Lumen is from the autostart, never in a session of
+# another
+mkdir "$WORK/bin"
+printf '#!/bin/sh\necho "$@" >>"$HOME/told"\n' \
+    >"$WORK/bin/dbus-update-activation-environment"
+for tool in hsetroot esetroot xsetroot; do
+    printf '#!/bin/sh\n' >"$WORK/bin/$tool"
+done
+chmod 755 "$WORK/bin"/*
+sed '/^[^#]*openbox-xdg-autostart/d' "$PREFIX/libexec/openbox-autostart" \
+    >"$WORK/autostart"
+for backend in x11 wayland; do
+    rm -f "$WORK/home/told"
+    env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
+        PATH="$WORK/bin:$PATH" LUMEN_BACKEND=$backend \
+        WAYLAND_DISPLAY=wayland-none sh "$WORK/autostart"
+    if [ $backend = wayland ]; then
+        check "services are told WAYLAND_DISPLAY" \
+            grep -q -- '--systemd.* WAYLAND_DISPLAY' "$WORK/home/told"
+    else
+        check "but nothing on X11" ! test -e "$WORK/home/told"
+    fi
+done
+bad=0
+
 # X11 windows that die: what wlroots says of them is logged, not shown
 if [ -x "$BUILD/x11-death" ]; then
     CONFIG=$WORK/rc.xml

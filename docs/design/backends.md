@@ -112,6 +112,8 @@ Rules:
   manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
   dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`). The
   log of the Lumen before is `openbox.log.old`.
+- **User services** (portals and what else D-Bus or systemd start) are told `WAYLAND_DISPLAY` by
+  `openbox-autostart`, in a session started with `LUMEN_BACKEND=wayland`.
 
 ## How to get there
 
