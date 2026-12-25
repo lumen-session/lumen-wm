@@ -179,6 +179,10 @@ static void xw_map(struct wl_listener *l, void *data)
     wlr_scene_node_set_enabled(&s->tree->node, FALSE);
     s->tree_destroy.notify = xw_tree_destroyed;
     wl_signal_add(&s->tree->node.events.destroy, &s->tree_destroy);
+    /* the size it shows with, until the core configures another; without
+       one it would never hear where it is */
+    s->width = s->xw->width;
+    s->height = s->xw->height;
     lw_surface_mapped(s);
 }
 
@@ -465,7 +469,8 @@ void lw_xw_configure(WlrSurface *s)
     /* where it is on screen, which X11 clients place their menus by */
     if (s->tree)
         wlr_scene_node_coords(&s->tree->node, &x, &y);
-    if (s->width > 0 && s->height > 0)
+    /* once unmapped, its window may be gone already */
+    if (s->mapped && s->width > 0 && s->height > 0)
         wlr_xwayland_surface_configure(s->xw, x, y, s->width, s->height);
 }
 
