@@ -136,6 +136,9 @@ CONFIG=$ROOT/data/rc.xml
 start_wm 1
 run_test survive hung
 stop_wm
+start_wm 1
+run_test survive held
+stop_wm
 
 # X11 windows that die: what wlroots says of them is logged, not shown
 if [ -x "$BUILD/x11-death" ]; then

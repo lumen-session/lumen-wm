@@ -369,6 +369,8 @@ static void lw_shutdown(void)
         g_free(running_pid_file);
         running_pid_file = NULL;
     }
+    /* virtual keyboards go with their clients, and let go of what is down */
+    lw_keyboards_shutdown();
     wl_display_destroy_clients(lw_display);
     /* X11 windows go here, while what they are taken out of is still there */
     lw_xwayland_shutdown();

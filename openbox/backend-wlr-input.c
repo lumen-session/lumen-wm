@@ -1445,10 +1445,15 @@ void lw_input_startup(struct wlr_backend *backend)
     update_caps();
 }
 
+void lw_keyboards_shutdown(void)
+{
+    while (keyboards) keyboard_free(keyboards->data);
+}
+
 void lw_input_shutdown(void)
 {
     /* the backend's go after this, and let go of what is down */
-    while (keyboards) keyboard_free(keyboards->data);
+    lw_keyboards_shutdown();
     wl_list_remove(&new_input.link);
     wl_list_remove(&new_vkeyboard.link);
     wl_list_remove(&new_vpointer.link);

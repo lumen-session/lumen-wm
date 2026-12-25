@@ -258,6 +258,8 @@ gboolean lw_change_vt(guint vt);
 
 /* backend-wlr-input.c: the seat, keyboards, the pointer and bindings */
 void lw_input_startup(struct wlr_backend *backend);
+/*! Keys aren't listened to any more, as they are let go of on the way out. */
+void lw_keyboards_shutdown(void);
 void lw_input_shutdown(void);
 /*! The user went to another console: the keys and buttons down are let go. */
 void lw_input_away(void);
