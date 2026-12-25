@@ -80,6 +80,8 @@ static struct wl_listener new_output, manager_apply, manager_test;
    outputs ask for what the host says meanwhile */
 static struct wl_event_source *update;
 static gboolean unplugged;
+/* it has to wait for the user to come back from another console */
+static gboolean postponed;
 
 /* states: an array of them has one for each of outputs, in their order */
 
@@ -838,6 +840,8 @@ static void update_idle(void *data)
     gint x, y;
 
     update = NULL;
+    /* no monitor takes anything now, and would be taken for one that can't */
+    if ((postponed = lw_session_away())) return;
     unplugged = FALSE;
     lw_pointer_position(&x, &y);
     for (it = outputs; it; it = g_list_next(it))
@@ -866,10 +870,21 @@ static void output_frame(struct wl_listener *l, void *data)
         wlr_scene_get_scene_output(lw_scene, o->output);
     struct timespec now;
 
-    if (!so) return;
+    /* while another console shows no commit works, and clients told to go on
+       would draw as fast as they can: lw_outputs_back() goes on */
+    if (!so || lw_session_away()) return;
     wlr_scene_output_commit(so, NULL);
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(so, &now);
+}
+
+void lw_outputs_back(void)
+{
+    GList *it;
+
+    for (it = outputs; it; it = g_list_next(it))
+        wlr_output_schedule_frame(((WlrOutput*)it->data)->output);
+    if (postponed) update_later();
 }
 
 static void output_request_state(struct wl_listener *l, void *data)

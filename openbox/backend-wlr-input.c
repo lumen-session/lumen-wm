@@ -29,6 +29,10 @@
      it. A "hold" binding on a client keeps the press until the core says
      whether the client gets it after all (pass_click).
 
+   Before all of that, Ctrl+Alt+F1 to F12 on a keyboard of the seat go to
+   another console, whoever has the keyboard and also while the screen is
+   locked: it is the way out of a session that is stuck.
+
    While the screen is locked none of this applies: the lock's surfaces get
    everything, and what they have no use for is dropped. */
 
@@ -38,6 +42,7 @@
 #include <string.h>
 #include <xkbcommon/xkbcommon.h>
 #include <wlr/backend.h>
+#include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
@@ -68,8 +73,9 @@ typedef struct {
     struct wlr_keyboard *wlr;
     struct wl_listener key, modifiers, keymap, destroy;
     gboolean virtual;           /* brings a keymap of its own */
-    /* evdev codes of the keys held when the screen was locked or unlocked:
-       who gets the keyboard then never hears of them */
+    /* evdev codes of the keys held when the screen was locked or unlocked,
+       or that went to another console: who gets the keyboard then never
+       hears of them */
     GArray *muted;
 } Keyboard;
 
@@ -281,6 +287,23 @@ static guint core_keycode(struct wlr_keyboard *kb, guint keycode)
     return keycode;
 }
 
+/*! The console a key goes to, 0 for none. The keymap says: it has these
+  symbols at the level of Ctrl+Alt, whatever the layout; AltGr is no Alt in
+  the ones that have a third level. */
+static guint key_vt(struct wlr_keyboard *kb, guint32 code)
+{
+    const xkb_keysym_t *syms;
+    gint i, n;
+
+    if (!kb->xkb_state) return 0;
+    n = xkb_state_key_get_syms(kb->xkb_state, code + 8, &syms);
+    for (i = 0; i < n; ++i)
+        if (syms[i] >= XKB_KEY_XF86Switch_VT_1 &&
+            syms[i] <= XKB_KEY_XF86Switch_VT_12)
+            return syms[i] - XKB_KEY_XF86Switch_VT_1 + 1;
+    return 0;
+}
+
 static void keyboard_key(struct wl_listener *l, void *data)
 {
     Keyboard *k = wl_container_of(l, k, key);
@@ -293,8 +316,19 @@ static void keyboard_key(struct wl_listener *l, void *data)
 
     struct wlr_surface *layer;
     gboolean exclusive;
+    guint vt;
 
     if (take(k->muted, ev->keycode, TRUE) && !press) return;
+    /* a program that types can't; without a session (nested) it is a key
+       like any other */
+    if (press && !k->virtual && (vt = key_vt(k->wlr, ev->keycode)) &&
+        lw_change_vt(vt))
+    {
+        const guint code = ev->keycode;
+
+        g_array_append_val(k->muted, code);
+        return;
+    }
     if (lw_locked()) {
         /* before anything that could give it to the core or a client */
         wlr_seat_set_keyboard(lw_seat, k->wlr);
@@ -1260,6 +1294,43 @@ void lw_input_unlock(void)
     pointer_moved(0);
     moved_mode = OB_CROSSING_NORMAL;
     lw_constraints_check();
+}
+
+/* other consoles */
+
+void lw_input_away(void)
+{
+    GList *it;
+
+    /* libinput says so too, but wlroots only hears it with the first event
+       after the user is back: until then a client would repeat the key */
+    for (it = keyboards; it; it = g_list_next(it)) {
+        struct wlr_keyboard *k = ((Keyboard*)it->data)->wlr;
+
+        if (((Keyboard*)it->data)->virtual) continue;
+        while (k->num_keycodes) {
+            struct wlr_keyboard_key_event e = {
+                .time_msec = lw_now(),
+                .keycode = k->keycodes[k->num_keycodes - 1],
+                .update_state = true,
+                .state = WL_KEYBOARD_KEY_STATE_RELEASED
+            };
+            wlr_keyboard_notify_key(k, &e);
+        }
+    }
+    while (pressed->len) {
+        struct wlr_pointer_button_event e = {
+            .time_msec = lw_now(),
+            .button = g_array_index(pressed, guint, pressed->len - 1),
+            .state = WL_POINTER_BUTTON_STATE_RELEASED
+        };
+        const guint code = e.button;
+
+        cursor_button(NULL, &e);
+        /* not again when it comes */
+        g_array_append_val(muted, code);
+    }
+    wlr_seat_pointer_notify_frame(lw_seat);
 }
 
 static void seat_request_cursor(struct wl_listener *l, void *data)

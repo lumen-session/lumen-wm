@@ -102,6 +102,11 @@ Rules:
 - **Pointer capture** is a pointer grab on X11. On Wayland games ask for relative motion and for the pointer to be
   locked or confined (`backend-wlr-constraints.c`). It holds only while the client has the pointer and the keyboard:
   a key binding, a menu or the screen lock ends it, and it comes back after.
+- **Other consoles**: X handles Ctrl+Alt+F1 to F12 itself. On Wayland `backend-wlr-input.c` does, before anything
+  else looks at the key, so they work in a menu, a game or on the locked screen (which stays locked). The keymap
+  decides (`XF86Switch_VT_1` to `12`): in layouts with AltGr, such as the Spanish one, only the left Alt counts. A
+  virtual keyboard can't switch, and in a nested Lumen the keys are the client's. While another console shows,
+  nothing is drawn and clients get no frame callbacks.
 
 ## How to get there
 

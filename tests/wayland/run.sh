@@ -208,6 +208,14 @@ fake_seat() {
     start_wm "$n" LD_PRELOAD="$BUILD/fake-seat.so" \
         ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0" "$@"
 }
+for layout in us es; do
+    fake_seat 1 XKB_DEFAULT_LAYOUT=$layout
+    run_test seat $layout
+    stop_wm
+done
+fake_seat 1 FAKE_SEAT=nested
+run_test seat nested
+stop_wm
 fake_seat 1
 run_test seat held
 stop_wm

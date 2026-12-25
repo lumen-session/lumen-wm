@@ -27,7 +27,11 @@
 #include <unistd.h>
 #include <time.h>
 
+#include <wlr/config.h>
 #include <wlr/backend.h>
+#if WLR_HAS_SESSION
+#include <wlr/backend/session.h>
+#endif
 #include <wlr/render/allocator.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
@@ -45,6 +49,9 @@ struct wlr_scene *lw_scene = NULL;
 struct wlr_scene_tree *lw_layers[WLR_NUM_LAYERS];
 
 static struct wlr_backend *backend;
+/* the seat's, NULL without one (nested, headless) */
+static struct wlr_session *session;
+static struct wl_listener session_active;
 static struct wlr_renderer *renderer;
 static struct wlr_allocator *allocator;
 static struct wlr_security_context_manager_v1 *security_contexts;
@@ -104,6 +111,34 @@ static bool global_filter(const struct wl_client *client,
     return true;
 }
 
+/* the seat: other consoles */
+
+gboolean lw_session_away(void)
+{
+#if WLR_HAS_SESSION
+    return session && !session->active;
+#else
+    return FALSE;
+#endif
+}
+
+gboolean lw_change_vt(guint vt)
+{
+    if (!session) return FALSE;
+#if WLR_HAS_SESSION
+    if (!wlr_session_change_vt(session, vt))
+        g_message("Could not switch to console %u", vt);
+#endif
+    return TRUE;
+}
+
+static void handle_session_active(struct wl_listener *l, void *data)
+{
+    /* wlroots' own backends heard of it first: the outputs are back */
+    if (lw_session_away()) lw_input_away();
+    else lw_outputs_back();
+}
+
 /* lifetime */
 
 /*! What wlroots says, in a domain of its own: a client that dies is enough
@@ -142,7 +177,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
 
     lw_display = wl_display_create();
     backend = wlr_backend_autocreate(wl_display_get_event_loop(lw_display),
-                                     NULL);
+                                     &session);
     if (!backend) {
         g_message("wlroots could not open a backend");
         return FALSE;
@@ -180,6 +215,13 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_constraints_startup();
     /* last, so its tree is above all the others */
     lw_lock_startup(backend);
+    wl_list_init(&session_active.link);
+#if WLR_HAS_SESSION
+    if (session) {
+        session_active.notify = handle_session_active;
+        wl_signal_add(&session->events.active, &session_active);
+    }
+#endif
 
     socket = wl_display_add_socket_auto(lw_display);
     if (!socket) {
@@ -208,6 +250,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
 static void lw_shutdown(void)
 {
     if (!lw_display) return;
+    wl_list_remove(&session_active.link);
     if (running_pid_file) {
         unlink(running_pid_file);
         g_free(running_pid_file);
@@ -225,6 +268,8 @@ static void lw_shutdown(void)
     lw_surfaces_shutdown();
     lw_outputs_shutdown();
     wlr_backend_destroy(backend);
+    /* the session goes with the display */
+    session = NULL;
     wl_display_destroy(lw_display);
     wlr_scene_node_destroy(&lw_scene->tree.node);
     lw_layout = NULL;           /* it went with the display */

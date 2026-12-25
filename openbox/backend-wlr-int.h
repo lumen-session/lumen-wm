@@ -154,6 +154,8 @@ void lw_outputs_startup(struct wlr_backend *backend,
 void lw_outputs_shutdown(void);
 /*! Whether the core hears of changes: not before it has the screen. */
 void lw_outputs_tell(gboolean tell);
+/*! The user is back from another console: the outputs go on. */
+void lw_outputs_back(void);
 guint lw_output_count(void);
 void lw_output_area(guint output, Rect *area);
 void lw_layout_size(gint *width, gint *height);
@@ -246,9 +248,18 @@ void lw_restack(guintptr above, const guintptr *top_first, guint n);
 /*! The surface that has the keyboard, or NULL. */
 WlrSurface *lw_focused_surface(void);
 
+/* backend-wlr.c: the seat's session */
+
+/*! Whether another console shows: nothing drawn would, nor could it. */
+gboolean lw_session_away(void);
+/*! Switch to another console; FALSE if there is no session that could. */
+gboolean lw_change_vt(guint vt);
+
 /* backend-wlr-input.c: the seat, keyboards, the pointer and bindings */
 void lw_input_startup(struct wlr_backend *backend);
 void lw_input_shutdown(void);
+/*! The user went to another console: the keys and buttons down are let go. */
+void lw_input_away(void);
 gboolean lw_grab_pointer(gboolean grab, gboolean owner_events,
                           gboolean confine, ObCursor cursor, guint32 time);
 gboolean lw_grab_keyboard(gboolean grab, guint32 time);
