@@ -130,6 +130,9 @@ if use_wayland
       # vendored from wlr-protocols
       'protocols/wlr-output-management-unstable-v1.xml',
       wl_protocol_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
+      # and the screen lock and screenshots, for tests/wayland
+      wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
+      'protocols/wlr-screencopy-unstable-v1.xml',
     ]
     contract_protocols += custom_target(fs.stem(p) + '-client-protocol.h',
       input: p, output: '@BASENAME@-client-protocol.h',
@@ -414,6 +417,7 @@ executable('lumen-wm',
     'openbox/backend-wlr-input.c',
     'openbox/backend-wlr-layer.c',
     'openbox/backend-wlr-outputs.c',
+    'openbox/backend-wlr-lock.c',
     'openbox/backend-wlr-surface.c',
     'openbox/backend-wlr-toplevels.c',
     'openbox/backend-wlr-xwayland.c',
@@ -600,6 +604,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     c_args: ['-std=gnu99', '-DWLR_USE_UNSTABLE'],
     dependencies: [wlroots, wayland_server, pixman,
                    cc.find_library('dl', required: false)])
+  executable('lock',
+    'tests/wayland/lock.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client, xkbcommon])
   # on a headless wlroots output, with an installed Lumen
   run_target('contract-wayland-run',
     command: ['sh', '-c', 'CONTRACT="$1" "$2" "$3"', 'sh',

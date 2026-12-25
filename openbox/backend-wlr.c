@@ -82,6 +82,7 @@ static const char *const privileged_globals[] = {
     "zwlr_layer_shell_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "zwlr_output_manager_v1",
+    "ext_session_lock_manager_v1",
     "lumen_state_v1",
     NULL
 };
@@ -180,6 +181,8 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_state_startup();
     lw_input_startup(backend);
     lw_constraints_startup();
+    /* last, so its tree is above all the others */
+    lw_lock_startup(backend);
 
     socket = wl_display_add_socket_auto(lw_display);
     if (!socket) {
@@ -217,6 +220,7 @@ static void lw_shutdown(void)
     /* X11 windows go here, while what they are taken out of is still there */
     lw_xwayland_shutdown();
     lw_constraints_shutdown();
+    lw_lock_shutdown();
     lw_input_shutdown();
     lw_state_shutdown();
     lw_toplevels_shutdown();

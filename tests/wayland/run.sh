@@ -93,10 +93,13 @@ if [ -x "$BUILD/pointer-x11" ] && [ -n "$X11" ]; then
     run_test pointer-x11
     unset DISPLAY
 fi
+# last, as it leaves other monitors than there were
+run_test lock
 stop_wm
 
 # monitors: a layout is set up, and found again by the next Lumen
 saved=$STATE/lumen/outputs
+rm -f "$saved"
 start_wm 3
 run_test outputs setup
 stop_wm

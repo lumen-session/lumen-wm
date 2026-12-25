@@ -8205,6 +8205,13 @@ static void move_pin(gint from, gint to)
     pins_changed();
 }
 
+void shelf_cancel_input(void)
+{
+    panel_close();
+    S.press = 0;
+    S.dragging = FALSE;
+}
+
 gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;

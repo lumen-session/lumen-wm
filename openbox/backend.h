@@ -904,6 +904,10 @@ struct _ObBackendEvents {
     void (*focus_lost)(gboolean refocus);
     /*! A key, button, motion or crossing. */
     void (*input)(const ObInputEvent *e);
+    /*! The input goes elsewhere from now on (Wayland: the screen was
+      locked), and no release comes for what is held: whatever the user was
+      in the middle of is cancelled. */
+    void (*input_cancelled)(void);
     /*! Monitors came, went or changed; ask output_count() and
       output_area() again. */
     void (*outputs_changed)(void);

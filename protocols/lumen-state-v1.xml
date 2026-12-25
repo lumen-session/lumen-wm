@@ -159,5 +159,18 @@
       <arg name="surface" type="object" interface="wl_surface"/>
       <arg name="desktop" type="int"/>
     </request>
+
+    <request name="add_output">
+      <description summary="plug in a monitor">
+        Only on wlroots' headless backend, as remove_output.
+      </description>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </request>
+
+    <request name="remove_output">
+      <description summary="unplug a monitor"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </request>
   </interface>
 </protocol>

@@ -97,6 +97,7 @@ keeps that behaviour for now).
 - [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.18, so pagers wait for
   the move to a newer wlroots.
 - [x] XWayland for X11 applications, started when the first one connects.
+- [x] The screen lock through ext-session-lock (swaylock).
 - [x] `--reconfigure`, `--restart` (a reconfigure, since the compositor holds the clients) and `--exit`.
 - [x] A Wayland contract driver on wlroots' headless backend (`tests/contract/driver-wayland.c`, reading back
   through `lumen_state_v1`, a test-only protocol), with both drivers running in CI.

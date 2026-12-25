@@ -296,6 +296,12 @@ gboolean lw_constrain_motion(gdouble x, gdouble y, gdouble *to_x,
                              gdouble *to_y);
 /*! Tell the client under the pointer how far the device moved. */
 void lw_relative_motion(const struct wlr_pointer_motion_event *e);
+/*! What the core gave the keyboard, whoever holds it now. */
+struct wlr_surface *lw_keyboard_given(void);
+/*! The screen was locked (lw_locked() already says so): what was going on is
+  cancelled, and only lock surfaces get input until it is unlocked. */
+void lw_input_lock(void);
+void lw_input_unlock(void);
 
 /* backend-wlr-layer.c: layer-shell */
 void lw_layers_startup(void);
@@ -310,6 +316,18 @@ guint lw_reserved_edges(const StrutPartial **edges);
   the rest again. Returns whether the reserved edges changed; the caller
   tells the core. */
 gboolean lw_layers_outputs_changed(void);
+
+/* backend-wlr-lock.c: the screen lock */
+struct wlr_backend;
+void lw_lock_startup(struct wlr_backend *backend);
+void lw_lock_shutdown(void);
+/*! The session is locked: nothing but lock surfaces shows or gets input. */
+gboolean lw_locked(void);
+struct wlr_surface *lw_lock_surface_at(gdouble x, gdouble y, gdouble *sx,
+                                       gdouble *sy);
+/*! The lock surface to give the keyboard to: the one on the pointer's
+  output, or the first; NULL while none shows. */
+struct wlr_surface *lw_lock_keyboard(void);
 
 /* backend-wlr-xwayland.c: X11 clients; without Xwayland support these do
    nothing */

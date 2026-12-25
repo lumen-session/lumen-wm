@@ -107,7 +107,7 @@ static void or_unmap(struct wl_listener *l, void *data)
     wl_list_remove(&u->set_geometry.link);
     if (u->tree) wlr_scene_node_destroy(&u->tree->node);
     u->tree = NULL;
-    if (lw_seat->keyboard_state.focused_surface == u->xw->surface) {
+    if (lw_keyboard_given() == u->xw->surface) {
         /* back to what the core focused */
         f = lw_focused_surface();
         lw_keyboard_focus(f ? lw_surface_wl(f) : NULL);

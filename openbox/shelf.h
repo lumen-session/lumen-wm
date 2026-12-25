@@ -68,6 +68,8 @@ void shelf_notified(const gchar *app, const gchar *entry, const gchar *title);
 /*! Gives the shelf a chance to take an input event. Returns TRUE when it
   was over the shelf and must not be processed any further. */
 gboolean shelf_input(const ObInputEvent *e);
+/*! Closes its panel and lets go of a tile being dragged. */
+void shelf_cancel_input(void);
 
 struct _ObClient;
 

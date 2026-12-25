@@ -23,7 +23,10 @@
 #include "lumen-state-v1-protocol.h"
 
 #include <string.h>
+#include <wlr/backend/headless.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
 
@@ -342,6 +345,29 @@ static void state_window_desktop(struct wl_client *client,
     lw_end();
 }
 
+/* monitors that come and go, as a headless backend has none */
+
+static void state_add_output(struct wl_client *client, struct wl_resource *r,
+                             int32_t width, int32_t height)
+{
+    struct wlr_output_layout_output *lo;
+
+    wl_list_for_each(lo, &lw_layout->outputs, link)
+        if (wlr_output_is_headless(lo->output)) {
+            wlr_headless_add_output(lo->output->backend, width, height);
+            return;
+        }
+}
+
+static void state_remove_output(struct wl_client *client,
+                                struct wl_resource *r,
+                                struct wl_resource *output)
+{
+    struct wlr_output *o = wlr_output_from_resource(output);
+
+    if (o && wlr_output_is_headless(o)) wlr_output_destroy(o);
+}
+
 static void state_destroy(struct wl_client *client, struct wl_resource *r)
 {
     wl_resource_destroy(r);
@@ -359,6 +385,8 @@ static const struct lumen_state_v1_interface state_impl = {
     .keyboard_move = state_keyboard_move,
     .desktop = state_desktop,
     .window_desktop = state_window_desktop,
+    .add_output = state_add_output,
+    .remove_output = state_remove_output,
 };
 
 static void state_bind(struct wl_client *client, void *data, uint32_t version,

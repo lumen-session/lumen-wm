@@ -27,7 +27,10 @@
      that takes presses; the core then has the pointer until every button
      is up (X's implicit grab). Otherwise the client under the pointer gets
      it. A "hold" binding on a client keeps the press until the core says
-     whether the client gets it after all (pass_click). */
+     whether the client gets it after all (pass_click).
+
+   While the screen is locked none of this applies: the lock's surfaces get
+   everything, and what they have no use for is dropped. */
 
 #include "backend-wlr-int.h"
 
@@ -63,8 +66,11 @@ static struct xkb_keymap *keymap;
 
 typedef struct {
     struct wlr_keyboard *wlr;
-    struct wl_listener key, modifiers, destroy;
+    struct wl_listener key, modifiers, keymap, destroy;
     gboolean virtual;           /* brings a keymap of its own */
+    /* evdev codes of the keys held when the screen was locked or unlocked:
+       who gets the keyboard then never hears of them */
+    GArray *muted;
 } Keyboard;
 
 typedef struct {
@@ -97,6 +103,10 @@ static gboolean implicit_desktop;
 static gboolean held;
 static struct wlr_pointer_button_event held_press;
 static struct wlr_surface *held_surface;
+
+/* the buttons down now, and those held when the screen was locked or
+   unlocked, whose release nobody hears */
+static GArray *pressed, *muted;
 
 /* what the pointer is over, for crossings */
 static guintptr crossing_over;
@@ -231,16 +241,22 @@ static gboolean key_bound(guint keycode, guint mods)
     return FALSE;
 }
 
-static gboolean core_key_take(guint keycode, gboolean remove)
+/*! Whether code is in list; remove: it no longer is. */
+static gboolean take(GArray *list, guint code, gboolean remove)
 {
     guint i;
 
-    for (i = 0; i < core_keys->len; ++i)
-        if (g_array_index(core_keys, guint, i) == keycode) {
-            if (remove) g_array_remove_index_fast(core_keys, i);
+    for (i = 0; i < list->len; ++i)
+        if (g_array_index(list, guint, i) == code) {
+            if (remove) g_array_remove_index_fast(list, i);
             return TRUE;
         }
     return FALSE;
+}
+
+static gboolean core_key_take(guint keycode, gboolean remove)
+{
+    return take(core_keys, keycode, remove);
 }
 
 /*! The keycode in the core's keymap for a key of a keyboard with a keymap
@@ -277,6 +293,16 @@ static void keyboard_key(struct wl_listener *l, void *data)
 
     struct wlr_surface *layer;
     gboolean exclusive;
+
+    if (take(k->muted, ev->keycode, TRUE) && !press) return;
+    if (lw_locked()) {
+        /* before anything that could give it to the core or a client */
+        wlr_seat_set_keyboard(lw_seat, k->wlr);
+        lw_keyboard_refocus();
+        wlr_seat_keyboard_notify_key(lw_seat, ev->time_msec, ev->keycode,
+                                     ev->state);
+        return;
+    }
 
     layer = lw_layer_keyboard(&exclusive);
     if (press && layer)
@@ -329,14 +355,23 @@ static void keyboard_modifiers(struct wl_listener *l, void *data)
     wlr_seat_keyboard_notify_modifiers(lw_seat, &k->wlr->modifiers);
 }
 
+static void keyboard_keymap(struct wl_listener *l, void *data)
+{
+    Keyboard *k = wl_container_of(l, k, keymap);
+
+    wlr_seat_set_keyboard(lw_seat, k->wlr);
+}
+
 static void keyboard_destroy(struct wl_listener *l, void *data)
 {
     Keyboard *k = wl_container_of(l, k, destroy);
 
     wl_list_remove(&k->key.link);
     wl_list_remove(&k->modifiers.link);
+    wl_list_remove(&k->keymap.link);
     wl_list_remove(&k->destroy.link);
     keyboards = g_list_remove(keyboards, k);
+    g_array_free(k->muted, TRUE);
     g_free(k);
 }
 
@@ -346,6 +381,7 @@ static void new_keyboard(struct wlr_input_device *dev, gboolean virtual)
 
     k->wlr = wlr_keyboard_from_input_device(dev);
     k->virtual = virtual;
+    k->muted = g_array_new(FALSE, FALSE, sizeof(guint));
     if (!keymap) keymap = make_keymap();
     /* a virtual keyboard brings its own */
     if (!virtual)
@@ -358,11 +394,20 @@ static void new_keyboard(struct wlr_input_device *dev, gboolean virtual)
     k->destroy.notify = keyboard_destroy;
     wl_signal_add(&dev->events.destroy, &k->destroy);
     keyboards = g_list_append(keyboards, k);
-    wlr_seat_set_keyboard(lw_seat, k->wlr);
+    /* the seat's once it has a keymap: clients may give up at one without,
+       as swaylock does */
+    k->keymap.notify = keyboard_keymap;
+    if (virtual) {
+        wl_signal_add(&k->wlr->events.keymap, &k->keymap);
+    } else {
+        wl_list_init(&k->keymap.link);
+        wlr_seat_set_keyboard(lw_seat, k->wlr);
+    }
 }
 
 gboolean lw_grab_keyboard(gboolean grab, guint32 time)
 {
+    if (grab && lw_locked()) return FALSE;
     kbd_grabbed = grab;
     if (!grab) g_array_set_size(core_keys, 0);
     /* letting go may be the start of moving the focus (window switching) */
@@ -387,17 +432,53 @@ void lw_keyboard_focus(struct wlr_surface *s)
     lw_keyboard_refocus();
 }
 
+struct wlr_surface *lw_keyboard_given(void)
+{
+    return client_kbd;
+}
+
+/*! The menus of clients hold the seat's keyboard and pointer (xdg_popup.grab):
+  they are told to go. */
+static void drop_client_grabs(void)
+{
+    wlr_seat_pointer_end_grab(lw_seat);
+    wlr_seat_keyboard_end_grab(lw_seat);
+    wlr_seat_touch_end_grab(lw_seat);
+}
+
+/*! The keys of k that are down, but for the muted ones. */
+static gsize keys_down(struct wlr_keyboard *k, guint32 *keys)
+{
+    GArray *not = NULL;
+    GList *it;
+    gsize i, n = 0;
+
+    for (it = keyboards; it; it = g_list_next(it))
+        if (((Keyboard*)it->data)->wlr == k)
+            not = ((Keyboard*)it->data)->muted;
+    for (i = 0; i < k->num_keycodes; ++i)
+        if (!not || !take(not, k->keycodes[i], FALSE))
+            keys[n++] = k->keycodes[i];
+    return n;
+}
+
 void lw_keyboard_refocus(void)
 {
     struct wlr_keyboard *k = wlr_seat_get_keyboard(lw_seat);
-    struct wlr_surface *s = lw_layer_keyboard(NULL);
+    struct wlr_surface *s;
+    guint32 keys[WLR_KEYBOARD_KEYS_CAP];
 
-    if (!s) s = client_kbd;
+    if (lw_locked()) {
+        /* a client may have opened a menu under the lock */
+        drop_client_grabs();
+        s = lw_lock_keyboard();
+    } else if (!(s = lw_layer_keyboard(NULL)))
+        s = client_kbd;
     if (!s)
         wlr_seat_keyboard_notify_clear_focus(lw_seat);
     else if (k)
-        wlr_seat_keyboard_notify_enter(lw_seat, s, k->keycodes,
-                                       k->num_keycodes, &k->modifiers);
+        wlr_seat_keyboard_notify_enter(lw_seat, s, keys, keys_down(k, keys),
+                                       &k->modifiers);
     else
         wlr_seat_keyboard_notify_enter(lw_seat, s, NULL, 0, NULL);
     lw_constraints_check();
@@ -614,6 +695,22 @@ static void set_client_pointer(const Hit *hit, guint32 time)
     }
 }
 
+/*! The pointer while the screen is locked: over a lock surface, which gets
+  the keyboard too, or over nothing. */
+static void pointer_locked(guint32 time)
+{
+    Hit hit;
+
+    memset(&hit, 0, sizeof(hit));
+    lw_keyboard_refocus();
+    hit.wl = lw_lock_surface_at(cursor->x, cursor->y, &hit.sx, &hit.sy);
+    if (!hit.wl) show_cursor(OB_CURSOR_POINTER);
+    set_client_pointer(&hit, time);
+}
+
+/* how the crossings of a move are told to the core */
+static ObCrossingMode moved_mode = OB_CROSSING_NORMAL;
+
 static void pointer_moved(guint32 time)
 {
     Hit hit;
@@ -621,6 +718,10 @@ static void pointer_moved(guint32 time)
     WlrCanvas *c;
 
     if (!time) time = lw_now();
+    if (lw_locked()) {
+        pointer_locked(time);
+        return;
+    }
     hit_test(&hit);
 
     if (ptr_grabbed || implicit) {
@@ -661,7 +762,7 @@ static void pointer_moved(guint32 time)
         (guintptr)taker(hit.canvas, OB_CANVAS_INPUT_CROSSING);
     if (!over && hit.canvas)
         over = (guintptr)hit.canvas;
-    crossing(crossing_over, over, time, OB_CROSSING_NORMAL);
+    crossing(crossing_over, over, time, moved_mode);
     crossing_over = over;
 
     if (hit.surface) {
@@ -817,6 +918,16 @@ static void cursor_button(struct wl_listener *l, void *data)
     guint button = x_button(ev->button);
     Hit hit;
 
+    take(pressed, ev->button, TRUE);
+    if (press) g_array_append_val(pressed, ev->button);
+    if (take(muted, ev->button, TRUE) && !press) return;
+    if (lw_locked()) {
+        pointer_locked(ev->time_msec);
+        wlr_seat_pointer_notify_button(lw_seat, ev->time_msec, ev->button,
+                                       ev->state);
+        return;
+    }
+
     if (button && !press) buttons_down &= ~(1 << button);
 
     if (!press) {
@@ -925,6 +1036,13 @@ static void cursor_axis(struct wl_listener *l, void *data)
     struct wlr_pointer_axis_event *ev = data;
     Hit hit;
 
+    if (lw_locked()) {
+        pointer_locked(ev->time_msec);
+        wlr_seat_pointer_notify_axis(lw_seat, ev->time_msec, ev->orientation,
+                                     ev->delta, ev->delta_discrete,
+                                     ev->source, ev->relative_direction);
+        return;
+    }
     hit_test(&hit);
     if (ptr_grabbed || implicit || (!hit.surface && !hit.layer)) {
         /* scrolling is buttons 4 to 7 to the core, as on X */
@@ -1038,6 +1156,7 @@ void lw_set_cursor(ObCanvasId id, ObCursor c)
 gboolean lw_grab_pointer(gboolean grab, gboolean owner_events,
                           gboolean confine, ObCursor c, guint32 time)
 {
+    if (grab && lw_locked()) return FALSE;
     ptr_grabbed = grab;
     ptr_owner_events = owner_events;
     grab_cursor = c;
@@ -1070,6 +1189,60 @@ void lw_pointer_warp(gint x, gint y, gboolean swallow)
     if (!lw_constrain_motion(cursor->x, cursor->y, &to_x, &to_y)) return;
     wlr_cursor_warp_closest(cursor, NULL, to_x, to_y);
     if (!swallow) pointer_moved(0);
+}
+
+/* the screen lock */
+
+/*! Whoever gets the input now never hears of the keys and buttons down. */
+static void mute_held(void)
+{
+    GList *it;
+
+    for (it = keyboards; it; it = g_list_next(it)) {
+        Keyboard *k = it->data;
+        g_array_set_size(k->muted, 0);
+        g_array_append_vals(k->muted, k->wlr->keycodes,
+                            k->wlr->num_keycodes);
+    }
+    g_array_set_size(muted, 0);
+    g_array_append_vals(muted, pressed->data, pressed->len);
+
+    drop_client_grabs();
+    wlr_seat_pointer_notify_clear_focus(lw_seat);
+    /* nobody is there to hear these: the seat forgets the buttons */
+    while (lw_seat->pointer_state.button_count)
+        wlr_seat_pointer_notify_button(lw_seat, lw_now(),
+                                       lw_seat->pointer_state.buttons[0],
+                                       WL_POINTER_BUTTON_STATE_RELEASED);
+}
+
+void lw_input_lock(void)
+{
+    mute_held();
+    crossing(crossing_over, 0, lw_now(), OB_CROSSING_GRAB);
+    crossing_over = 0;
+    /* a click held for the core to decide on is lost */
+    implicit = held = FALSE;
+    implicit_over = 0;
+    held_surface = NULL;
+    buttons_down = 0;
+    g_array_set_size(core_keys, 0);
+    lw_begin(0);
+    lw_events->input_cancelled();
+    lw_end();
+    pointer_moved(0);
+}
+
+void lw_input_unlock(void)
+{
+    mute_held();
+    /* not the lock's, which may be none */
+    show_cursor(OB_CURSOR_POINTER);
+    lw_keyboard_refocus();
+    /* the focus goes back where it was, not where the pointer is */
+    moved_mode = OB_CROSSING_UNGRAB;
+    pointer_moved(0);
+    moved_mode = OB_CROSSING_NORMAL;
 }
 
 static void seat_request_cursor(struct wl_listener *l, void *data)
@@ -1143,6 +1316,8 @@ void lw_input_startup(struct wlr_backend *backend)
     /* bindings are looked up before any keyboard shows up */
     keymap = make_keymap();
     core_keys = g_array_new(FALSE, FALSE, sizeof(guint));
+    pressed = g_array_new(FALSE, FALSE, sizeof(guint));
+    muted = g_array_new(FALSE, FALSE, sizeof(guint));
 
     lw_seat = wlr_seat_create(lw_display, "seat0");
     request_cursor.notify = seat_request_cursor;
@@ -1197,6 +1372,8 @@ void lw_input_shutdown(void)
     button_bindings = NULL;
     g_array_free(key_bindings, TRUE);
     g_array_free(core_keys, TRUE);
+    g_array_free(pressed, TRUE);
+    g_array_free(muted, TRUE);
     if (keymap) xkb_keymap_unref(keymap);
     keymap = NULL;
 }

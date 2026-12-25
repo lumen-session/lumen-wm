@@ -311,6 +311,8 @@ static void unlight_buttons(ObFrame *f)
 
 /* the first mouse button pressed over a frame, while it is held */
 static guint frame_button = 0;
+/* and where on it */
+static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
 
 /* The pointer over a client's frame: the title bar buttons light up and
    press, and focus follows the mouse. */
@@ -320,7 +322,6 @@ static void event_handle_frame_pointer(ObClient *client,
     ObFrameContext con;
     gboolean *but;
     static gint px = -1, py = -1;
-    static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
 
     switch (e->type) {
     case OB_INPUT_BUTTON_PRESS:
@@ -1061,6 +1062,21 @@ void event_cancel_all_key_grabs(void)
         ungrab_passive_key();
 
     ob_backend->flush(TRUE);
+}
+
+void event_cancel_input(void)
+{
+    actions_interactive_cancel_act();
+    menu_frame_hide_all();
+    if (moveresize_in_progress)
+        moveresize_end(TRUE);
+    shelf_cancel_input();
+    keyboard_cancel();
+    event_halt_focus_delay();
+    button = frame_button = 0;
+    pcon = OB_FRAME_CONTEXT_NONE;
+    while (ungrab_keyboard());
+    while (ungrab_pointer());
 }
 
 gboolean event_time_after(guint32 t1, guint32 t2)
