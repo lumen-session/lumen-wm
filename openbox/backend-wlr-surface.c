@@ -893,8 +893,11 @@ gboolean lw_surface_focus(ObSurfaceId id, guint32 time, gboolean input,
         lw_xw_activate(focused, FALSE);
     if (s && s->xw) lw_xw_activate(s, TRUE);
     focused = s;
-    /* the core's own dialogs take their keys through the core */
-    lw_keyboard_focus(s && input ? lw_surface_wl(s) : NULL);
+    /* the core's own dialogs take their keys through the core. An X11 client
+       that sets its input focus itself still gets its keys through Xwayland,
+       which has to have the keyboard for that */
+    lw_keyboard_focus(s && (input || (s->xw && take_focus)) ?
+                      lw_surface_wl(s) : NULL);
     focus_to = id;
     if (!focus_report)
         focus_report = wl_event_loop_add_idle(
