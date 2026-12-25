@@ -134,6 +134,9 @@ CONFIG=$ROOT/data/rc.xml
 
 # what it has to live through; its log, and what does not touch it
 start_wm 1
+kill -PIPE $wm
+sleep 0.3
+check "SIGPIPE does not end it" kill -0 $wm
 run_test survive hung
 stop_wm
 start_wm 1

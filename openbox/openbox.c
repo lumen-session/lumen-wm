@@ -496,6 +496,9 @@ static void signal_handler(gint signal, gpointer data)
                 shelf_child_exited(pid, status);
         }
         break;
+    case SIGPIPE:
+        /* the write says so too. not logged: that may be what wrote */
+        break;
     case SIGTTIN:
     case SIGTTOU:
         ob_debug("Caught signal %d. Ignoring.", signal);
