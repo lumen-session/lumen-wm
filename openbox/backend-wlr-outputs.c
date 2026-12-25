@@ -55,6 +55,7 @@ typedef struct {
        when it comes on again */
     OutputState state;
     gboolean fresh;             /* just plugged in, not set up yet */
+    Rect told;                  /* where the core has it; empty: it hasn't */
     /* what it asked for itself, only the plain values of it */
     struct wlr_output_state asked;
     struct wl_listener frame, request_state, destroy;
@@ -327,6 +328,8 @@ static void layout_changed(gint pointer_x, gint pointer_y)
     Rect *was = areas;
     guint n_was = n_areas;
     gboolean changed = FALSE, reserved;
+    ObOutputMove *moved = g_new(ObOutputMove, g_list_length(outputs) + 1);
+    guint n_moved = 0;
     GList *it;
 
     config = wlr_output_configuration_v1_create();
@@ -342,9 +345,20 @@ static void layout_changed(gint pointer_x, gint pointer_y)
         if (!o->state.enabled) continue;
         wlr_output_layout_get_box(lw_layout, o->output, &box);
         RECT_SET(areas[n_areas], box.x, box.y, box.width, box.height);
+        if (o->told.width && (o->told.x != box.x || o->told.y != box.y)) {
+            moved[n_moved].from = o->told;
+            moved[n_moved++].to = areas[n_areas];
+        }
         ++n_areas;
     }
     if (n_areas || !was) {
+        guint i = 0;
+
+        for (it = outputs; it; it = g_list_next(it)) {
+            WlrOutput *o = it->data;
+            if (o->state.enabled) o->told = areas[i++];
+            else RECT_SET(o->told, 0, 0, 0, 0);
+        }
         changed = n_areas != n_was ||
             (was && memcmp(areas, was, n_areas * sizeof(Rect)));
         g_free(was);
@@ -362,10 +376,11 @@ static void layout_changed(gint pointer_x, gint pointer_y)
     reserved = lw_layers_outputs_changed();
     if (telling && (changed || reserved)) {
         lw_begin(0);
-        if (changed) lw_events->outputs_changed();
+        if (changed) lw_events->outputs_changed(moved, n_moved);
         else lw_events->reserved_changed();
         lw_end();
     }
+    g_free(moved);
     lw_toplevels_place();
     lw_pointer_refresh(0);
     wlr_output_manager_v1_set_configuration(manager, config);

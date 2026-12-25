@@ -106,11 +106,12 @@ static double under_x;
 
 static int tests, failed;
 
-static void ok(bool pass, const char *what)
+static bool ok(bool pass, const char *what)
 {
     printf("%sok %d - %s\n", pass ? "" : "not ", ++tests, what);
     fflush(stdout);
     if (!pass) failed = 1;
+    return pass;
 }
 
 static void note(const char *what, Box b)
@@ -635,6 +636,47 @@ static const Want row[] = {
     { "HEADLESS-1", false, 1280, 720, 2560, 0, NORMAL },
 };
 
+/*! A window goes with its monitor when another one goes off or comes on. */
+static void follow(Win *win)
+{
+    const Box there = { 4500, 100, 300, 200 }, here = { 3600, 100, 300, 200 };
+    Want w[3];
+    int i;
+
+    for (i = 0; i < 2; ++i) {
+        lumen_state_v1_set_state(state, win->surface,
+                                 LUMEN_STATE_V1_STATE_MAXIMIZED,
+                                 LUMEN_STATE_V1_ACTION_REMOVE);
+        lumen_state_v1_move_resize(state, win->surface, there.x, there.y,
+                                   there.w, there.h);
+        WAIT_FOR((sync_state(), same(client, there)));
+        if (i)
+            lumen_state_v1_set_state(state, win->surface,
+                                     LUMEN_STATE_V1_STATE_MAXIMIZED,
+                                     LUMEN_STATE_V1_ACTION_ADD);
+        memcpy(w, real_layout, sizeof(w));
+        w[0].off = true;
+        w[1].w = w[2].w = 0;
+        configure(w, 3, false);
+        if (i) {
+            ok(frame_fills((Box){ 3440, 0, 900, 1600 }),
+               "and so does a maximized one");
+            lumen_state_v1_set_state(state, win->surface,
+                                     LUMEN_STATE_V1_STATE_MAXIMIZED,
+                                     LUMEN_STATE_V1_ACTION_REMOVE);
+            ok(WAIT_FOR((sync_state(), same(client, here))),
+               "also where it was before");
+        } else if (!ok(WAIT_FOR((sync_state(), same(client, here))),
+                       "a window goes with its monitor"))
+            note("it is", client);
+        w[0].off = false;
+        w[0].w = 0;
+        configure(w, 3, false);
+        if (!ok(WAIT_FOR((sync_state(), same(client, there))), "and back"))
+            note("it is", client);
+    }
+}
+
 static void late_global(void *data, struct wl_registry *r, uint32_t name,
                         const char *i, uint32_t version)
 {
@@ -796,6 +838,7 @@ static void setup(void)
     for (i = 0; i < 3; ++i) { w[i].off = false; w[i].w = 0; }
     ok(configure(w, 3, false) == SUCCEEDED && layout_is(real_layout, 3),
        "and all on again, as they were");
+    follow(&win);
     unaware();
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
 }

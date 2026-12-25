@@ -140,6 +140,11 @@ typedef enum {
     OB_STARTUP_REMOTE  = 1 << 2
 } ObStartupFlags;
 
+/*! Where a monitor was, and where it is now. */
+typedef struct _ObOutputMove {
+    Rect from, to;
+} ObOutputMove;
+
 /*! What the window manager before this one left, to carry on from it
   (X11: the root window's properties). */
 typedef struct _ObPreviousState {
@@ -909,8 +914,9 @@ struct _ObBackendEvents {
       in the middle of is cancelled. */
     void (*input_cancelled)(void);
     /*! Monitors came, went or changed; ask output_count() and
-      output_area() again. */
-    void (*outputs_changed)(void);
+      output_area() again. moved: the n of them that are now elsewhere, whose
+      windows go along (X11: none, as the server leaves them in place). */
+    void (*outputs_changed)(const ObOutputMove *moved, guint n);
     /*! What reserved_edges() says changed. */
     void (*reserved_changed)(void);
 };

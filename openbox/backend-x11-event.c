@@ -414,7 +414,7 @@ static void handle_root(XEvent *e)
 #ifdef XRANDR
         XRRUpdateConfiguration(e);
 #endif
-        x11_events->outputs_changed();
+        x11_events->outputs_changed(NULL, 0);
         break;
     default:
         ;
