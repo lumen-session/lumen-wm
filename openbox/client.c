@@ -2877,8 +2877,9 @@ void client_try_configure(ObClient *self, gint *x, gint *y, gint *w, gint *h,
         }
     }
 
-    g_assert(*w > 0);
-    g_assert(*h > 0);
+    /* docks can leave less room than a maximized window's decorations take */
+    *w = MAX(*w, 1);
+    *h = MAX(*h, 1);
 }
 
 void client_configure(ObClient *self, gint x, gint y, gint w, gint h,

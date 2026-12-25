@@ -594,6 +594,17 @@ void ct_window_set_strut(ct_win *w, int top)
     if (w->layer) zwlr_layer_surface_v1_set_exclusive_zone(w->layer, top);
 }
 
+void ct_window_set_bottom_strut(ct_win *w, int bottom)
+{
+    w->strut = bottom;
+    if (!w->layer) return;
+    zwlr_layer_surface_v1_set_anchor(w->layer,
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(w->layer, bottom);
+}
+
 void ct_window_set_initial_state(ct_win *w, ct_state s)
 {
     if (w->n_initial < 4) w->initial[w->n_initial++] = s;

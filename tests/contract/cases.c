@@ -809,6 +809,31 @@ static void keyboard_move_ends_over_title(void)
     ct_window_destroy(w);
 }
 
+/* Bars that leave no room: a maximized window still has a size. */
+static void maximize_without_room(void)
+{
+    CT_REQUIRE(CT_CAP_STRUTS);
+    ct_rect s = ct_screen();
+    ct_win *w = mapped(CT_WIN_NORMAL, "no room", SMALL);
+    ct_request_state(w, CT_STATE_MAXIMIZED, true);
+    CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_MAXIMIZED));
+
+    ct_win *top = ct_window_new(CT_WIN_DOCK, "top bar",
+                                (ct_rect){ 0, 0, s.w, 24 });
+    ct_win *bottom = ct_window_new(CT_WIN_DOCK, "bottom bar",
+                                   (ct_rect){ 0, s.h - 24, s.w, 24 });
+    ct_window_set_strut(top, s.h / 2);
+    ct_window_set_bottom_strut(bottom, s.h / 2);
+    ct_window_map(top);
+    ct_window_map(bottom);
+    CT_EVENTUALLY(ct_window_client(w).h < SMALL.h);
+    CT_CHECK(ct_window_client(w).h > 0 && ct_window_client(w).w > 0);
+    ct_window_destroy(top);
+    ct_window_destroy(bottom);
+    CT_EVENTUALLY(ct_window_client(w).h > SMALL.h);
+    ct_window_destroy(w);
+}
+
 /* Double-clicking the title bar maximizes (the default binding); a single
    click doesn't. */
 static void title_double_click_maximizes(void)
@@ -975,6 +1000,7 @@ const ct_case ct_cases[] = {
     { "close_is_announced_first", close_is_announced_first },
     { "maximize_fills_workarea", maximize_fills_workarea },
     { "maximize_toggles", maximize_toggles },
+    { "maximize_without_room", maximize_without_room },
     { "fullscreen_covers_screen", fullscreen_covers_screen },
     { "starts_fullscreen", starts_fullscreen },
     { "iconify_hides", iconify_hides },

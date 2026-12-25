@@ -70,6 +70,8 @@ void ct_window_set_app_id(ct_win *w, const char *app_id);
 void ct_window_set_undecorated(ct_win *w);
 /* Reserve this many pixels at the top of the screen (a dock). */
 void ct_window_set_strut(ct_win *w, int top);
+/* The same at the bottom, in place of the top. */
+void ct_window_set_bottom_strut(ct_win *w, int bottom);
 /* Before mapping: ask to show up in this state, or on this desktop
    (CT_CAP_CLIENT_DESKTOP). */
 void ct_window_set_initial_state(ct_win *w, ct_state s);

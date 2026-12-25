@@ -436,6 +436,17 @@ void ct_window_set_strut(ct_win *w, int top)
                     PropModeReplace, (unsigned char *)strut, 4);
 }
 
+void ct_window_set_bottom_strut(ct_win *w, int bottom)
+{
+    long strut[12] = { 0 };
+    strut[3] = bottom;
+    strut[11] = DisplayWidth(dpy, DefaultScreen(dpy)) - 1; /* bottom_end_x */
+    XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT_PARTIAL], XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)strut, 12);
+    XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT], XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)strut, 4);
+}
+
 void ct_window_map(ct_win *w)
 {
     XMapWindow(dpy, w->id);
