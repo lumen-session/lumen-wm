@@ -591,6 +591,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
       contract_protocols,
       c_args: ['-std=gnu99'],
       dependencies: [wayland_client, x11])
+    executable('x11-death',
+      'tests/wayland/x11-death.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11, xkbcommon])
   endif
   executable('outputs',
     'tests/wayland/outputs.c',

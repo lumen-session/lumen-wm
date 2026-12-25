@@ -106,16 +106,13 @@ static bool global_filter(const struct wl_client *client,
 
 /* lifetime */
 
+/*! What wlroots says, in a domain of its own: a client that dies is enough
+  for an error, so they aren't dialogs like Lumen's messages (debug.c). */
 static void log_glib(enum wlr_log_importance level, const char *fmt,
                      va_list args)
 {
-    gchar *s = g_strdup_vprintf(fmt, args);
-
-    if (level == WLR_ERROR)
-        g_message("wlroots: %s", s);
-    else
-        g_debug("wlroots: %s", s);
-    g_free(s);
+    g_logv("wlroots", level == WLR_ERROR ? G_LOG_LEVEL_MESSAGE :
+           G_LOG_LEVEL_DEBUG, fmt, args);
 }
 
 /*! Where the instance running on a Wayland socket keeps its pid. */

@@ -38,6 +38,7 @@ static guint     rr_handler_id = 0;
 static guint     obt_handler_id = 0;
 static guint     ob_handler_id = 0;
 static guint     ob_handler_prompt_id = 0;
+static guint     wlr_handler_id = 0;
 static GList    *prompt_queue = NULL;
 static gboolean  allow_prompts = TRUE;
 
@@ -77,6 +78,10 @@ void ob_debug_startup(void)
     ob_handler_prompt_id =
         g_log_set_handler("Openbox", G_LOG_LEVEL_MASK & ~G_LOG_LEVEL_DEBUG,
                           prompt_handler, NULL);
+    /* what wlroots reports is for the log, never for a dialog */
+    wlr_handler_id =
+        g_log_set_handler("wlroots", G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL |
+                          G_LOG_FLAG_RECURSION, log_handler, NULL);
 
     obt_paths_unref(p);
     g_free(dir);
@@ -88,6 +93,7 @@ void ob_debug_shutdown(void)
     g_log_remove_handler("Obt", obt_handler_id);
     g_log_remove_handler("Openbox", ob_handler_id);
     g_log_remove_handler("Openbox", ob_handler_prompt_id);
+    g_log_remove_handler("wlroots", wlr_handler_id);
 
     if (log_file) {
         fclose(log_file);

@@ -178,14 +178,6 @@ static void game(bool takes)
     where(&px, &py);
     ok(px > W / 2 && px < W / 2 + 20,
        "and has it where it left it when it lets go");
-    /* let Lumen be done with it before it goes: wlroots reports X errors for
-       a window already gone, and Lumen shows them in a dialog that would
-       take the focus from the next one */
-    XWithdrawWindow(x, win, DefaultScreen(x));
-    XSync(x, False);
-    wl_display_roundtrip(dpy);
-    next(FocusOut, &e);
-    wl_display_roundtrip(dpy);
     XDestroyWindow(x, win);
     XSync(x, True);
 }

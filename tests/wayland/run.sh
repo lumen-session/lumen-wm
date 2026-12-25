@@ -24,10 +24,9 @@ export XDG_RUNTIME_DIR=$WORK/run
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$WORK/home"
 unset DISPLAY WAYLAND_DISPLAY
 STATE=$WORK/home/.local/state
+CONFIG=$ROOT/data/rc.xml
 
 status=0
-
-CONFIG=$ROOT/data/rc.xml
 
 # start_wm OUTPUTS [VAR=VALUE...]: Lumen on that many outputs
 start_wm() {
@@ -35,7 +34,7 @@ start_wm() {
     shift
     rm -f "$XDG_RUNTIME_DIR"/wayland-*
     env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
-        XDG_STATE_HOME="$STATE" \
+        XDG_STATE_HOME="$STATE" XDG_CACHE_HOME="$WORK/home/.cache" \
         XDG_DATA_DIRS="$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
         LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \
         WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" \
@@ -112,6 +111,32 @@ start_wm 1 LD_PRELOAD="$BUILD/no-pid.so" \
 run_test teardown kill
 stop_wm
 CONFIG=$ROOT/data/rc.xml
+
+# X11 windows that die: what wlroots says of them is logged, not shown
+if [ -x "$BUILD/x11-death" ]; then
+    CONFIG=$WORK/rc.xml
+    sed 's|^ *<keyboard>|&<keybind key="W-F12"><action name="ShowMenu">\
+        <menu>none-such</menu></action></keybind>|' \
+        "$ROOT/data/rc.xml" >"$CONFIG"
+    start_wm 1
+    if [ -n "$X11" ]; then
+        export DISPLAY="$X11"
+        run_test x11-death
+        for log in "$WORK/wm.log" "$WORK/home/.cache/openbox/openbox.log"; do
+            if grep -q 'xcb error' "$log"; then
+                echo "# $(basename "$log") has wlroots' errors"
+            else
+                echo "# FAILED: $(basename "$log") lacks wlroots' errors"
+                status=1
+                bad=1
+            fi
+        done
+        run_test x11-death dialog
+        unset DISPLAY
+    fi
+    stop_wm
+    CONFIG=$ROOT/data/rc.xml
+fi
 
 # monitors: a layout is set up, and found again by the next Lumen
 saved=$STATE/lumen/outputs
