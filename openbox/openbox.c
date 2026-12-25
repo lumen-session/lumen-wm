@@ -147,7 +147,9 @@ gint main(gint argc, gchar **argv)
     if (!backend_startup(NULL, (ob_replace_wm ? OB_STARTUP_REPLACE : 0) |
                                (xsync ? OB_STARTUP_SYNC : 0) |
                                (remote_control ? OB_STARTUP_REMOTE : 0)))
-        ob_exit_with_error(_("Failed to open the display from the DISPLAY environment variable."));
+        ob_exit_with_error(ob_backend == &ob_backend_x11 ?
+            _("Failed to open the display from the DISPLAY environment variable.") :
+            _("Failed to start as a Wayland compositor."));
 
     if (remote_control) {
         /* Send client message telling the OB process to:

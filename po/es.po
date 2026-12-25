@@ -254,6 +254,10 @@ msgstr "No es posible cambiar al directorio home \"%s\": %s"
 msgid "Failed to open the display from the DISPLAY environment variable."
 msgstr "No se pudo abrir la pantalla desde la variable de entorno DISPLAY"
 
+#: openbox/openbox.c:152
+msgid "Failed to start as a Wayland compositor."
+msgstr "No se pudo iniciar como compositor Wayland."
+
 #: openbox/openbox.c:182
 msgid "Failed to initialize the obrender library."
 msgstr "Falló la inicialización de la librería obrender"

@@ -367,7 +367,13 @@ must_fail() {
         echo "not ok 2 - and its log says why"
         status=1
     fi
-    echo "1..2"
+    if grep -q 'DISPLAY env\|entorno DISPLAY' "$LOG"; then
+        echo "not ok 3 - and does not blame DISPLAY"
+        status=1
+    else
+        echo "ok 3 - and does not blame DISPLAY"
+    fi
+    echo "1..3"
     bad=0
 }
 for what in backend screens session renderer; do
