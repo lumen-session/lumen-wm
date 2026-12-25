@@ -596,7 +596,8 @@ struct _ObBackend {
                               gboolean take_focus);
     /*! Ask it to close; it may refuse or hang. */
     void (*surface_close)(ObSurfaceId s, guint32 time);
-    /*! Disconnect its client. */
+    /*! Disconnect its client. The core hears its surfaces are gone later,
+      never before this returns. */
     void (*surface_kill)(ObSurfaceId s);
     /*! Tell it every state it is in now. */
     void (*surface_set_states)(ObSurfaceId s, ObSurfaceStates states);

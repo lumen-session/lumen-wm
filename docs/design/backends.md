@@ -63,7 +63,7 @@ Rules:
 | `surface_show` | map/unmap, WM_STATE | enable/disable the scene node |
 | `surface_focus` | XSetInputFocus, WM_TAKE_FOCUS | `wlr_seat_keyboard_notify_enter`, activated state |
 | `surface_close` | WM_DELETE_WINDOW | `xdg_toplevel.close` |
-| `surface_kill` | XKillClient | `wl_client_destroy` |
+| `surface_kill` | XKillClient | `wl_client_destroy`, once the core is done |
 | `surface_set_states` | `_NET_WM_STATE` | xdg_toplevel states (maximized, fullscreen, activated, tiled) |
 | `surface_ping` | `_NET_WM_PING` | `xdg_wm_base.ping` |
 | `restack` | XRestackWindows | `wlr_scene_node_place_below`, one node after the other |

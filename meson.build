@@ -608,7 +608,13 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     'tests/wayland/teardown.c',
     contract_protocols,
     c_args: ['-std=gnu99'],
-    dependencies: [wayland_client])
+    dependencies: [wayland_client, xkbcommon])
+  # clients without a pid, preloaded into the Lumen under test
+  shared_module('no-pid',
+    'tests/wayland/no-pid.c',
+    name_prefix: '',
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_server])
   executable('lock',
     'tests/wayland/lock.c',
     contract_protocols,

@@ -128,6 +128,7 @@ struct _WlrSurface {
     /* waiting for the answer to a ping */
     struct wl_event_source *ping_check;
     guint32 ping_serial;
+    guint kill_later;                   /* its client is to be killed */
 };
 
 /* backend-wlr.c */

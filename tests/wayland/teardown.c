@@ -8,9 +8,13 @@
    Lumen destroys what a dead client leaves by object id, lowest first, so the
    ids are chosen too (conn_open()). A client that shut down the side it reads
    from is one that Lumen finds dead as soon as it writes to it, in the middle
-   of whatever it is doing. */
+   of whatever it is doing.
+
+   teardown kill: the core kills a client itself. Lumen runs with no-pid.so,
+   and Alt+Escape bound to Kill and then to more on the same window. */
 
 #define _GNU_SOURCE
+#include <linux/input-event-codes.h>
 #include <poll.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -23,13 +27,16 @@
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
+#include <xkbcommon/xkbcommon.h>
 
 #include "lumen-state-v1-client-protocol.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #define MAX_WINDOWS 3
+#define MOD_ALT 8
 
 /* what a window is made of, in the order it is made */
 enum { SURFACE, XDG, TOPLEVEL, DECORATION, KINDS };
@@ -49,11 +56,13 @@ typedef struct {
 
 typedef struct {
     struct wl_display *dpy;
-    struct { uint32_t compositor, shm, wm, deco, state, layers; } names;
+    struct { uint32_t compositor, shm, seat, wm, deco, state, vkbds, layers; } names;
     struct wl_compositor *compositor;
     struct wl_shm *shm;
+    struct wl_seat *seat;
     struct xdg_wm_base *wm;
     struct zxdg_decoration_manager_v1 *decos;
+    struct zwp_virtual_keyboard_manager_v1 *vkbds;
     struct zwlr_layer_shell_v1 *layers;
     struct lumen_state_v1 *state;
     bool state_done;
@@ -101,10 +110,13 @@ static void global(void *data, struct wl_registry *r, uint32_t name,
 
     if (!strcmp(i, wl_compositor_interface.name)) c->names.compositor = name;
     else if (!strcmp(i, wl_shm_interface.name)) c->names.shm = name;
+    else if (!strcmp(i, wl_seat_interface.name)) c->names.seat = name;
     else if (!strcmp(i, xdg_wm_base_interface.name)) c->names.wm = name;
     else if (!strcmp(i, zxdg_decoration_manager_v1_interface.name))
         c->names.deco = name;
     else if (!strcmp(i, lumen_state_v1_interface.name)) c->names.state = name;
+    else if (!strcmp(i, zwp_virtual_keyboard_manager_v1_interface.name))
+        c->names.vkbds = name;
     else if (!strcmp(i, zwlr_layer_shell_v1_interface.name))
         c->names.layers = name;
 }
@@ -269,12 +281,13 @@ static Conn *conn_open(int n, const int *ids, bool kindwise, bool last)
     r = wl_display_get_registry(c->dpy);
     wl_registry_add_listener(r, &registry_listener, c);
     if (wl_display_roundtrip(c->dpy) < 0 || !c->names.compositor ||
-        !c->names.shm || !c->names.wm || !c->names.deco ||
-        !c->names.state || !c->names.layers)
+        !c->names.shm || !c->names.seat || !c->names.wm || !c->names.deco ||
+        !c->names.state || !c->names.vkbds || !c->names.layers)
         bail("a global is missing");
 #define BIND(name, iface, v) wl_registry_bind(r, c->names.name, &iface, v)
     c->compositor = BIND(compositor, wl_compositor_interface, 4);
     c->shm = BIND(shm, wl_shm_interface, 1);
+    c->seat = BIND(seat, wl_seat_interface, 4);
     for (int late = 0; late < 2; ++late) {
         if (late == last) {
             c->wm = BIND(wm, xdg_wm_base_interface, 2);
@@ -287,6 +300,7 @@ static Conn *conn_open(int n, const int *ids, bool kindwise, bool last)
             }
     }
     c->state = BIND(state, lumen_state_v1_interface, 1);
+    c->vkbds = BIND(vkbds, zwp_virtual_keyboard_manager_v1_interface, 1);
     c->layers = BIND(layers, zwlr_layer_shell_v1_interface, 1);
 #undef BIND
     xdg_wm_base_add_listener(c->wm, &wm_listener, NULL);
@@ -525,7 +539,49 @@ static void test_again(void)
     check();
 }
 
-int main(void)
+/*! The core kills the client of its focused window, and goes on with it. */
+static void test_kill(void)
+{
+    struct xkb_context *ctx = xkb_context_new(0);
+    struct xkb_keymap *map = xkb_keymap_new_from_names(ctx, NULL, 0);
+    char *text = xkb_keymap_get_as_string(map, XKB_KEYMAP_FORMAT_TEXT_V1);
+    struct zwp_virtual_keyboard_v1 *kbd;
+    int fd = memfd_create("keymap", 0);
+    size_t size = strlen(text) + 1;
+
+    if (write(fd, text, size) != (ssize_t)size) exit(2);
+    kbd = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(
+        witness->vkbds, witness->seat);
+    zwp_virtual_keyboard_v1_keymap(kbd, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd,
+                                   size);
+    close(fd);
+    for (int n = 1; n <= MAX_WINDOWS; ++n) {
+        Conn *c;
+        time_t end = time(NULL) + 5;
+
+        snprintf(doing_now, sizeof(doing_now), "killed, %d windows", n);
+        c = conn_open(n, in_order, false, false);
+        refresh(c);
+        if (!(c->win[n - 1].states & LUMEN_STATE_V1_STATE_FOCUSED))
+            bail("the new window has no focus");
+        zwp_virtual_keyboard_v1_modifiers(kbd, MOD_ALT, 0, 0, 0);
+        zwp_virtual_keyboard_v1_key(kbd, 0, KEY_ESC, 1);
+        zwp_virtual_keyboard_v1_key(kbd, 0, KEY_ESC, 0);
+        zwp_virtual_keyboard_v1_modifiers(kbd, 0, 0, 0, 0);
+        refresh(witness);
+        while (time(NULL) < end) {
+            struct pollfd p = { wl_display_get_fd(c->dpy), POLLIN, 0 };
+            if (poll(&p, 1, 100) > 0 && wl_display_dispatch(c->dpy) < 0)
+                break;
+        }
+        if (!wl_display_get_error(c->dpy)) bail("it was not killed");
+        check();
+        conn_close(c);
+    }
+    ok(true, "clients the core kills");
+}
+
+int main(int argc, char **argv)
 {
     static const int counts[] = { 1, 2, MAX_WINDOWS };
 
@@ -537,22 +593,26 @@ int main(void)
                              LUMEN_STATE_V1_ACTION_ADD);
     check();
 
-    for (int i = 0; i < 3; ++i) test_disconnect(PLAIN, counts[i]);
-    ok(true, "disconnecting, whatever goes first");
-    for (int i = 0; i < 3; ++i) test_requests(PLAIN, counts[i], false);
-    ok(true, "destroying in every order");
-    for (int i = 0; i < 3; ++i) test_requests(PLAIN, counts[i], true);
-    ok(true, "the same of a client that is found dead meanwhile");
-    for (Doing d = PLAIN + 1; d < NUM_DOING; ++d) {
-        char what[100];
+    if (argc > 1 && !strcmp(argv[1], "kill"))
+        test_kill();
+    else {
+        for (int i = 0; i < 3; ++i) test_disconnect(PLAIN, counts[i]);
+        ok(true, "disconnecting, whatever goes first");
+        for (int i = 0; i < 3; ++i) test_requests(PLAIN, counts[i], false);
+        ok(true, "destroying in every order");
+        for (int i = 0; i < 3; ++i) test_requests(PLAIN, counts[i], true);
+        ok(true, "the same of a client that is found dead meanwhile");
+        for (Doing d = PLAIN + 1; d < NUM_DOING; ++d) {
+            char what[100];
 
-        test_disconnect(d, 2);
-        test_requests(d, 2, false);
-        test_requests(d, 2, true);
-        snprintf(what, sizeof(what), "the same of windows %s", doings[d]);
-        ok(true, what);
+            test_disconnect(d, 2);
+            test_requests(d, 2, false);
+            test_requests(d, 2, true);
+            snprintf(what, sizeof(what), "the same of windows %s", doings[d]);
+            ok(true, what);
+        }
+        test_again();
     }
-    test_again();
     conn_close(witness);
     printf("1..%d\n", tests);
     return failed;

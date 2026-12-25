@@ -276,6 +276,7 @@ void lw_surface_free(WlrSurface *s)
     if (focus_to == id_of(s)) focus_to = 0;
     mapped = g_list_remove(mapped, s);
     if (s->ping_check) wl_event_source_remove(s->ping_check);
+    if (s->kill_later) g_source_remove(s->kill_later);
     g_hash_table_remove(alive, s);
     s->node.kind = 0;
     g_free(s);
@@ -915,12 +916,24 @@ void lw_surface_close(ObSurfaceId id, guint32 time)
         lw_xw_close(s);
 }
 
+static gboolean kill_now(gpointer data)
+{
+    WlrSurface *s = data;
+
+    s->kill_later = 0;
+    wl_client_destroy(wl_resource_get_client(s->toplevel->resource));
+    return G_SOURCE_REMOVE;
+}
+
 void lw_surface_kill(ObSurfaceId id)
 {
     WlrSurface *s = surface(id);
 
-    if (s && s->toplevel)
-        wl_client_destroy(wl_resource_get_client(s->toplevel->resource));
+    /* its windows go with it at once, and the core isn't done with them (on
+       X11 it hears later) */
+    if (s && s->toplevel) {
+        if (!s->kill_later) s->kill_later = g_idle_add(kill_now, s);
+    }
     else if (s && s->xw)
         lw_xw_kill(s);
 }

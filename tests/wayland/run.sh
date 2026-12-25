@@ -27,6 +27,8 @@ STATE=$WORK/home/.local/state
 
 status=0
 
+CONFIG=$ROOT/data/rc.xml
+
 # start_wm OUTPUTS [VAR=VALUE...]: Lumen on that many outputs
 start_wm() {
     outputs=$1
@@ -39,7 +41,7 @@ start_wm() {
         WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" \
         WLR_HEADLESS_OUTPUTS="$outputs" XWAYLAND_NO_GLAMOR=1 "$@" \
         "$PREFIX/bin/lumen-wm" --sm-disable \
-        --config-file "$ROOT/data/rc.xml" >"$WORK/wm.log" 2>&1 &
+        --config-file "$CONFIG" >"$WORK/wm.log" 2>&1 &
     wm=$!
     export LUMEN_PID=$wm
     i=0
@@ -102,6 +104,14 @@ stop_wm
 start_wm 1
 run_test teardown
 stop_wm
+CONFIG=$WORK/kill.xml
+sed 's|<keybind key="A-Escape">|&<action name="Kill"/>|' \
+    "$ROOT/data/rc.xml" >"$CONFIG"
+start_wm 1 LD_PRELOAD="$BUILD/no-pid.so" \
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+run_test teardown kill
+stop_wm
+CONFIG=$ROOT/data/rc.xml
 
 # monitors: a layout is set up, and found again by the next Lumen
 saved=$STATE/lumen/outputs
