@@ -189,7 +189,8 @@ void ob_debug_type(ObDebugType type, const gchar *a, ...)
 
 void ob_debug_show_prompts(void)
 {
-    if (prompt_queue) {
+    /* showing one can deliver events, whose end comes back here */
+    if (prompt_queue && allow_prompts) {
         allow_prompts = FALSE; /* avoid recursive prompts */
         while (prompt_queue) {
             prompt_show_message(prompt_queue->data, "Openbox", _("Close"));
