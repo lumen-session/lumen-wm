@@ -183,18 +183,18 @@ void lw_canvas_free(ObCanvasId id)
 {
     WlrCanvas *c;
 
-    if (!id || !alive || !g_hash_table_remove(alive, (gpointer)id)) return;
+    if (!lw_canvas_alive(id)) return;
     c = canvas(id);
+    /* first, while the core can still ask about it */
+    if (c->dialog) lw_surface_free_dialog(c->dialog);
+    c->dialog = NULL;
+    g_hash_table_remove(alive, c);
 
     while (c->children)
         lw_canvas_free((ObCanvasId)c->children->data);
     if (c->parent)
         c->parent->children = g_slist_remove(c->parent->children, c);
     lw_input_forget(id);
-    if (c->dialog) {
-        lw_surface_free_dialog(c->dialog);
-        c->dialog = NULL;
-    }
     /* a client still inside a decoration being freed is moved out first by
        surface_unframe(); destroying the tree destroys what is left */
     wlr_scene_node_destroy(&c->tree->node);

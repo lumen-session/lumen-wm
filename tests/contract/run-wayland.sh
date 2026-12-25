@@ -28,6 +28,8 @@ WM=$PREFIX/bin/lumen-wm
 export XDG_RUNTIME_DIR=$WORK/run
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 unset DISPLAY WAYLAND_DISPLAY
+# not the one of the machine
+export XKB_DEFAULT_LAYOUT=us
 
 mkdir -p "$WORK/home"
 # themes the configurations pick (configs/*.sed)

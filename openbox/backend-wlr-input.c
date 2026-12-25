@@ -372,7 +372,8 @@ static void keyboard_key(struct wl_listener *l, void *data)
                                                 ev->keycode + 8);
         }
         lw_pointer_position(&e.root_x, &e.root_y);
-        e.over = (guintptr)(focus ? focus : NULL);
+        /* a dialog is known by its canvas */
+        e.over = focus ? lw_surface_id(focus) : 0;
         deliver(&e);
         return;
     }

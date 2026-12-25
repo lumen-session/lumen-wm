@@ -25,6 +25,9 @@ mkdir -m 700 "$XDG_RUNTIME_DIR" "$WORK/home"
 unset DISPLAY WAYLAND_DISPLAY
 STATE=$WORK/home/.local/state
 CONFIG=$ROOT/data/rc.xml
+LOG=$WORK/home/.cache/openbox/openbox.log
+# not the one of the machine
+export XKB_DEFAULT_LAYOUT=us
 
 status=0
 
@@ -66,8 +69,25 @@ run_test() {
     [ $s -eq 0 ] || bad=1
 }
 
+# check WHAT COMMAND...: whether the command succeeds, or fails for "! COMMAND"
+check() {
+    what=$1
+    shift
+    not=no
+    [ "$1" = ! ] && not=yes && shift
+    if "$@" >/dev/null 2>&1; then failed=no; else failed=yes; fi
+    if [ $failed = $not ]; then
+        echo "# ok: $what"
+    else
+        echo "# FAILED: $what"
+        status=1
+        bad=1
+    fi
+}
+
 stop_wm() {
-    kill $wm
+    # it may have been told already
+    kill $wm 2>/dev/null
     wait $wm
     s=$?
     wm=
@@ -112,6 +132,11 @@ run_test teardown kill
 stop_wm
 CONFIG=$ROOT/data/rc.xml
 
+# what it has to live through; its log, and what does not touch it
+start_wm 1
+run_test survive hung
+stop_wm
+
 # X11 windows that die: what wlroots says of them is logged, not shown
 if [ -x "$BUILD/x11-death" ]; then
     CONFIG=$WORK/rc.xml
@@ -122,7 +147,7 @@ if [ -x "$BUILD/x11-death" ]; then
     if [ -n "$X11" ]; then
         export DISPLAY="$X11"
         run_test x11-death
-        for log in "$WORK/wm.log" "$WORK/home/.cache/openbox/openbox.log"; do
+        for log in "$WORK/wm.log" "$LOG"; do
             if grep -q 'xcb error' "$log"; then
                 echo "# $(basename "$log") has wlroots' errors"
             else
@@ -244,7 +269,7 @@ must_fail() {
         sed 's/^/#   /' "$WORK/wm.log"
         status=1
     fi
-    if grep -q "$2" "$WORK/home/.cache/openbox/openbox.log"; then
+    if grep -q "$2" "$LOG"; then
         echo "ok 2 - and its log says why"
     else
         echo "not ok 2 - and its log says why"
