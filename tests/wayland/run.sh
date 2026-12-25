@@ -10,6 +10,7 @@ set -u
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 SECURITY=${BUILD:-$ROOT/build}/security-context
+POPUPS=${BUILD:-$ROOT/build}/popups
 if [ ! -x "$SECURITY" ]; then
     echo "1..0 # SKIP built without the Wayland backend"
     exit 0
@@ -40,8 +41,23 @@ done
 WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')
 export WAYLAND_DISPLAY
 
-"$SECURITY"
-status=$?
+status=0
+for t in "$SECURITY" "$POPUPS"; do
+    echo "# $(basename "$t")"
+    timeout 30 "$t"
+    s=$?
+    [ $s -gt $status ] && status=$s
+done
+kill $wm
+wait $wm
+s=$?
+wm=
+if [ $s -eq 0 ]; then
+    echo "# Lumen exits cleanly"
+else
+    echo "# FAILED: Lumen exited with status $s"
+    status=1
+fi
 if [ $status -ne 0 ]; then
     echo "# window manager log:"
     sed 's/^/#   /' "$WORK/wm.log"

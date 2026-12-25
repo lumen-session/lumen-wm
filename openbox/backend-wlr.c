@@ -130,14 +130,19 @@ static void output_new(struct wl_listener *l, void *data)
     struct wlr_output *output = data;
     struct wlr_output_mode *mode;
     struct wlr_output_layout_output *lo;
+    struct wlr_output_state state;
+    gboolean on;
     WlrOutput *o;
 
     wlr_output_init_render(output, allocator, renderer);
 
-    wlr_output_enable(output, TRUE);
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, TRUE);
     if ((mode = wlr_output_preferred_mode(output)))
-        wlr_output_set_mode(output, mode);
-    if (!wlr_output_commit(output)) {
+        wlr_output_state_set_mode(&state, mode);
+    on = wlr_output_commit_state(output, &state);
+    wlr_output_state_finish(&state);
+    if (!on) {
         g_message("Output %s could not be turned on", output->name);
         return;
     }
@@ -272,7 +277,8 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
                  log_glib);
 
     lw_display = wl_display_create();
-    backend = wlr_backend_autocreate(lw_display, NULL);
+    backend = wlr_backend_autocreate(wl_display_get_event_loop(lw_display),
+                                     NULL);
     if (!backend) {
         g_message("wlroots could not open a backend");
         return FALSE;
@@ -289,7 +295,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     wlr_subcompositor_create(lw_display);
     wlr_data_device_manager_create(lw_display);
 
-    lw_layout = wlr_output_layout_create();
+    lw_layout = wlr_output_layout_create(lw_display);
     wlr_xdg_output_manager_v1_create(lw_display, lw_layout);
     wlr_screencopy_manager_v1_create(lw_display);
     security_contexts = wlr_security_context_manager_v1_create(lw_display);
@@ -343,9 +349,10 @@ static void lw_shutdown(void)
         running_pid_file = NULL;
     }
     wl_display_destroy_clients(lw_display);
+    /* X11 windows go here, while what they are taken out of is still there */
+    lw_xwayland_shutdown();
     lw_input_shutdown();
     lw_state_shutdown();
-    lw_xwayland_shutdown();
     lw_toplevels_shutdown();
     lw_layers_shutdown();
     lw_surfaces_shutdown();
@@ -353,7 +360,7 @@ static void lw_shutdown(void)
     wlr_backend_destroy(backend);
     wl_display_destroy(lw_display);
     wlr_scene_node_destroy(&lw_scene->tree.node);
-    wlr_output_layout_destroy(lw_layout);
+    lw_layout = NULL;           /* it went with the display */
     lw_display = NULL;
     g_free(output_areas);
     output_areas = NULL;

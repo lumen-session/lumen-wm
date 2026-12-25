@@ -31,7 +31,7 @@
 #include <wlr/util/edges.h>
 
 static struct wlr_xdg_shell *xdg_shell;
-static struct wl_listener new_xdg_surface;
+static struct wl_listener new_xdg_toplevel, new_xdg_popup;
 static struct wlr_xdg_decoration_manager_v1 *decorations;
 static struct wl_listener new_decoration;
 static void decoration_new(struct wl_listener *l, void *data);
@@ -297,6 +297,9 @@ static void surface_destroy(struct wl_listener *l, void *data)
     wl_list_remove(&s->set_title.link);
     wl_list_remove(&s->set_app_id.link);
     wl_list_remove(&s->set_parent.link);
+    /* the xdg surface, and its tree with it, may outlive the toplevel */
+    s->toplevel->base->data = NULL;
+    if (s->tree) wlr_scene_node_destroy(&s->tree->node);
     lw_surface_free(s);
 }
 
@@ -460,7 +463,7 @@ static void new_toplevel(struct wlr_xdg_toplevel *t)
     s->commit.notify = surface_commit;
     wl_signal_add(&ws->events.commit, &s->commit);
     s->destroy.notify = surface_destroy;
-    wl_signal_add(&t->base->events.destroy, &s->destroy);
+    wl_signal_add(&t->events.destroy, &s->destroy);
     s->request_move.notify = request_move;
     wl_signal_add(&t->events.request_move, &s->request_move);
     s->request_resize.notify = request_resize;
@@ -479,44 +482,99 @@ static void new_toplevel(struct wlr_xdg_toplevel *t)
     wl_signal_add(&t->events.set_parent, &s->set_parent);
 }
 
-static void new_popup(struct wlr_xdg_popup *p)
+/* popups */
+
+typedef struct {
+    struct wlr_xdg_popup *popup;
+    struct wlr_box box;         /* where it may go, from its parent */
+    struct wl_listener commit, destroy, tree_destroy;
+} Popup;
+
+static void popup_commit(struct wl_listener *l, void *data)
 {
-    struct wlr_xdg_surface *parent =
-        wlr_xdg_surface_try_from_wlr_surface(p->parent);
+    Popup *p = wl_container_of(l, p, commit);
+
+    /* the first configure, before it shows; none can go out sooner */
+    if (!p->popup->base->initial_commit) return;
+    if (!wlr_box_empty(&p->box))
+        wlr_xdg_popup_unconstrain_from_box(p->popup, &p->box);
+    wlr_xdg_surface_schedule_configure(p->popup->base);
+}
+
+/* the tree goes with its parent's, which may be before the popup */
+static void popup_tree_destroyed(struct wl_listener *l, void *data)
+{
+    Popup *p = wl_container_of(l, p, tree_destroy);
+
+    wl_list_remove(&p->tree_destroy.link);
+    wl_list_init(&p->tree_destroy.link);
+    p->popup->base->data = NULL;
+}
+
+static void popup_destroy(struct wl_listener *l, void *data)
+{
+    Popup *p = wl_container_of(l, p, destroy);
+
+    p->popup->base->data = NULL;
+    wl_list_remove(&p->tree_destroy.link);
+    wl_list_remove(&p->commit.link);
+    wl_list_remove(&p->destroy.link);
+    g_free(p);
+}
+
+void lw_popup_new(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent,
+                  const struct wlr_box *box)
+{
+    struct wlr_scene_tree *tree =
+        wlr_scene_xdg_surface_create(parent, popup->base);
+    Popup *p;
+
+    if (!tree) return;
+    p = g_new0(Popup, 1);
+    popup->base->data = tree;
+    p->popup = popup;
+    p->tree_destroy.notify = popup_tree_destroyed;
+    wl_signal_add(&tree->node.events.destroy, &p->tree_destroy);
+    if (box) p->box = *box;
+    p->commit.notify = popup_commit;
+    wl_signal_add(&popup->base->surface->events.commit, &p->commit);
+    p->destroy.notify = popup_destroy;
+    wl_signal_add(&popup->events.destroy, &p->destroy);
+}
+
+static void xdg_new_popup(struct wl_listener *l, void *data)
+{
+    struct wlr_xdg_popup *p = data;
+    struct wlr_xdg_surface *parent;
     struct wlr_scene_tree *parent_tree;
     WlrSurface *owner;
+    struct wlr_box box;
 
-    if (!parent) return;
+    /* none yet: a layer surface takes it later (layer_new_popup) */
+    if (!p->parent ||
+        !(parent = wlr_xdg_surface_try_from_wlr_surface(p->parent)) ||
+        !parent->data)
+        return;
     parent_tree = parent->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL ?
         ((WlrSurface*)parent->data)->tree : parent->data;
     if (!parent_tree) return;
-    p->base->data = wlr_scene_xdg_surface_create(parent_tree, p->base);
 
     /* keep it on its output */
+    memset(&box, 0, sizeof(box));
     if ((owner = lw_surface_of(p->parent)) && owner->tree) {
-        gint lx, ly, w, h;
-        struct wlr_box box;
         int px, py;
 
         wlr_scene_node_coords(&parent_tree->node, &px, &py);
-        lw_pointer_position(&lx, &ly);
-        ob_backend->layout_size(&w, &h);
+        ob_backend->layout_size(&box.width, &box.height);
         box.x = -px;
         box.y = -py;
-        box.width = w;
-        box.height = h;
-        wlr_xdg_popup_unconstrain_from_box(p, &box);
     }
+    lw_popup_new(p, parent_tree, &box);
 }
 
-static void xdg_new_surface(struct wl_listener *l, void *data)
+static void xdg_new_toplevel(struct wl_listener *l, void *data)
 {
-    struct wlr_xdg_surface *x = data;
-
-    if (x->role == WLR_XDG_SURFACE_ROLE_TOPLEVEL)
-        new_toplevel(x->toplevel);
-    else if (x->role == WLR_XDG_SURFACE_ROLE_POPUP)
-        new_popup(x->popup);
+    new_toplevel(data);
 }
 
 /* xdg-activation: a client brings one of its windows forward, as an
@@ -536,8 +594,10 @@ void lw_surfaces_startup(void)
 {
     alive = g_hash_table_new(g_direct_hash, g_direct_equal);
     xdg_shell = wlr_xdg_shell_create(lw_display, 6);
-    new_xdg_surface.notify = xdg_new_surface;
-    wl_signal_add(&xdg_shell->events.new_surface, &new_xdg_surface);
+    new_xdg_toplevel.notify = xdg_new_toplevel;
+    wl_signal_add(&xdg_shell->events.new_toplevel, &new_xdg_toplevel);
+    new_xdg_popup.notify = xdg_new_popup;
+    wl_signal_add(&xdg_shell->events.new_popup, &new_xdg_popup);
     decorations = wlr_xdg_decoration_manager_v1_create(lw_display);
     new_decoration.notify = decoration_new;
     wl_signal_add(&decorations->events.new_toplevel_decoration,
@@ -549,7 +609,8 @@ void lw_surfaces_startup(void)
 
 void lw_surfaces_shutdown(void)
 {
-    wl_list_remove(&new_xdg_surface.link);
+    wl_list_remove(&new_xdg_toplevel.link);
+    wl_list_remove(&new_xdg_popup.link);
     wl_list_remove(&new_decoration.link);
     wl_list_remove(&request_activate.link);
     if (focus_report) wl_event_source_remove(focus_report);

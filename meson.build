@@ -70,7 +70,7 @@ use_audio = pulse[0].found() and pulse[1].found()
 sm = dependency('sm', required: get_option('session'))
 ice = dependency('ice', required: get_option('session'))
 # the Wayland backend
-wlroots = dependency('wlroots', version: ['>= 0.17', '< 0.18'],
+wlroots = dependency('wlroots-0.18', version: ['>= 0.18', '< 0.19'],
                      required: get_option('wayland'))
 use_wayland = wlroots.found()
 if use_wayland
@@ -561,6 +561,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
   executable('security-context',
     'tests/wayland/security-context.c',
     security_protocol,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('popups',
+    'tests/wayland/popups.c',
+    contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
   # on a headless wlroots output, with an installed Lumen

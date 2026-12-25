@@ -94,7 +94,7 @@ keeps that behaviour for now).
   xdg-decoration draws its own and gets no frame. xdg-activation brings a window forward.
 - [x] Shelf, menus and popups as scene nodes; layer-shell for external panels, backgrounds and launchers, whose
   exclusive zones count as struts.
-- [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.17, so pagers wait for
+- [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.18, so pagers wait for
   the move to a newer wlroots.
 - [x] XWayland for X11 applications, started when the first one connects.
 - [x] `--reconfigure`, `--restart` (a reconfigure, since the compositor holds the clients) and `--exit`.

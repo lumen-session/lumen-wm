@@ -187,7 +187,7 @@ Every step is its own small PR, and the contract tests stay green on X11 through
    `tools/shelf-themes.sh` checks that they still read.
 5. **backend-wlroots** (`openbox/backend-wlr*.c`): a compositor on wlroots' scene graph with xdg-shell,
    xdg-decoration, xdg-activation, layer-shell, foreign-toplevel and XWayland (ext-workspace waits for a wlroots
-   newer than 0.17, which has no server side for it). The contract tests have a Wayland driver that runs on
+   newer than 0.18, which has no server side for it). The contract tests have a Wayland driver that runs on
    wlroots' headless backend and reads back through `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered
    only with `LUMEN_TEST_PROTOCOL` set), and both drivers run in CI.
 
@@ -210,4 +210,5 @@ which carries the most behaviour, for after the smaller seams have shaped the in
   otherwise X11 when `DISPLAY` is set and `WAYLAND_DISPLAY` isn't. That needs wlroots installed with it, so
   `-Dwayland=disabled` builds an X11-only binary for those who don't want it.
 - **wlroots version:** the API changes between releases. The backend targets one version, pinned in the build:
-  0.17, the one Ubuntu 24.04 (CI) ships; moving to a newer one (and ext-workspace with it) is a step of its own.
+  0.18, the one Debian 13 ships (Ubuntu 24.04 has 0.17, so a CI on it needs 0.18 from elsewhere); moving to a
+  newer one (and ext-workspace with it) is a step of its own.

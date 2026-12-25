@@ -180,6 +180,11 @@ void lw_surfaces_startup(void);
 void lw_surfaces_shutdown(void);
 /*! The surface a wlr_surface belongs to, or NULL. */
 WlrSurface *lw_surface_of(struct wlr_surface *s);
+/*! Shows a popup in its parent's tree and configures it when it is ready,
+  kept inside BOX (from its parent; NULL: anywhere). */
+struct wlr_xdg_popup;
+void lw_popup_new(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent,
+                  const struct wlr_box *box);
 /* what backend-wlr-xwayland.c shares with the xdg toplevels */
 WlrSurface *lw_surface_new(void);
 void lw_surface_free(WlrSurface *s);

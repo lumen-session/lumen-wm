@@ -238,14 +238,13 @@ static void layer_new_popup(struct wl_listener *l, void *data)
     struct wlr_box box;
     gint x, y;
 
-    p->base->data = wlr_scene_xdg_surface_create(ls->popups, p->base);
     place_popups(ls);
     /* keep it on the output */
     wlr_scene_node_coords(&ls->scene->tree->node, &x, &y);
     wlr_output_layout_get_box(lw_layout, ls->wlr->output, &box);
     box.x -= x;
     box.y -= y;
-    wlr_xdg_popup_unconstrain_from_box(p, &box);
+    lw_popup_new(p, ls->popups, &box);
 }
 
 static void layer_destroy(struct wl_listener *l, void *data)

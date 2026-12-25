@@ -778,7 +778,7 @@ static void core_button(guint button, gboolean press, guint32 time,
 static void cursor_button(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_button_event *ev = data;
-    gboolean press = ev->state == WLR_BUTTON_PRESSED;
+    gboolean press = ev->state == WL_POINTER_BUTTON_STATE_PRESSED;
     guint button = x_button(ev->button);
     Hit hit;
 
@@ -895,7 +895,7 @@ static void cursor_axis(struct wl_listener *l, void *data)
         guintptr over;
 
         if (ev->delta == 0) return;
-        if (ev->orientation == WLR_AXIS_ORIENTATION_VERTICAL)
+        if (ev->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL)
             b = ev->delta < 0 ? 4 : 5;
         else
             b = ev->delta < 0 ? 6 : 7;
@@ -910,7 +910,8 @@ static void cursor_axis(struct wl_listener *l, void *data)
         return;
     }
     wlr_seat_pointer_notify_axis(lw_seat, ev->time_msec, ev->orientation,
-                                 ev->delta, ev->delta_discrete, ev->source);
+                                 ev->delta, ev->delta_discrete, ev->source,
+                                 ev->relative_direction);
 }
 
 static void cursor_frame(struct wl_listener *l, void *data)
