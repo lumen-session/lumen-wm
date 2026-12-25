@@ -797,7 +797,7 @@ void lw_pointer_refresh(guint32 time)
 gboolean lw_input_taken(void)
 {
     /* a held press may still be the client's */
-    return kbd_grabbed || ptr_grabbed || (implicit && !held);
+    return lw_locked() || kbd_grabbed || ptr_grabbed || (implicit && !held);
 }
 
 void lw_cursor_at(gdouble *x, gdouble *y)
@@ -1243,6 +1243,7 @@ void lw_input_unlock(void)
     moved_mode = OB_CROSSING_UNGRAB;
     pointer_moved(0);
     moved_mode = OB_CROSSING_NORMAL;
+    lw_constraints_check();
 }
 
 static void seat_request_cursor(struct wl_listener *l, void *data)

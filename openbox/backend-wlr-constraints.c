@@ -19,10 +19,10 @@
    lock the pointer or confine it to a region of a surface.
 
    A constraint holds only while its client has both the pointer and the
-   keyboard, and the core has neither: a key binding, a menu or a drag takes
-   the pointer out of it, and it comes back after. lw_constraints_check()
-   compares what holds with what should; whatever changes one of those calls
-   it. */
+   keyboard, and the core has neither: a key binding, a menu, a drag or the
+   screen lock takes the pointer out of it, and it comes back after.
+   lw_constraints_check() compares what holds with what should; whatever
+   changes one of those calls it. */
 
 #include "backend-wlr-int.h"
 

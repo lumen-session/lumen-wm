@@ -325,6 +325,9 @@ static void layout_changed(gint pointer_x, gint pointer_y)
         n_areas = n_was;
     }
 
+    /* wlroots took it into the layout at each step of the way, also while a
+       client holds it */
+    lw_cursor_place(pointer_x, pointer_y);
     reserved = lw_layers_outputs_changed();
     if (telling && (changed || reserved)) {
         lw_begin(0);
@@ -333,8 +336,6 @@ static void layout_changed(gint pointer_x, gint pointer_y)
         lw_end();
     }
     lw_toplevels_place();
-    /* wlroots took it into the layout at each step of the way */
-    lw_pointer_warp(pointer_x, pointer_y, TRUE);
     lw_pointer_refresh(0);
     wlr_output_manager_v1_set_configuration(manager, config);
 }

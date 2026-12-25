@@ -150,7 +150,9 @@ static void surface_place(LockSurface *s)
     struct wlr_box box;
 
     wlr_output_layout_get_box(lw_layout, s->wlr->output, &box);
-    /* its output is off: it stays as it was until it is on again */
+    /* its output is off: it keeps its size until it is on again, out of the
+       way of the one that may be there now */
+    wlr_scene_node_set_enabled(&s->tree->node, !wlr_box_empty(&box));
     if (wlr_box_empty(&box)) return;
     wlr_scene_node_set_position(&s->tree->node, box.x, box.y);
     if (box.width == s->width && box.height == s->height) return;

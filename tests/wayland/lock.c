@@ -4,10 +4,12 @@
    session shows on any output and no input reaches it, whatever the outputs,
    the session's clients and the lock's own client do. Prints TAP.
 
-   Several clients take part, each on a connection of its own: the session's,
-   a tool that types, clicks and watches every frame of every output, and
-   the lockers. Everything the session draws is neither black nor BLUE, so
-   any other colour in a frame of the locked screen is a leak. */
+   Several clients take part, each on a connection of its own: the
+   session's, a tool that types, clicks and watches every frame of every
+   output, and the lockers. At the end, what a lock does to a captured
+   pointer, and what monitors that come and go do to both. Everything the
+   session draws is neither black nor BLUE, so any other colour in a frame
+   of the locked screen is a leak. */
 
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
@@ -25,6 +27,8 @@
 
 #include "ext-session-lock-v1-client-protocol.h"
 #include "lumen-state-v1-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 #include "virtual-keyboard-unstable-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "wlr-output-management-unstable-v1-client-protocol.h"
@@ -60,11 +64,14 @@ typedef struct {
     struct zwp_virtual_keyboard_manager_v1 *vkbds;
     struct zwlr_virtual_pointer_manager_v1 *vptrs;
     struct lumen_state_v1 *state;
+    struct zwp_relative_pointer_manager_v1 *relative;
+    struct zwp_pointer_constraints_v1 *constraints;
+    /* the ones that are on; HEADLESS-1 is the first */
     struct { struct wl_output *wl; uint32_t name; } outputs[MAX_OUTPUTS];
 
     /* what its keyboard and pointer heard */
     struct wl_surface *focus, *under;
-    int presses, releases, buttons, unbuttons, motions, scrolls;
+    int presses, releases, buttons, unbuttons, motions, scrolls, relatives;
     uint32_t last_key, serial, enter_serial;
     int entered_keys;           /* held keys the last enter told of */
     bool no_keymap;             /* told of a keyboard without a keymap */
@@ -246,6 +253,16 @@ static const struct wl_pointer_listener ptr_listener = {
     .button = ptr_button, .axis = ptr_axis
 };
 
+static void rel_motion(void *d, struct zwp_relative_pointer_v1 *r,
+                       uint32_t hi, uint32_t lo, wl_fixed_t dx, wl_fixed_t dy,
+                       wl_fixed_t rdx, wl_fixed_t rdy)
+{
+    ++((Conn*)d)->relatives;
+}
+static const struct zwp_relative_pointer_v1_listener rel_listener = {
+    rel_motion
+};
+
 /* what Lumen says of its windows */
 
 static void st_screen(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
@@ -294,6 +311,29 @@ static void ping(void *d, struct xdg_wm_base *b, uint32_t serial)
 }
 static const struct xdg_wm_base_listener wm_listener = { ping };
 
+typedef struct { Conn *c; uint32_t name; } NewOutput;
+
+static void out_name(void *d, struct wl_output *o, const char *s)
+{
+    NewOutput *new = d;
+    int n;
+
+    if (sscanf(s, "HEADLESS-%d", &n) != 1 || n > MAX_OUTPUTS) exit(2);
+    new->c->outputs[n - 1].wl = o;
+    new->c->outputs[n - 1].name = new->name;
+}
+static void out_geometry(void *d, struct wl_output *o, int32_t x, int32_t y,
+                         int32_t w, int32_t h, int32_t subpixel,
+                         const char *make, const char *model, int32_t t) {}
+static void out_mode(void *d, struct wl_output *o, uint32_t flags, int32_t w,
+                     int32_t h, int32_t refresh) {}
+static void out_done(void *d, struct wl_output *o) {}
+static void out_scale(void *d, struct wl_output *o, int32_t s) {}
+static void out_text(void *d, struct wl_output *o, const char *s) {}
+static const struct wl_output_listener out_listener = {
+    out_geometry, out_mode, out_done, out_scale, out_name, out_text
+};
+
 static void global(void *d, struct wl_registry *r, uint32_t name,
                    const char *i, uint32_t version)
 {
@@ -310,18 +350,20 @@ static void global(void *d, struct wl_registry *r, uint32_t name,
     BIND(locks, ext_session_lock_manager_v1_interface, 1);
     BIND(screencopy, zwlr_screencopy_manager_v1_interface, 2);
     BIND(monitors, zwlr_output_manager_v1_interface, 1);
+    BIND(relative, zwp_relative_pointer_manager_v1_interface, 1);
+    BIND(constraints, zwp_pointer_constraints_v1_interface, 1);
     BIND(vkbds, zwp_virtual_keyboard_manager_v1_interface, 1);
     BIND(vptrs, zwlr_virtual_pointer_manager_v1_interface, 1);
     BIND(state, lumen_state_v1_interface, 1);
 #undef BIND
-    if (!strcmp(i, wl_output_interface.name))
-        for (int o = 0; o < MAX_OUTPUTS; ++o)
-            if (!c->outputs[o].wl) {
-                c->outputs[o].wl =
-                    wl_registry_bind(r, name, &wl_output_interface, 1);
-                c->outputs[o].name = name;
-                break;
-            }
+    if (!strcmp(i, wl_output_interface.name)) {
+        NewOutput *new = malloc(sizeof(*new));
+
+        *new = (NewOutput){ c, name };
+        wl_output_add_listener(
+            wl_registry_bind(r, name, &wl_output_interface, 4),
+            &out_listener, new);
+    }
 }
 static void global_remove(void *d, struct wl_registry *r, uint32_t name)
 {
@@ -337,6 +379,8 @@ static const struct wl_registry_listener registry_listener = {
     global, global_remove
 };
 
+static const struct zwlr_output_manager_v1_listener monitors_listener;
+
 static Conn *conn_new(void)
 {
     Conn *c = calloc(1, sizeof(*c));
@@ -348,9 +392,16 @@ static Conn *conn_new(void)
     wl_registry_add_listener(wl_display_get_registry(c->dpy),
                              &registry_listener, c);
     wl_display_roundtrip(c->dpy);
+    /* the first is the tool */
+    if (!tool && c->monitors)
+        zwlr_output_manager_v1_add_listener(c->monitors, &monitors_listener,
+                                            NULL);
+    /* the outputs' names */
+    wl_display_roundtrip(c->dpy);
     if (!c->compositor || !c->shm || !c->seat || !c->wm || !c->layer_shell ||
-        !c->locks || !c->screencopy || !c->monitors || !c->vkbds || !c->vptrs || !c->state ||
-        !c->activation)
+        !c->locks || !c->screencopy || !c->monitors || !c->vkbds ||
+        !c->vptrs || !c->state ||
+        !c->activation || !c->relative || !c->constraints)
     {
         printf("Bail out! a global is missing%s\n",
                c->locks ? "" : ": ext_session_lock_manager_v1");
@@ -373,6 +424,10 @@ static void conn_listen(Conn *c)
     wl_keyboard_add_listener(c->keyboard, &kb_listener, c);
     c->pointer = wl_seat_get_pointer(c->seat);
     wl_pointer_add_listener(c->pointer, &ptr_listener, c);
+    zwp_relative_pointer_v1_add_listener(
+        zwp_relative_pointer_manager_v1_get_relative_pointer(c->relative,
+                                                             c->pointer),
+        &rel_listener, c);
     wl_display_roundtrip(c->dpy);
 }
 
@@ -503,6 +558,9 @@ static const struct zwlr_screencopy_frame_v1_listener frame_listener = {
 static void watch_next(Watch *w)
 {
     if (w->frame) zwlr_screencopy_frame_v1_destroy(w->frame);
+    w->frame = NULL;
+    /* it went off */
+    if (!tool->outputs[w->output].wl) return;
     w->frame = zwlr_screencopy_manager_v1_capture_output(tool->screencopy, 0,
         tool->outputs[w->output].wl);
     zwlr_screencopy_frame_v1_add_listener(w->frame, &frame_listener, w);
@@ -634,8 +692,10 @@ static void set_monitor(int n, int w, int h, int transform)
     }
     answer = 0;
     zwlr_output_configuration_v1_apply(c);
-    if (!WAIT(answer) || answer < 0)
-        printf("# monitor %d could not be set\n", n);
+    if (!WAIT(answer) || answer < 0 || !monitors[n - 1].head) {
+        printf("Bail out! monitor %d could not be set\n", n);
+        exit(2);
+    }
     zwlr_output_configuration_v1_destroy(c);
     settle();
 }
@@ -684,6 +744,16 @@ static void move_to(int x, int y)
     pointer_y = y;
     zwlr_virtual_pointer_v1_motion_absolute(vptr, now_ms(), x, y, layout_w,
                                             layout_h);
+    zwlr_virtual_pointer_v1_frame(vptr);
+    settle();
+}
+
+static void move_by(int dx, int dy)
+{
+    pointer_x += dx;
+    pointer_y += dy;
+    zwlr_virtual_pointer_v1_motion(vptr, now_ms(), wl_fixed_from_int(dx),
+                                   wl_fixed_from_int(dy));
     zwlr_virtual_pointer_v1_frame(vptr);
     settle();
 }
@@ -903,6 +973,213 @@ static void lock_end(Lock *l)
         if (l->win[i].surface) win_free(&l->win[i]);
 }
 
+/* capturing the pointer, as games do */
+
+typedef struct {
+    struct zwp_locked_pointer_v1 *lock;
+    struct zwp_confined_pointer_v1 *confine;
+    int on, off;                /* how often it began and ended */
+} Hold;
+
+static void hold_on(void *d, struct zwp_locked_pointer_v1 *l)
+{
+    ++((Hold*)d)->on;
+}
+static void hold_off(void *d, struct zwp_locked_pointer_v1 *l)
+{
+    ++((Hold*)d)->off;
+}
+static const struct zwp_locked_pointer_v1_listener hold_listener = {
+    hold_on, hold_off
+};
+static void confine_on(void *d, struct zwp_confined_pointer_v1 *c)
+{
+    ++((Hold*)d)->on;
+}
+static void confine_off(void *d, struct zwp_confined_pointer_v1 *c)
+{
+    ++((Hold*)d)->off;
+}
+static const struct zwp_confined_pointer_v1_listener confine_listener = {
+    confine_on, confine_off
+};
+
+static void hold(Hold *h, Win *w, bool confine, uint32_t lifetime)
+{
+    memset(h, 0, sizeof(*h));
+    if (confine) {
+        h->confine = zwp_pointer_constraints_v1_confine_pointer(
+            w->c->constraints, w->surface, w->c->pointer, NULL, lifetime);
+        zwp_confined_pointer_v1_add_listener(h->confine, &confine_listener,
+                                             h);
+    } else {
+        h->lock = zwp_pointer_constraints_v1_lock_pointer(w->c->constraints,
+            w->surface, w->c->pointer, NULL, lifetime);
+        zwp_locked_pointer_v1_add_listener(h->lock, &hold_listener, h);
+    }
+    settle();
+}
+
+static void hold_free(Hold *h)
+{
+    if (h->lock) zwp_locked_pointer_v1_destroy(h->lock);
+    if (h->confine) zwp_confined_pointer_v1_destroy(h->confine);
+    settle();
+}
+
+static bool held(const Hold *h)
+{
+    return h->on == h->off + 1;
+}
+
+/*! Puts a window at X, 100, with the focus and the pointer. */
+static void bring(Win *w, int x)
+{
+    lumen_state_v1_move_resize(w->c->state, w->surface, x, 100, 400, 300);
+    lumen_state_v1_activate(w->c->state, w->surface);
+    settle();
+    move_to(x + 200, 250);
+    WAIT(w->c->focus == w->surface && w->c->under == w->surface);
+}
+
+/*! The screen is locked while a window holds the pointer. */
+static void test_lock_capture(Win *w, Conn *locker)
+{
+    Lock l;
+    Hold h;
+    int was;
+
+    bring(w, 100);
+    hold(&h, w, false, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    was = app->relatives;
+    move_by(5, 5);
+    ok(held(&h) && app->relatives == was + 1, "a window captures the pointer");
+    lock_start(&l, locker);
+    WAIT(l.locked);
+    ok(h.on == 1 && h.off == 1, "locking the screen ends that");
+    was = app->relatives + locker->relatives;
+    move_by(7, 0);
+    lock_surface(&l, 0, false);
+    settle();
+    move_by(-4, 0);
+    move_by(-3, 0);
+    ok(locker->under == l.win[0].surface && h.on == 1 &&
+       app->relatives + locker->relatives == was,
+       "the pointer moves, and nobody hears relative motion");
+    lock_end(&l);
+    ok(WAIT(h.on == 2) && held(&h), "unlocking brings the capture back");
+    was = app->relatives;
+    move_by(1, 0);
+    ok(app->relatives == was + 1, "with its relative motion");
+    hold_free(&h);
+
+    hold(&h, w, false, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+    was = h.on;
+    lock_start(&l, locker);
+    WAIT(l.locked);
+    ok(was == 1 && h.off == 1, "it ends one that is for once");
+    hold_free(&h);
+    hold(&h, w, true, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    move_by(1, 0);
+    ok(!h.on, "one asked for while locked waits");
+    lock_end(&l);
+    ok(WAIT(h.on == 1) && held(&h), "until the screen is unlocked");
+    hold_free(&h);
+}
+
+/*! The monitor of the window that holds the pointer goes off. */
+static void test_capture_output(Win *w, bool confine)
+{
+    Hold h;
+    int was;
+
+    bring(w, 1280 + 100);
+    hold(&h, w, confine, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    was = h.on;
+    set_monitor(3, 0, 0, 0);
+    refresh();
+    ok(was == 1 && layout_w == 1280 && frame_x >= 0 && frame_x < 1280 &&
+       held(&h) == (app->under == w->surface),
+       confine ? "a confining window loses its monitor" :
+       "a capturing window loses its monitor");
+    move_to(frame_x + 200, frame_y + 200);
+    was = app->relatives;
+    move_by(1, 1);
+    ok(held(&h) && app->under == w->surface && app->relatives == was + 1,
+       "and captures the pointer where it went");
+    set_monitor(1, 0, 0, 0);
+    set_monitor(1, 1280, 720, 0);
+    refresh();
+    move_to(frame_x + 200, frame_y + 200);
+    ok(held(&h) && app->under == w->surface,
+       "also after every monitor was off");
+    set_monitor(3, 1024, 768, 0);
+    hold_free(&h);
+}
+
+/*! Another monitor takes the place of the one a captured pointer is on. */
+static void test_capture_moved(Win *w)
+{
+    Hold h;
+
+    bring(w, 100);
+    hold(&h, w, false, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+    set_monitor(1, 0, 0, 0);
+    refresh();
+    ok(layout_w == 1024 && h.on == 1 && !h.off && app->under == w->surface,
+       "a capture goes on when another monitor takes its place");
+    set_monitor(1, 1280, 720, 0);
+    hold_free(&h);
+}
+
+/*! All of it: monitors that go and come while the screen is locked over a
+  window that holds the pointer. */
+static void test_all(Win *w, Conn *locker)
+{
+    Lock l;
+    Hold h;
+    int was;
+
+    bring(w, 1280 + 100);
+    hold(&h, w, false, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
+    was = h.on;
+    watch_all();
+    lock_start(&l, locker);
+    WAIT(l.locked);
+    ok(was == 1 && h.off == 1, "the screen is locked over a capture");
+    lock_surface(&l, 2, false);
+    lock_surface(&l, 0, false);
+    set_monitor(1, 0, 0, 0);
+    move_to(100, 100);
+    ok(locker->under == l.win[2].surface && locker->focus == locker->under,
+       "a lock surface moves to where one was whose monitor is off");
+    set_monitor(3, 0, 0, 0);
+    was = locker->presses;
+    type(0, KEY_A);
+    ok(locker->presses == was + 1,
+       "the lock hears the keys with every monitor off");
+    set_monitor(3, 1024, 768, WL_OUTPUT_TRANSFORM_270);
+    set_monitor(1, 1280, 720, 0);
+    watch_all();
+    ok(WAIT(l.win[2].w == 768) && l.win[2].h == 1024 && l.win[0].w == 1280 &&
+       shows(0, BLUE) && shows(2, BLUE),
+       "and shows on all of them when they are on again");
+    move_to(1280 + 100, 100);
+    ok(locker->under == l.win[2].surface, "each at its own place");
+    lumen_state_v1_remove_output(app->state, app->outputs[2].wl);
+    WAIT(!app->outputs[2].wl && !tool->outputs[2].wl);
+    settle();
+    move_to(100, 100);
+    ok(clean() && locker->under == l.win[0].surface && h.on == 1,
+       "nothing of the session showed or got the pointer");
+    lock_end(&l);
+    refresh();
+    move_to(frame_x + 200, frame_y + 200);
+    ok(WAIT(held(&h)) && app->under == w->surface,
+       "the window captures the pointer again on the monitor left");
+    hold_free(&h);
+}
+
 int main(void)
 {
     Conn *one, *two, *three;
@@ -912,8 +1189,6 @@ int main(void)
     unsigned shown;             /* popups while no menu is open */
 
     tool = conn_new();
-    zwlr_output_manager_v1_add_listener(tool->monitors, &monitors_listener,
-                                        NULL);
     keyboard_new();
     vptr = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(
         tool->vptrs, tool->seat);
@@ -1178,6 +1453,13 @@ int main(void)
     was = app->presses;
     type(0, KEY_A);
     ok(app->presses == was + 1, "and no key is stuck");
+
+    win_free(&other);
+    test_lock_capture(&w, two);
+    test_capture_output(&w, false);
+    test_capture_output(&w, true);
+    test_capture_moved(&w);
+    test_all(&w, two);
 
     ok(wl_display_roundtrip(app->dpy) >= 0, "the compositor is still there");
     for (int i = 0; i < MAX_CONNS; ++i)

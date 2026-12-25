@@ -275,8 +275,8 @@ void lw_keyboard_refocus(void);
 void lw_pointer_refresh(guint32 time);
 /*! Something that held the pointer or the keyboard went away. */
 void lw_input_forget(guintptr id);
-/*! Whether the core has the pointer or the keyboard: a grab, or a press on
-  something of its own. */
+/*! Whether clients don't get the pointer or the keyboard: the core has them
+  (a grab, or a press on something of its own), or the screen is locked. */
 gboolean lw_input_taken(void);
 void lw_cursor_at(gdouble *x, gdouble *y);
 /*! Put the pointer somewhere, whatever holds it, and tell who is there. */
@@ -326,7 +326,7 @@ gboolean lw_locked(void);
 struct wlr_surface *lw_lock_surface_at(gdouble x, gdouble y, gdouble *sx,
                                        gdouble *sy);
 /*! The lock surface to give the keyboard to: the one on the pointer's
-  output, or the first; NULL while none shows. */
+  output, or the first; NULL while there is none. */
 struct wlr_surface *lw_lock_keyboard(void);
 
 /* backend-wlr-xwayland.c: X11 clients; without Xwayland support these do
