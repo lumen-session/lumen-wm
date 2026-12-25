@@ -92,7 +92,7 @@ static struct zwlr_virtual_pointer_manager_v1 *pointers;
 static struct lumen_state_v1 *state;
 
 static Head heads[MAX];
-static Mode modes[64];
+static Mode modes[256];
 static Out outs[MAX];
 static int n_heads, n_modes, n_outs;
 static uint32_t serial;
@@ -164,7 +164,7 @@ static void head_size(void *d, struct zwlr_output_head_v1 *h, int32_t w,
 static void head_mode(void *d, struct zwlr_output_head_v1 *h,
                       struct zwlr_output_mode_v1 *m)
 {
-    if (n_modes == 64) abort();
+    if (n_modes == 256) abort();
     memset(&modes[n_modes], 0, sizeof(Mode));
     modes[n_modes++].proxy = m;
     zwlr_output_mode_v1_add_listener(m, &mode_listener, NULL);
@@ -635,6 +635,54 @@ static const Want row[] = {
     { "HEADLESS-1", false, 1280, 720, 2560, 0, NORMAL },
 };
 
+static void late_global(void *data, struct wl_registry *r, uint32_t name,
+                        const char *i, uint32_t version)
+{
+    if (!strcmp(i, zwlr_output_manager_v1_interface.name))
+        *(void**)data = wl_registry_bind(r, name,
+                                         &zwlr_output_manager_v1_interface, 4);
+}
+static const struct wl_registry_listener late_listener = {
+    late_global, global_remove
+};
+
+/*! Clients that know less of the monitors than others: wlroots 0.18 doesn't
+  tell them the mode that comes, and aborts for it. */
+static void unaware(void)
+{
+    struct wl_display *late = wl_display_connect(NULL);
+    void *bound = NULL;
+    Want w[3];
+    int i;
+
+    memcpy(w, real_layout, sizeof(w));
+    w[0].w = w[1].w = 0;
+    w[2].off = true;
+    configure(w, 3, false);
+    wl_registry_add_listener(wl_display_get_registry(late), &late_listener,
+                             &bound);
+    wl_display_roundtrip(late);
+    wl_display_roundtrip(late);
+    w[2].off = false;
+    w[2].w = 0;
+    ok(bound && configure(w, 3, false) == SUCCEEDED &&
+       layout_is(real_layout, 3) && wl_display_roundtrip(late) >= 0,
+       "a client that came while a monitor was off hears that it is on");
+
+    for (i = 0; i < n_modes; ++i) zwlr_output_mode_v1_release(modes[i].proxy);
+    n_modes = 0;
+    memcpy(w, real_ask, sizeof(w));
+    w[2].w = 1500;
+    ok(configure(w, 3, false) == SUCCEEDED &&
+       configure(real_ask, 3, false) == SUCCEEDED &&
+       layout_is(real_layout, 3) && wl_display_roundtrip(late) >= 0,
+       "so does one that let go of its modes");
+    for (i = 0; i < n_heads; ++i)
+        if (!mode_of(heads[i].mode)) break;
+    ok(i == 3, "and is told them again");
+    wl_display_disconnect(late);
+}
+
 static void setup(void)
 {
     Want w[3];
@@ -748,6 +796,7 @@ static void setup(void)
     for (i = 0; i < 3; ++i) { w[i].off = false; w[i].w = 0; }
     ok(configure(w, 3, false) == SUCCEEDED && layout_is(real_layout, 3),
        "and all on again, as they were");
+    unaware();
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
 }
 

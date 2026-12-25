@@ -289,6 +289,36 @@ static gboolean commit(GArray *want)
     return TRUE;
 }
 
+/*! Clients are about to hear of NEXT. wlroots 0.18 takes a mode that one of
+  them knows for known to all, and aborts if it has to tell another that this
+  is the current one: one that came while the monitor was off, or that let go
+  of the mode. They all get the monitor anew then, as if it was unplugged and
+  plugged in, but in one go. */
+static void share_mode(const OutputState *next)
+{
+    struct wlr_output_head_v1 *head;
+    struct wl_resource *r, *m;
+    gboolean one = FALSE, all = TRUE;
+
+    if (!next->enabled) return;
+    wl_list_for_each(head, &manager->heads, link)
+        if (head->state.output == next->output) break;
+    if (&head->link == &manager->heads) return;
+
+    wl_resource_for_each(m, &head->mode_resources)
+        if (wl_resource_get_user_data(m) == next->mode) one = TRUE;
+    wl_resource_for_each(r, &head->resources) {
+        gboolean knows = FALSE;
+
+        wl_resource_for_each(m, &head->mode_resources)
+            if (wl_resource_get_client(m) == wl_resource_get_client(r) &&
+                wl_resource_get_user_data(m) == next->mode)
+                knows = TRUE;
+        all = all && knows;
+    }
+    if (one && !all) head->output_destroy.notify(&head->output_destroy, NULL);
+}
+
 /*! Tells who follows the layout: the core, only of areas that changed, layer
   surfaces, taskbars, the pointer and output management clients. */
 static void layout_changed(gint pointer_x, gint pointer_y)
@@ -308,6 +338,7 @@ static void layout_changed(gint pointer_x, gint pointer_y)
 
         wlr_output_configuration_head_v1_create(config, o->output)->state =
             o->state;
+        share_mode(&o->state);
         if (!o->state.enabled) continue;
         wlr_output_layout_get_box(lw_layout, o->output, &box);
         RECT_SET(areas[n_areas], box.x, box.y, box.width, box.height);
