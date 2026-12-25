@@ -98,6 +98,11 @@ fi
 run_test lock
 stop_wm
 
+# clients that go away
+start_wm 1
+run_test teardown
+stop_wm
+
 # monitors: a layout is set up, and found again by the next Lumen
 saved=$STATE/lumen/outputs
 rm -f "$saved"

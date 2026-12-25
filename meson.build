@@ -604,6 +604,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     c_args: ['-std=gnu99', '-DWLR_USE_UNSTABLE'],
     dependencies: [wlroots, wayland_server, pixman,
                    cc.find_library('dl', required: false)])
+  executable('teardown',
+    'tests/wayland/teardown.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   executable('lock',
     'tests/wayland/lock.c',
     contract_protocols,
