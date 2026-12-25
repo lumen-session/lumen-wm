@@ -200,4 +200,15 @@ start_wm 3 LD_PRELOAD="$BUILD/fake-monitors.so" \
     ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
 run_test outputs hotplug
 stop_wm
+
+# a real seat: other consoles, and what it does when it loses the screen
+fake_seat() {
+    n=$1
+    shift
+    start_wm "$n" LD_PRELOAD="$BUILD/fake-seat.so" \
+        ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0" "$@"
+}
+fake_seat 1
+run_test seat held
+stop_wm
 exit $status

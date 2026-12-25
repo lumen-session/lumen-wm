@@ -620,6 +620,18 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     name_prefix: '',
     c_args: ['-std=gnu99'],
     dependencies: [wayland_server])
+  executable('seat',
+    'tests/wayland/seat.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client, xkbcommon])
+  # a session and a keyboard of its own, preloaded like the monitors
+  shared_module('fake-seat',
+    'tests/wayland/fake-seat.c',
+    name_prefix: '',
+    c_args: ['-std=gnu99', '-DWLR_USE_UNSTABLE'],
+    dependencies: [wlroots, wayland_server, pixman,
+                   cc.find_library('dl', required: false)])
   executable('lock',
     'tests/wayland/lock.c',
     contract_protocols,

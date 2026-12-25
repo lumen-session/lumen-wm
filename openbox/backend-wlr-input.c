@@ -362,10 +362,8 @@ static void keyboard_keymap(struct wl_listener *l, void *data)
     wlr_seat_set_keyboard(lw_seat, k->wlr);
 }
 
-static void keyboard_destroy(struct wl_listener *l, void *data)
+static void keyboard_free(Keyboard *k)
 {
-    Keyboard *k = wl_container_of(l, k, destroy);
-
     wl_list_remove(&k->key.link);
     wl_list_remove(&k->modifiers.link);
     wl_list_remove(&k->keymap.link);
@@ -373,6 +371,13 @@ static void keyboard_destroy(struct wl_listener *l, void *data)
     keyboards = g_list_remove(keyboards, k);
     g_array_free(k->muted, TRUE);
     g_free(k);
+}
+
+static void keyboard_destroy(struct wl_listener *l, void *data)
+{
+    Keyboard *k = wl_container_of(l, k, destroy);
+
+    keyboard_free(k);
 }
 
 static void new_keyboard(struct wlr_input_device *dev, gboolean virtual)
@@ -1368,6 +1373,8 @@ void lw_input_startup(struct wlr_backend *backend)
 
 void lw_input_shutdown(void)
 {
+    /* the backend's go after this, and let go of what is down */
+    while (keyboards) keyboard_free(keyboards->data);
     wl_list_remove(&new_input.link);
     wl_list_remove(&new_vkeyboard.link);
     wl_list_remove(&new_vpointer.link);
