@@ -619,6 +619,9 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client, xkbcommon])
+  executable('fake-xwayland',
+    'tests/wayland/fake-xwayland.c',
+    c_args: ['-std=gnu99'])
   # clients without a pid, preloaded into the Lumen under test
   shared_module('no-pid',
     'tests/wayland/no-pid.c',

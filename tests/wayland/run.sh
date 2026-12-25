@@ -179,8 +179,22 @@ for backend in x11 wayland; do
 done
 bad=0
 
-# X11 windows that change their mind, and Xwayland dying
+# Xwayland that doesn't start, that is still starting as Lumen exits, and one
+# that dies
 if [ -x "$BUILD/x11-death" ]; then
+    for how in dies slow; do
+        echo "# Xwayland: $how"
+        # what is freed is filled, so that using it shows
+        start_wm 1 WLR_XWAYLAND="$BUILD/fake-xwayland" FAKE_XWAYLAND=$how \
+            MALLOC_PERTURB_=221 ASAN_OPTIONS="${ASAN_OPTIONS:-}:\
+max_free_fill_size=65536:free_fill_byte=221"
+        if [ -n "$X11" ]; then
+            export DISPLAY="$X11"
+            run_test survive xwayland
+            unset DISPLAY
+        fi
+        stop_wm
+    done
     real=${WLR_XWAYLAND:-$(command -v Xwayland)}
     printf '#!/bin/sh\necho $$ >"%s"\nexec "%s" "$@"\n' \
         "$WORK/xwayland.pid" "$real" >"$WORK/Xwayland"

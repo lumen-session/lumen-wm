@@ -36,6 +36,8 @@
 
 static struct wlr_xwayland *xwayland;
 static struct wl_listener new_surface, ready;
+/* Xwayland starting, and its connection's end */
+static struct wl_listener server_start, client_destroy;
 
 /* the atoms the xwm doesn't name for us */
 enum {
@@ -483,6 +485,19 @@ static gpointer intern_atoms(gpointer display)
     return NULL;
 }
 
+/*! wlroots 0.18 leaves the end of an Xwayland that hangs up while it starts
+  for later, and then destroys its client again. */
+static void xwayland_client_destroy(struct wl_listener *l, void *data)
+{
+    if (xwayland->server->pipe_source) xwayland->server->client = NULL;
+}
+
+static void xwayland_start(struct wl_listener *l, void *data)
+{
+    client_destroy.notify = xwayland_client_destroy;
+    wl_client_add_destroy_listener(xwayland->server->client, &client_destroy);
+}
+
 static void xwayland_ready(struct wl_listener *l, void *data)
 {
     wlr_xwayland_set_seat(xwayland, lw_seat);
@@ -719,6 +734,8 @@ void lw_xwayland_startup(void)
     wl_signal_add(&xwayland->events.new_surface, &new_surface);
     ready.notify = xwayland_ready;
     wl_signal_add(&xwayland->events.ready, &ready);
+    server_start.notify = xwayland_start;
+    wl_signal_add(&xwayland->server->events.start, &server_start);
     /* for what the user starts from here */
     g_setenv("DISPLAY", xwayland->display_name, TRUE);
     g_message("X11 clients on DISPLAY=%s", xwayland->display_name);
@@ -729,6 +746,7 @@ void lw_xwayland_shutdown(void)
     if (!xwayland) return;
     wl_list_remove(&new_surface.link);
     wl_list_remove(&ready.link);
+    wl_list_remove(&server_start.link);
     wlr_xwayland_destroy(xwayland);
     xwayland = NULL;
 }
