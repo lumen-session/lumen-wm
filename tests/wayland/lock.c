@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -666,13 +667,11 @@ static const struct zwlr_output_configuration_v1_listener config_listener = {
     config_done, config_not_done, config_not_done
 };
 
-/*! Sets the Nth monitor to W by H, turned by TRANSFORM, or off for a W of 0.
-  The others stay as they are. */
-static void set_monitor(int n, int w, int h, int transform)
+static struct zwlr_output_configuration_v1 *ask_monitor(int n, int w, int h,
+                                                        int transform)
 {
     struct zwlr_output_configuration_v1 *c;
 
-    settle();
     c = zwlr_output_manager_v1_create_configuration(tool->monitors,
                                                     monitors_serial);
     zwlr_output_configuration_v1_add_listener(c, &config_listener, NULL);
@@ -692,6 +691,17 @@ static void set_monitor(int n, int w, int h, int transform)
     }
     answer = 0;
     zwlr_output_configuration_v1_apply(c);
+    return c;
+}
+
+/*! Sets the Nth monitor to W by H, turned by TRANSFORM, or off for a W of 0.
+  The others stay as they are. */
+static void set_monitor(int n, int w, int h, int transform)
+{
+    struct zwlr_output_configuration_v1 *c;
+
+    settle();
+    c = ask_monitor(n, w, h, transform);
     if (!WAIT(answer) || answer < 0 || !monitors[n - 1].head) {
         printf("Bail out! monitor %d could not be set\n", n);
         exit(2);
@@ -1180,6 +1190,51 @@ static void test_all(Win *w, Conn *locker)
     hold_free(&h);
 }
 
+/*! A client dies while Lumen, that has not heard of it yet, does something
+  to its windows: first a monitor changes, then the screen is locked in the
+  middle of moving one. */
+static void test_dead(Conn *locker)
+{
+    const char *env = getenv("LUMEN_PID");
+    pid_t pid = env ? atoi(env) : 0;
+
+    if (pid <= 0) return;
+    for (int locks = 0; locks < 2; ++locks) {
+        struct zwlr_output_configuration_v1 *config = NULL;
+        Conn *dead = conn_new();
+        Win w[3];
+        Lock l;
+
+        conn_listen(dead);
+        for (int i = 0; i < 3; ++i) window(&w[i], dead, RED);
+        if (locks) {
+            lumen_state_v1_keyboard_move(dead->state, w[2].surface);
+            settle();
+            type(0, KEY_RIGHT);
+        }
+        settle();
+        /* it finds both at once, the request first */
+        kill(pid, SIGSTOP);
+        if (locks) {
+            lock_start(&l, locker);
+            wl_display_flush(locker->dpy);
+        } else {
+            config = ask_monitor(1, 500, 400, 0);
+            wl_display_flush(tool->dpy);
+        }
+        conn_die(dead);
+        kill(pid, SIGCONT);
+        if (locks) {
+            ok(WAIT(l.locked), "the screen is locked as a moved window dies");
+            lock_end(&l);
+        } else {
+            ok(WAIT(answer) && answer > 0, "a monitor changes as windows die");
+            zwlr_output_configuration_v1_destroy(config);
+            set_monitor(1, 1280, 720, 0);
+        }
+    }
+}
+
 int main(void)
 {
     Conn *one, *two, *three;
@@ -1455,6 +1510,7 @@ int main(void)
     ok(app->presses == was + 1, "and no key is stuck");
 
     win_free(&other);
+    test_dead(two);
     test_lock_capture(&w, two);
     test_capture_output(&w, false);
     test_capture_output(&w, true);

@@ -41,6 +41,7 @@ start_wm() {
         "$PREFIX/bin/lumen-wm" --sm-disable \
         --config-file "$ROOT/data/rc.xml" >"$WORK/wm.log" 2>&1 &
     wm=$!
+    export LUMEN_PID=$wm
     i=0
     until ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -q '^wayland-[0-9]*$' ||
           [ $i -ge 50 ]; do
@@ -146,7 +147,6 @@ done
 rm -f "$saved"
 start_wm 3 LD_PRELOAD="$BUILD/fake-monitors.so" \
     ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
-export LUMEN_PID=$wm
 run_test outputs hotplug
 stop_wm
 exit $status

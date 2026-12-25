@@ -340,7 +340,9 @@ static gboolean lw_screen_read(const Rect *area, ObImage *img)
 
 static void lw_flush(gboolean wait)
 {
-    wl_display_flush_clients(lw_display);
+    /* source_prepare() does it, once the core is done: flushing destroys the
+       clients that are gone, and their windows, that the core may be in the
+       middle of using */
 }
 
 static gulong lw_request_serial(void)
