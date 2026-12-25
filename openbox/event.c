@@ -634,8 +634,10 @@ static gboolean event_handle_menu_input(const ObInputEvent *ev)
                     if (t == OB_MENU_ENTRY_TYPE_SUBMENU) {
                         /* make sure it is visible */
                         menu_frame_select(frame, frame->selected, TRUE);
-                        /* move focus to the child menu */
-                        menu_frame_select_next(frame->child);
+                        /* move focus to the child menu, which isn't there
+                           for a window that is gone */
+                        if (frame->child)
+                            menu_frame_select_next(frame->child);
                     }
                     else if (sym != XKB_KEY_Right) {
                         frame->press_doexec = TRUE;
@@ -710,7 +712,8 @@ static gboolean event_handle_menu_input(const ObInputEvent *ev)
                     if (num_found == 1) {
                         if (found->entry->type == OB_MENU_ENTRY_TYPE_SUBMENU) {
                             /* move focus to the child menu */
-                            menu_frame_select_next(frame->child);
+                            if (frame->child)
+                                menu_frame_select_next(frame->child);
                         }
                         else {
                             frame->press_doexec = TRUE;

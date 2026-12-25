@@ -854,6 +854,45 @@ static void maximize_without_room(void)
     ct_window_destroy(w);
 }
 
+/* A window goes away with its menu open, which goes on without it: neither
+   opening its submenus nor choosing from one does anything. */
+static void menu_outlives_window(void)
+{
+    /* before the window goes, and after */
+    static const char *const keys[][2][5] = {
+        { { NULL }, { "Down", "Right", "Down", "Right", "Escape" } },
+        /* send to desktop 2 */
+        { { "Down", "Right", "Down" }, { "Return" } },
+        /* the first layer */
+        { { "Down", "Down", "Right" }, { "Return" } },
+    };
+
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_settle();
+    int before = ct_popup_count();
+    for (int i = 0; i < 3; ++i) {
+        ct_win *w = mapped(CT_WIN_NORMAL, "menu", SMALL);
+        CT_EVENTUALLY(ct_window_focused(w));
+        ct_input_keys("A-space");
+        CT_EVENTUALLY(ct_popup_count() > before);
+        ct_settle();
+        int menus = ct_popup_count();
+        for (int j = 0; j < 5 && keys[i][0][j]; ++j) {
+            ct_input_keys(keys[i][0][j]);
+            ct_settle();
+        }
+        if (i > 0) CT_CHECK(ct_popup_count() == menus + 1);
+        ct_window_destroy(w);
+        CT_EVENTUALLY(!ct_window_managed(w));
+        for (int j = 0; j < 5 && keys[i][1][j]; ++j) {
+            ct_input_keys(keys[i][1][j]);
+            ct_settle();
+        }
+        CT_EVENTUALLY(ct_popup_count() == before);
+    }
+    ct_window_destroy(mapped(CT_WIN_NORMAL, "after it", SMALL));
+}
+
 /* Double-clicking the title bar maximizes (the default binding); a single
    click doesn't. */
 static void title_double_click_maximizes(void)
@@ -1057,6 +1096,7 @@ const ct_case ct_cases[] = {
     { "keyboard_move_steps", keyboard_move_steps },
     { "keyboard_move_ends_over_title", keyboard_move_ends_over_title },
     { "restore_move_destroy", restore_move_destroy },
+    { "menu_outlives_window", menu_outlives_window },
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
