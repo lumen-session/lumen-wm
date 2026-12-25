@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,7 +24,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -539,6 +542,23 @@ static void test_again(void)
     check();
 }
 
+/*! Has another process send requests of C's without an end. */
+static pid_t flood(Conn *c)
+{
+    struct pollfd p = { wl_display_get_fd(c->dpy), POLLOUT, 0 };
+    pid_t pid = fork();
+
+    if (pid < 0) bail("no process to flood from");
+    if (pid) return pid;
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    while (!wl_display_get_error(c->dpy)) {
+        for (int i = 0; i < 100; ++i)
+            wl_surface_damage(c->win[0].surface, 0, 0, 1, 1);
+        if (wl_display_flush(c->dpy) < 0) poll(&p, 1, -1);
+    }
+    _exit(0);
+}
+
 /*! The core kills the client of its focused window, and goes on with it. */
 static void test_kill(void)
 {
@@ -555,15 +575,23 @@ static void test_kill(void)
     zwp_virtual_keyboard_v1_keymap(kbd, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd,
                                    size);
     close(fd);
-    for (int n = 1; n <= MAX_WINDOWS; ++n) {
+    for (int i = 1; i <= MAX_WINDOWS + 1; ++i) {
+        /* the last one never lets Lumen rest */
+        const bool busy = i > MAX_WINDOWS;
+        const int n = busy ? 1 : i;
         Conn *c;
-        time_t end = time(NULL) + 5;
+        time_t end;
+        pid_t pid[4];
 
-        snprintf(doing_now, sizeof(doing_now), "killed, %d windows", n);
+        snprintf(doing_now, sizeof(doing_now), "killed, %d windows%s", n,
+                 busy ? ", flooding" : "");
         c = conn_open(n, in_order, false, false);
         refresh(c);
         if (!(c->win[n - 1].states & LUMEN_STATE_V1_STATE_FOCUSED))
             bail("the new window has no focus");
+        for (int j = 0; busy && j < 4; ++j) pid[j] = flood(c);
+        if (busy) usleep(100000);
+        end = time(NULL) + (busy ? 2 : 5);
         zwp_virtual_keyboard_v1_modifiers(kbd, MOD_ALT, 0, 0, 0);
         zwp_virtual_keyboard_v1_key(kbd, 0, KEY_ESC, 1);
         zwp_virtual_keyboard_v1_key(kbd, 0, KEY_ESC, 0);
@@ -573,6 +601,10 @@ static void test_kill(void)
             struct pollfd p = { wl_display_get_fd(c->dpy), POLLIN, 0 };
             if (poll(&p, 1, 100) > 0 && wl_display_dispatch(c->dpy) < 0)
                 break;
+        }
+        for (int j = 0; busy && j < 4; ++j) {
+            kill(pid[j], SIGKILL);
+            waitpid(pid[j], NULL, 0);
         }
         if (!wl_display_get_error(c->dpy)) bail("it was not killed");
         check();

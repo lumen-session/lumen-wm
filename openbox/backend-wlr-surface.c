@@ -930,9 +930,12 @@ void lw_surface_kill(ObSurfaceId id)
     WlrSurface *s = surface(id);
 
     /* its windows go with it at once, and the core isn't done with them (on
-       X11 it hears later) */
+       X11 it hears later). No less urgent than what clients do, or one that
+       floods us would never be killed. */
     if (s && s->toplevel) {
-        if (!s->kill_later) s->kill_later = g_idle_add(kill_now, s);
+        if (!s->kill_later)
+            s->kill_later = g_idle_add_full(G_PRIORITY_HIGH, kill_now, s,
+                                            NULL);
     }
     else if (s && s->xw)
         lw_xw_kill(s);
