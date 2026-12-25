@@ -934,6 +934,33 @@ static void root_menu_opens_and_closes(void)
     CT_EVENTUALLY(ct_popup_count() == before);
 }
 
+/* The window list goes to the window chosen from it. */
+static void root_menu_chooses_window(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *a = mapped(CT_WIN_NORMAL, "chosen", SMALL);
+    ct_win *b = mapped(CT_WIN_NORMAL, "focused", SMALL);
+    CT_EVENTUALLY(ct_window_focused(b));
+    /* out of the middle, where the click goes */
+    ct_pager_move_resize(a, (ct_rect){ 0, 0, 200, 100 });
+    ct_pager_move_resize(b, (ct_rect){ 0, 200, 200, 100 });
+    CT_EVENTUALLY(ct_window_client(a).w == 200 &&
+                  ct_window_client(b).w == 200);
+    ct_settle();
+    int before = ct_popup_count();
+
+    ct_input_root_click(2);
+    CT_EVENTUALLY(ct_popup_count() > before);
+    /* the one that had the focus last comes first */
+    ct_input_keys("Home");
+    ct_input_keys("Down");
+    ct_input_keys("Return");
+    CT_EVENTUALLY(ct_window_focused(a));
+    CT_CHECK(ct_popup_count() == before);
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
 /* A spin of the wheel over the desktop switches one desktop, not one for
    every notch: until wheelDesktopTime (300 ms by default) has passed, more
    turns of the wheel do nothing. Then the wheel switches again. */
@@ -1080,6 +1107,7 @@ const ct_case ct_cases[] = {
     { "click_focuses_and_passes", click_focuses_and_passes },
     { "title_double_click_maximizes", title_double_click_maximizes },
     { "root_menu_opens_and_closes", root_menu_opens_and_closes },
+    { "root_menu_chooses_window", root_menu_chooses_window },
     { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
     { "drag_unmaximizes", drag_unmaximizes },

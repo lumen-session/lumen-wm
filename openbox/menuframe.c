@@ -1382,6 +1382,9 @@ void menu_entry_frame_execute(ObMenuEntryFrame *self, guint state)
         ObMenuFrame *frame = self->frame;
         guint mods = ob_backend->only_modmasks(state);
 
+        /* and a menu that is hidden can drop its entries */
+        menu_entry_ref(entry);
+
         /* release grabs before executing the shit */
         if (!(mods & OB_MOD_CONTROL)) {
             event_cancel_all_key_grabs();
@@ -1393,6 +1396,8 @@ void menu_entry_frame_execute(ObMenuEntryFrame *self, guint state)
         else
             actions_run_acts(acts, OB_USER_ACTION_MENU_SELECTION,
                              state, -1, -1, 0, OB_FRAME_CONTEXT_NONE, client);
+
+        menu_entry_unref(entry);
     }
 }
 
