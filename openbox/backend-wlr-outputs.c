@@ -679,6 +679,7 @@ static gboolean recall(void)
     GKeyFile *f = state_load(path);
     GArray *want = current_states(), *saved = current_states();
     gboolean ok = g_key_file_has_group(f, group);
+    GList *it;
     guint i, j;
 
     for (i = 0; ok && i < want->len; ++i) {
@@ -710,6 +711,10 @@ static gboolean recall(void)
         g_message("The layout in %s does not work for these monitors", path);
         ok = FALSE;
     }
+    /* what is off now is meant to be */
+    if (ok)
+        for (it = outputs; it; it = g_list_next(it))
+            ((WlrOutput*)it->data)->failed = FALSE;
     g_array_free(want, TRUE);
     g_array_free(saved, TRUE);
     g_key_file_free(f);
@@ -886,6 +891,14 @@ void lw_outputs_back(void)
 
     for (it = outputs; it; it = g_list_next(it))
         wlr_output_schedule_frame(((WlrOutput*)it->data)->output);
+    /* one that failed is tried again, as if just plugged in */
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+
+        if (!o->failed) continue;
+        o->fresh = TRUE;
+        postponed = TRUE;
+    }
     if (postponed) update_later();
 }
 

@@ -9,6 +9,7 @@
                   layout Lumen runs with
    seat nested    without a session those keys are the client's
    seat held      leaves with a key down
+   seat refuse    the monitor takes nothing at first (FAKE_SEAT=refuse)
    seat lose X    has a window and then takes X away (see fake-seat.c); the
                   caller looks at how Lumen exits */
 
@@ -409,7 +410,8 @@ static void button(uint32_t b, bool press)
     settle();
 }
 
-static void start(void)
+/*! Finds Lumen, and waits for a monitor when it REFUSES everything. */
+static void start(bool refuses)
 {
     struct sockaddr_un a = { .sun_family = AF_UNIX };
     struct wl_keyboard *keyboard;
@@ -426,6 +428,15 @@ static void start(void)
     wl_registry_add_listener(wl_display_get_registry(dpy),
                              &registry_listener, NULL);
     wl_display_roundtrip(dpy);
+    if (refuses) {
+        settle();
+        ok(!outputs, "the monitor refused all when Lumen started");
+        ask("refuse 0");
+        ask("active 0");
+        ask("active 1");
+        ok(WAIT(outputs), "it is tried again once the user is back");
+        if (!outputs) exit(1);
+    }
     if (!compositor || !shm || !seat || !wm || !locks || !constraints ||
         !vkbds || !vptrs || !state || !output)
     {
@@ -643,8 +654,12 @@ int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "us";
 
-    start();
-    if (!strcmp(what, "nested")) {
+    start(!strcmp(what, "refuse"));
+    if (!strcmp(what, "refuse")) {
+        animate = true;
+        draw();
+        ok(WAIT(frames > 5), "and a window gets its frames");
+    } else if (!strcmp(what, "nested")) {
         ctrl_alt(KEY_F2);
         ok(heard[KEY_F2] == 2 && !keys_down() && !mods,
            "without a session Ctrl+Alt+F2 is the window's");

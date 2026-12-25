@@ -5,7 +5,8 @@
    have: a session, that can be left for another console and taken away, and
    a keyboard. As on the real one, outputs refuse every commit while the
    session is away. With FAKE_SEAT=nested there is a keyboard and no session,
-   and with FAKE_SEAT=broken the backend does not start.
+   and with FAKE_SEAT=broken the backend does not start. With FAKE_SEAT=refuse
+   outputs refuse every commit until told not to.
 
    The test asks for things on the socket $XDG_RUNTIME_DIR/fake-seat, one
    packet each, and gets a number for every one:
@@ -16,6 +17,7 @@
                   new one, as libinput's are
    commits        how often outputs were committed since last asked
    plug           plugs in a monitor
+   refuse 0|1     outputs take what they are asked for or not
    lose WHAT      the backend, the screens, the session or the renderer */
 
 #define _GNU_SOURCE
@@ -46,7 +48,7 @@ static const struct wlr_keyboard_impl keyboard_impl = { "fake-seat", NULL };
 static const struct wlr_output_impl *real;
 static struct wlr_output_impl fake;
 static unsigned last_vt;
-static int commits;
+static int commits, refuse;
 
 static bool is(const char *what)
 {
@@ -101,7 +103,9 @@ static int ask(char *what)
         n = commits;
         commits = 0;
         return n;
-    } else if (!strcmp(what, "plug"))
+    } else if (sscanf(what, "refuse %u", &on) == 1)
+        refuse = on;
+    else if (!strcmp(what, "plug"))
         wlr_headless_add_output(headless, 800, 600);
     else if (!strcmp(what, "lose backend"))
         wlr_backend_destroy(multi);
@@ -185,6 +189,7 @@ bool wlr_backend_start(struct wlr_backend *b)
     if (!NEXT(wlr_backend_start)(b)) return false;
     if (b == multi) {
         if (is("broken")) return false;
+        refuse = is("refuse");
         keyboard_new();
         wl_signal_add(&multi->events.destroy, &multi_destroy);
     }
@@ -209,7 +214,7 @@ static bool fake_commit(struct wlr_output *o,
     bool ok;
 
     ++commits;
-    if (session && !session->active) return false;
+    if (refuse || (session && !session->active)) return false;
     /* headless asserts that its outputs are its own */
     o->impl = real;
     ok = real->commit(o, s);

@@ -315,6 +315,9 @@ for layout in us es; do
     run_test seat $layout
     stop_wm
 done
+fake_seat 1 FAKE_SEAT=refuse
+run_test seat refuse
+stop_wm
 fake_seat 1 FAKE_SEAT=nested
 run_test seat nested
 stop_wm
