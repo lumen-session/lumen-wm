@@ -8,6 +8,8 @@
                         leaves them set up as "restored" wants them
      outputs restored   Lumen started again: it remembers
      outputs defaults   it could not use what it remembered
+     outputs repaired   the monitor on the right was off, and what is
+                        remembered of it is no good
      outputs hotplug    with fake-monitors.so in the Lumen of LUMEN_PID */
 
 #define _GNU_SOURCE
@@ -843,6 +845,21 @@ static void setup(void)
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
 }
 
+static void repaired(void)
+{
+    Want w[3];
+
+    memcpy(w, real_layout, sizeof(w));
+    w[2].off = true;
+    ok(layout_is(w, 3), "the rest of the layout is remembered");
+    w[2].off = false;
+    w[0].w = w[1].w = w[2].w = 0;
+    ok(configure(w, 3, false) == SUCCEEDED, "the monitor can be turned on");
+    memcpy(w, real_layout, sizeof(w));
+    w[2] = (Want){ "HEADLESS-1", false, 1280, 720, 4340, 0, NORMAL };
+    ok(layout_is(w, 3), "as if it were new");
+}
+
 static void hotplug(void)
 {
     static const Want start[] = {
@@ -908,7 +925,9 @@ static void hotplug(void)
     memcpy(w, layout, sizeof(w));
     w[2].w = 1280;
     w[2].h = 720;
-    ok(layout_is(w, 3), "a mode it lost falls back to one it has");
+    w[1].x = 900 + 1280;
+    ok(layout_is(w, 3), "a mode it lost falls back to one it has, "
+       "with no gap beside it");
     kill(pid, SIGRTMIN + 3);
     WAIT_FOR(n_heads == 2);
     kill(pid, SIGRTMIN + 4);
@@ -935,6 +954,32 @@ static void hotplug(void)
     ok(WAIT_FOR(n_heads == 0 && n_outs == 0), "all are unplugged");
     kill(pid, SIGRTMIN + 4);
     ok(WAIT_FOR(n_heads == 1 && n_outs == 1 && outs[0].box.w), "one is back");
+
+    kill(pid, SIGRTMIN + 8);
+    memcpy(w, start, sizeof(w));
+    w[1].w = 1280;
+    w[1].h = 720;
+    ok(layout_is(w, 2), "one that refuses its preferred mode takes another");
+
+    kill(pid, SIGRTMIN + 4);
+    ok(WAIT_FOR(n_heads == 3), "a third one");
+    w[1].x = 0;
+    w[1].y = 900;
+    w[2].x = 1600;
+    ok(configure(w, 3, false) == SUCCEEDED && layout_is(w, 3),
+       "one goes below another");
+    kill(pid, SIGRTMIN + 3);
+    ok(layout_is(w, 2), "and stays there when the third is unplugged");
+
+    kill(pid, SIGRTMIN + 9);
+    kill(pid, SIGRTMIN + 4);
+    w[2].off = true;
+    ok(layout_is(w, 3), "one more than the graphics card drives stays off");
+    kill(pid, SIGRTMIN + 1);
+    w[1].y = 0;
+    w[2].off = false;
+    w[2].x = 1280;
+    ok(layout_is(w + 1, 2), "until another is unplugged");
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");
 }
 
@@ -968,10 +1013,12 @@ int main(int argc, char **argv)
         ok(layout_is(real_layout, 3), "the layout is remembered");
     else if (!strcmp(what, "defaults"))
         ok(layout_is(row, 3), "monitors start side by side");
+    else if (!strcmp(what, "repaired"))
+        repaired();
     else if (!strcmp(what, "hotplug"))
         hotplug();
     else {
-        printf("Bail out! setup, restored, defaults or hotplug?\n");
+        printf("Bail out! setup, restored, defaults, repaired or hotplug?\n");
         return 2;
     }
     wl_display_disconnect(dpy);

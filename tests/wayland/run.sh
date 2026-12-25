@@ -144,6 +144,17 @@ for change in rubbish 's/enabled=true/enabled=false/' \
     stop_wm
 done
 
+# the same of a monitor that is off: only that one starts anew
+for change in 's/^2-scale=.*/2-scale=nan/' 's/^2-scale=.*/2-scale=0/' \
+              's/^2-mode=.*/2-mode=0x0@0/' \
+              's/^2-transform=.*/2-transform=99/'; do
+    echo "# remembered of a monitor that is off: $change"
+    sed "s/^2-enabled=true/2-enabled=false/; $change" "$WORK/good" >"$saved"
+    start_wm 3
+    run_test outputs repaired
+    stop_wm
+done
+
 rm -f "$saved"
 start_wm 3 LD_PRELOAD="$BUILD/fake-monitors.so" \
     ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"

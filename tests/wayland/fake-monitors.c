@@ -9,7 +9,9 @@
    SIGRTMIN+4     plug a monitor into the first free connector
    SIGRTMIN+5     the same, but the monitor only offers 1280x720
    SIGRTMIN+6     DP-1 asks to be 1500x1000, as a nested window does
-   SIGRTMIN+7     DP-2 refuses the next change of its state */
+   SIGRTMIN+7     DP-2 refuses the next change of its state
+   SIGRTMIN+8     as +4, but the monitor always refuses its preferred mode
+   SIGRTMIN+9     from now on no more than two can be on */
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -29,7 +31,8 @@ static struct wlr_backend *headless;
 static struct wlr_output *slots[SLOTS];
 static const struct wlr_output_impl *real;
 static struct wlr_output_impl fake;
-static bool poor, refuse;
+static bool poor, refuse, picky, limited;
+static struct wlr_output *choosy;       /* plugged in with +8 */
 
 /* headless outputs only take custom modes */
 static bool call(bool (*f)(struct wlr_output*,
@@ -52,8 +55,23 @@ static bool call(bool (*f)(struct wlr_output*,
     return ok;
 }
 
+/*! What a cable or a graphics card can't do. */
+static bool impossible(struct wlr_output *o, const struct wlr_output_state *s)
+{
+    int i, on = 0;
+
+    if (o == choosy && s->committed & WLR_OUTPUT_STATE_MODE &&
+        s->mode_type == WLR_OUTPUT_STATE_MODE_FIXED && s->mode->preferred)
+        return true;
+    for (i = 0; i < SLOTS; ++i)
+        on += slots[i] && slots[i] != o && slots[i]->enabled;
+    return limited && on >= 2 && s->committed & WLR_OUTPUT_STATE_ENABLED &&
+        s->enabled;
+}
+
 static bool fake_test(struct wlr_output *o, const struct wlr_output_state *s)
 {
+    if (impossible(o, s)) return false;
     if (o == slots[2] &&
         s->committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED &&
         !s->adaptive_sync_enabled)
@@ -64,6 +82,7 @@ static bool fake_test(struct wlr_output *o, const struct wlr_output_state *s)
 static bool fake_commit(struct wlr_output *o,
                         const struct wlr_output_state *s)
 {
+    if (impossible(o, s)) return false;
     if (refuse && o == slots[1] &&
         s->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_TRANSFORM)) {
         refuse = false;
@@ -78,6 +97,7 @@ static void fake_destroy(struct wlr_output *o)
 
     for (i = 0; i < SLOTS; ++i)
         if (slots[i] == o) slots[i] = NULL;
+    if (choosy == o) choosy = NULL;
     o->impl = real;
     real->destroy(o);
 }
@@ -105,6 +125,7 @@ bool wlr_output_init_render(struct wlr_output *o, struct wlr_allocator *a,
     for (i = 0; i < SLOTS && slots[i]; ++i);
     if (i < SLOTS) {
         slots[i] = o;
+        if (picky) choosy = o;
         snprintf(name, sizeof(name), "DP-%d", i + 1);
         wlr_output_set_name(o, name);
         /* the first two are twins, that don't even tell their serial */
@@ -133,10 +154,11 @@ static int on_signal(int sig, void *data)
 
     if (n >= 1 && n <= SLOTS) {
         if (slots[n - 1]) wlr_output_destroy(slots[n - 1]);
-    } else if (n == 4 || n == 5) {
+    } else if (n == 4 || n == 5 || n == 8) {
         poor = n == 5;
+        picky = n == 8;
         wlr_headless_add_output(headless, 1280, 720);
-        poor = false;
+        poor = picky = false;
     } else if (n == 6 && slots[0]) {
         struct wlr_output_state s;
 
@@ -146,6 +168,8 @@ static int on_signal(int sig, void *data)
         wlr_output_state_finish(&s);
     } else if (n == 7)
         refuse = true;
+    else if (n == 9)
+        limited = true;
     return 0;
 }
 
@@ -163,7 +187,7 @@ struct wlr_backend *wlr_backend_autocreate(struct wl_event_loop *loop,
     int i;
 
     if (b) wlr_multi_for_each_backend(b, find_headless, NULL);
-    for (i = 1; i <= 7; ++i)
+    for (i = 1; i <= 9; ++i)
         wl_event_loop_add_signal(loop, SIGRTMIN + i, on_signal, NULL);
     return b;
 }

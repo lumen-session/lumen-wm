@@ -55,6 +55,8 @@ typedef struct {
        when it comes on again */
     OutputState state;
     gboolean fresh;             /* just plugged in, not set up yet */
+    /* it did not come on when it should; not one the user turned off */
+    gboolean failed;
     Rect told;                  /* where the core has it; empty: it hasn't */
     /* what it asked for itself, only the plain values of it */
     struct wlr_output_state asked;
@@ -157,18 +159,76 @@ static void normalise(GArray *a)
     }
 }
 
-/*! Where the next output to the right goes. */
-static gint right_edge(const GArray *a)
+/*! Puts S at the right of the ones on, beside the one furthest there. */
+static void put_right(const GArray *a, OutputState *s)
 {
-    gint w, h, x = 0;
+    gint w, h, x = 0, y = 0;
     guint i;
 
     for (i = 0; i < a->len; ++i)
         if (STATE(a, i)->enabled) {
             state_size(STATE(a, i), &w, &h);
-            x = MAX(x, STATE(a, i)->x + w);
+            if (STATE(a, i)->x + w <= x) continue;
+            x = STATE(a, i)->x + w;
+            y = STATE(a, i)->y;
         }
-    return x;
+    s->x = x;
+    s->y = y;
+}
+
+/*! Whether the pointer can go from one to the other. */
+static gboolean beside(const OutputState *a, const OutputState *b)
+{
+    gint aw, ah, bw, bh, x, y;
+
+    state_size(a, &aw, &ah);
+    state_size(b, &bw, &bh);
+    /* how much of each axis they share */
+    x = MIN(a->x + aw, b->x + bw) - MAX(a->x, b->x);
+    y = MIN(a->y + ah, b->y + bh) - MAX(a->y, b->y);
+    return x >= 0 && y >= 0 && (x || y);
+}
+
+/*! Whether the pointer can go from any of the ones on to all the others. */
+static gboolean joined(const GArray *a)
+{
+    GArray *reached = g_array_new(FALSE, FALSE, sizeof(guint));
+    guint i, j, k, on = 0;
+    gboolean all;
+
+    for (i = 0; i < a->len; ++i) {
+        if (!STATE(a, i)->enabled) continue;
+        if (!on++) g_array_append_val(reached, i);
+    }
+    for (i = 0; i < reached->len; ++i)
+        for (j = 0; j < a->len; ++j) {
+            const OutputState *from =
+                STATE(a, g_array_index(reached, guint, i));
+
+            for (k = 0; k < reached->len; ++k)
+                if (g_array_index(reached, guint, k) == j) break;
+            if (k == reached->len && STATE(a, j)->enabled &&
+                beside(from, STATE(a, j)))
+                g_array_append_val(reached, j);
+        }
+    all = reached->len == on;
+    g_array_free(reached, TRUE);
+    return all;
+}
+
+/*! The Ith was W by H: the ones past its edges keep their distance. */
+static void make_room(GArray *a, guint i, gint w, gint h)
+{
+    const gint x = STATE(a, i)->x, y = STATE(a, i)->y;
+    gint new_w, new_h;
+    guint j;
+
+    state_size(STATE(a, i), &new_w, &new_h);
+    for (j = 0; j < a->len; ++j) {
+        OutputState *other = STATE(a, j);
+        if (other->x >= x + w) other->x += new_w - w;
+        if (other->y >= y + h) other->y += new_h - h;
+    }
 }
 
 /* committing */
@@ -278,6 +338,7 @@ static gboolean commit(GArray *want)
             wlr_scene_get_scene_output(lw_scene, o->output);
 
         o->state = *STATE(want, i);
+        if (o->state.enabled) o->failed = FALSE;
         if (o->state.enabled)
             wlr_scene_output_layout_add_output(scene_layout,
                 wlr_output_layout_add(lw_layout, o->output, o->state.x,
@@ -526,10 +587,12 @@ static void remember(void)
     g_free(path);
 }
 
-/*! Reads the I-th monitor of a group into S. */
+/*! Reads the I-th monitor of a group into S; SAVED: with the mode it had
+  then. */
 static gboolean recall_one(GKeyFile *f, const gchar *group, guint i,
-                           OutputState *s)
+                           OutputState *s, OutputState *saved)
 {
+    const OutputState before = *s;
     struct wlr_output_mode *m;
     gint w, h, refresh;
     gboolean ok;
@@ -561,11 +624,30 @@ static gboolean recall_one(GKeyFile *f, const gchar *group, guint i,
     g_free(position);
     if (!ok) return FALSE;
 
+    *saved = *s;
+    saved->mode = NULL;
+    saved->custom_mode.width = w;
+    saved->custom_mode.height = h;
+    saved->custom_mode.refresh = refresh;
+    if (!s->enabled) {
+        /* it is not used now, but it is when the monitor comes on */
+        saved->enabled = TRUE;
+        ok = state_valid(saved);
+        saved->enabled = FALSE;
+        if (!ok) {
+            *s = before;
+            s->enabled = FALSE;
+            if (ABS((gint64)saved->x) <= MAX_POSITION &&
+                ABS((gint64)saved->y) <= MAX_POSITION) {
+                s->x = saved->x;
+                s->y = saved->y;
+            }
+            *saved = *s;
+            return TRUE;
+        }
+    }
     if (wl_list_empty(&s->output->modes)) {
-        s->mode = NULL;
-        s->custom_mode.width = w;
-        s->custom_mode.height = h;
-        s->custom_mode.refresh = refresh;
+        *s = *saved;
         return TRUE;
     }
     /* only a mode it has, as the monitor may be dark in any other: that size,
@@ -576,7 +658,12 @@ static gboolean recall_one(GKeyFile *f, const gchar *group, guint i,
             (!s->mode || ABS((gint64)m->refresh - refresh) <
              ABS((gint64)s->mode->refresh - refresh)))
             s->mode = m;
-    if (!s->mode) s->mode = wlr_output_preferred_mode(s->output);
+    if (!s->mode) {
+        s->mode = wlr_output_preferred_mode(s->output);
+        g_message("Output %s does not list the mode %dx%d it was set to; "
+                  "it gets %dx%d", s->output->name, w, h, s->mode->width,
+                  s->mode->height);
+    }
     return TRUE;
 }
 
@@ -586,7 +673,7 @@ static gboolean recall(void)
     gchar *path = state_path(), *group, key[32];
     gchar **ids = monitor_ids(&group);
     GKeyFile *f = state_load(path);
-    GArray *want = current_states();
+    GArray *want = current_states(), *saved = current_states();
     gboolean ok = g_key_file_has_group(f, group);
     guint i, j;
 
@@ -599,17 +686,28 @@ static gboolean recall(void)
             state_key(key, sizeof(key), j, "monitor");
             id = g_key_file_get_string(f, group, key, NULL);
             if ((found = !g_strcmp0(id, ids[i])))
-                ok = recall_one(f, group, j, STATE(want, i));
+                ok = recall_one(f, group, j, STATE(want, i),
+                                STATE(saved, i));
             g_free(id);
         }
         ok = ok && found;
     }
+    /* what is beside one that lost its mode was placed for that one */
+    if (ok && states_valid(want) && states_valid(saved))
+        for (i = 0; i < want->len; ++i) {
+            gint w, h;
+
+            if (!STATE(want, i)->enabled) continue;
+            state_size(STATE(saved, i), &w, &h);
+            make_room(want, i, w, h);
+        }
     /* a file never leaves the user in the dark */
     if (ok && !(states_valid(want) && any_on(want) && commit(want))) {
         g_message("The layout in %s does not work for these monitors", path);
         ok = FALSE;
     }
     g_array_free(want, TRUE);
+    g_array_free(saved, TRUE);
     g_key_file_free(f);
     g_strfreev(ids);
     g_free(group);
@@ -649,6 +747,30 @@ static void line_up(GArray *a)
     g_ptr_array_free(sorted, TRUE);
 }
 
+/*! Turns the Ith output on, at the right of the others, in the mode it
+  prefers or else in the first one that works: it may be on a cable or an
+  adapter that can't carry them all. */
+static gboolean turn_on(guint i)
+{
+    GArray *want = current_states();
+    OutputState *s = STATE(want, i);
+    struct wlr_output_mode *m, *first = s->mode;
+    gboolean ok;
+
+    put_right(want, s);
+    s->enabled = TRUE;
+    ok = commit(want);
+    if (first)
+        wl_list_for_each(m, &s->output->modes, link) {
+            if (ok) break;
+            if (m == first) continue;
+            s->mode = m;
+            ok = commit(want);
+        }
+    g_array_free(want, TRUE);
+    return ok;
+}
+
 /*! A set of monitors nothing is remembered about: the new ones come on at
   the right of the others, that close the gap an unplugged one LEFT. */
 static void set_up(gboolean left)
@@ -660,26 +782,22 @@ static void set_up(gboolean left)
 
     if (left) {
         /* the pointer could not cross the gap */
-        line_up(want);
+        if (!joined(want)) line_up(want);
         commit(want);
     }
     dark = !any_on(want);
+    g_array_free(want, TRUE);
     /* one by one, as there may be more than the graphics card can drive */
     for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
         WlrOutput *o = it->data;
-        OutputState *s;
 
-        if (!o->fresh && !dark) continue;
-        g_array_free(want, TRUE);
-        want = current_states();
-        s = STATE(want, i);
-        s->x = right_edge(want);
-        s->y = 0;
-        s->enabled = TRUE;
-        if (!commit(want))
+        /* one that failed may have had no room beside the one that LEFT */
+        if (!o->fresh && !o->failed && !dark) continue;
+        if (!turn_on(i)) {
+            o->failed = TRUE;
             g_message("Output %s could not be turned on", o->output->name);
+        }
     }
-    g_array_free(want, TRUE);
 }
 
 /*! An output asked for a change: the window it is in, in another compositor
@@ -688,9 +806,9 @@ static void set_asked(WlrOutput *o)
 {
     const struct wlr_output_state *asked = &o->asked;
     GArray *want = current_states();
-    OutputState *s = STATE(want, g_list_index(outputs, o));
-    gint w, h, new_w, new_h;
-    guint i;
+    const gint i = g_list_index(outputs, o);
+    OutputState *s = STATE(want, i);
+    gint w, h;
 
     if (asked->committed & WLR_OUTPUT_STATE_ENABLED)
         s->enabled = asked->enabled;
@@ -707,14 +825,8 @@ static void set_asked(WlrOutput *o)
         s->transform = asked->transform;
     o->asked.committed = 0;
 
-    /* the ones past its edges keep their distance */
     state_size(&o->state, &w, &h);
-    state_size(s, &new_w, &new_h);
-    for (i = 0; i < want->len; ++i) {
-        OutputState *other = STATE(want, i);
-        if (other->x >= o->state.x + w) other->x += new_w - w;
-        if (other->y >= o->state.y + h) other->y += new_h - h;
-    }
+    make_room(want, i, w, h);
     commit(want);
     g_array_free(want, TRUE);
 }
