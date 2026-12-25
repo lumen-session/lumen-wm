@@ -2846,6 +2846,8 @@ static void resnap(guint delay)
 
 static gchar *signature(void)
 {
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
     GString *g = g_string_new(NULL);
     GList *it;
     time_t now = time(NULL);
@@ -2861,6 +2863,9 @@ static gchar *signature(void)
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
     g_string_append_printf(g, "|t:%u", tray_revision());
+    /* its monitor may move, turn or change its mode */
+    g_string_append_printf(g, "|M:%d,%d,%d,%d", mon->x, mon->y, mon->width,
+                           mon->height);
     {
         GSList *a;
         for (a = S.alerts; a; a = g_slist_next(a))

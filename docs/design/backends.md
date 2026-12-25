@@ -88,8 +88,12 @@ Rules:
 - **Decorations**: server side on both. On Wayland, `xdg-decoration` asks clients not to draw their own, and the
   ones that insist go undecorated (`OB_BACKEND_CAP_DECOR_HINTS`).
 - **Sandboxed clients** (X11 has no counterpart): those a sandbox connects through `wp_security_context_v1` don't
-  see screencopy, virtual keyboard and pointer, layer-shell or foreign-toplevel (`privileged_globals` in
-  `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't separated from each other.
+  see screencopy, virtual keyboard and pointer, layer-shell, foreign-toplevel or output management
+  (`privileged_globals` in `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't separated
+  from each other.
+- **Monitors** are X11's to set up (xrandr). On Wayland the backend does it, asked by tools such as wlr-randr and
+  kanshi through `zwlr_output_manager_v1`, and remembers the layout of each set of monitors in
+  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`).
 
 ## How to get there
 

@@ -35,6 +35,7 @@ cp -R "$HERE/themes" "$WORK/home/.themes"
 start_wm() {
     rm -f "$XDG_RUNTIME_DIR"/wayland-*
     HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config \
+        XDG_STATE_HOME=$WORK/home/.local/state \
         XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} \
         LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \
         WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} \

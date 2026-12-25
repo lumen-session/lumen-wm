@@ -1,0 +1,902 @@
+/* -*- indent-tabs-mode: nil; tab-width: 4; c-basic-offset: 4; -*-
+
+   backend-wlr-outputs.c for the Lumen window manager
+
+   This program is free software; you can redistribute it and/or modify
+   it under the terms of the GNU General Public License as published by
+   the Free Software Foundation; either version 2 of the License, or
+   (at your option) any later version.
+
+   This program is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU General Public License for more details.
+
+   See the COPYING file for a copy of the GNU General Public License.
+*/
+
+/* The monitors: where each is in the layout, its rotation, mode and scale,
+   and whether it is on. Tools such as wlr-randr and kanshi change them with
+   zwlr_output_manager_v1. What they applied is kept in a file, for each set
+   of monitors that was connected together, and comes back with that set.
+
+   Every change goes through commit(): all the monitors are tested and set
+   together, and only what the backend took reaches the layout. */
+
+#include "backend-wlr-int.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <wlr/backend.h>
+#include <wlr/types/wlr_output.h>
+#include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_output_management_v1.h>
+#include <wlr/types/wlr_output_swapchain_manager.h>
+
+/* what a client or the file may ask for */
+#define MAX_MODE 16384
+#define MIN_SCALE 0.25
+#define MAX_SCALE 8
+#define MAX_POSITION 65536
+/* the smallest and largest side in the layout; cairo draws up to 32767 */
+#define MIN_SIDE 64
+#define MAX_SIDE 16384
+
+/* a file larger than this isn't ours */
+#define MAX_FILE (1024 * 1024)
+
+typedef struct wlr_output_head_v1_state OutputState;
+
+typedef struct {
+    struct wlr_output *output;
+    /* what it was last set to; an output that is off keeps the rest, for
+       when it comes on again */
+    OutputState state;
+    gboolean fresh;             /* just plugged in, not set up yet */
+    /* what it asked for itself, only the plain values of it */
+    struct wlr_output_state asked;
+    struct wl_listener frame, request_state, destroy;
+} WlrOutput;
+
+static GList *outputs;          /* WlrOutput, in the order they came */
+/* the ones that are on, as the core knows them */
+static Rect *areas;
+static guint n_areas;
+static gboolean telling;
+
+static struct wlr_backend *backend;
+static struct wlr_allocator *allocator;
+static struct wlr_renderer *renderer;
+static struct wlr_scene_output_layout *scene_layout;
+static struct wlr_output_manager_v1 *manager;
+static struct wl_listener new_output, manager_apply, manager_test;
+/* set up what was plugged in, unplugged or asked for, all at once and never
+   inside a commit: wlroots' Wayland backend waits for its host there, and
+   outputs ask for what the host says meanwhile */
+static struct wl_event_source *update;
+static gboolean unplugged;
+
+/* states: an array of them has one for each of outputs, in their order */
+
+static GArray *current_states(void)
+{
+    GArray *a = g_array_new(FALSE, FALSE, sizeof(OutputState));
+    GList *it;
+
+    for (it = outputs; it; it = g_list_next(it))
+        g_array_append_val(a, ((WlrOutput*)it->data)->state);
+    return a;
+}
+
+#define STATE(a, i) (&g_array_index(a, OutputState, i))
+
+static gboolean any_on(const GArray *a)
+{
+    guint i;
+
+    for (i = 0; i < a->len; ++i)
+        if (STATE(a, i)->enabled) return TRUE;
+    return FALSE;
+}
+
+/*! Its size in the layout, as wlr_output_effective_resolution() has it. */
+static void state_size(const OutputState *s, gint *width, gint *height)
+{
+    gint w = s->mode ? s->mode->width : s->custom_mode.width;
+    gint h = s->mode ? s->mode->height : s->custom_mode.height;
+
+    *width = (s->transform % 2 ? h : w) / s->scale;
+    *height = (s->transform % 2 ? w : h) / s->scale;
+}
+
+static gboolean state_valid(const OutputState *s)
+{
+    gint w = s->mode ? s->mode->width : s->custom_mode.width;
+    gint h = s->mode ? s->mode->height : s->custom_mode.height;
+
+    if (!s->enabled) return TRUE;
+    if (w <= 0 || h <= 0 || w > MAX_MODE || h > MAX_MODE ||
+        (!s->mode && s->custom_mode.refresh < 0) ||
+        !(s->scale >= MIN_SCALE && s->scale <= MAX_SCALE) ||
+        ABS((gint64)s->x) > MAX_POSITION || ABS((gint64)s->y) > MAX_POSITION ||
+        s->transform < WL_OUTPUT_TRANSFORM_NORMAL ||
+        s->transform > WL_OUTPUT_TRANSFORM_FLIPPED_270)
+        return FALSE;
+    state_size(s, &w, &h);
+    return MIN(w, h) >= MIN_SIDE && MAX(w, h) <= MAX_SIDE;
+}
+
+static gboolean states_valid(const GArray *a)
+{
+    guint i;
+
+    for (i = 0; i < a->len; ++i)
+        if (!state_valid(STATE(a, i))) return FALSE;
+    return TRUE;
+}
+
+/*! Moves all so that the ones on start at 0, 0, as the core wants. The ones
+  that are off move along, to be in place when they come on. */
+static void normalise(GArray *a)
+{
+    gint x = G_MAXINT, y = G_MAXINT;
+    guint i;
+
+    if (!any_on(a)) return;
+    for (i = 0; i < a->len; ++i)
+        if (STATE(a, i)->enabled) {
+            x = MIN(x, STATE(a, i)->x);
+            y = MIN(y, STATE(a, i)->y);
+        }
+    for (i = 0; i < a->len; ++i) {
+        STATE(a, i)->x -= x;
+        STATE(a, i)->y -= y;
+    }
+}
+
+/*! Where the next output to the right goes. */
+static gint right_edge(const GArray *a)
+{
+    gint w, h, x = 0;
+    guint i;
+
+    for (i = 0; i < a->len; ++i)
+        if (STATE(a, i)->enabled) {
+            state_size(STATE(a, i), &w, &h);
+            x = MAX(x, STATE(a, i)->x + w);
+        }
+    return x;
+}
+
+/* committing */
+
+/*! Whether the monitor itself has nothing to do to get from a to b. */
+static gboolean same_picture(const OutputState *a, const OutputState *b)
+{
+    if (a->enabled != b->enabled) return FALSE;
+    if (!a->enabled) return TRUE;
+    return a->mode == b->mode && a->transform == b->transform &&
+        a->scale == b->scale &&
+        a->adaptive_sync_enabled == b->adaptive_sync_enabled &&
+        (a->mode || (a->custom_mode.width == b->custom_mode.width &&
+                     a->custom_mode.height == b->custom_mode.height &&
+                     a->custom_mode.refresh == b->custom_mode.refresh));
+}
+
+/*! Sets the monitors to WANT, or only tests it. */
+static gboolean commit_monitors(const GArray *want, gboolean test)
+{
+    struct wlr_output_swapchain_manager swapchains;
+    struct wlr_backend_output_state *states;
+    gboolean ok, started = FALSE;
+    GList *it;
+    guint i;
+
+    states = g_new0(struct wlr_backend_output_state, want->len);
+    for (i = 0; i < want->len; ++i) {
+        states[i].output = STATE(want, i)->output;
+        wlr_output_state_init(&states[i].base);
+        wlr_output_head_v1_state_apply(STATE(want, i), &states[i].base);
+    }
+    wlr_output_swapchain_manager_init(&swapchains, backend);
+    ok = wlr_output_swapchain_manager_prepare(&swapchains, states,
+                                              want->len);
+    if (!test) {
+        /* a monitor comes on, or changes its mode, with a picture */
+        for (i = 0; ok && i < want->len; ++i) {
+            const OutputState *s = STATE(want, i);
+            struct wlr_scene_output_state_options options = {
+                .swapchain = NULL
+            };
+            struct wlr_scene_output *so;
+
+            if (!s->enabled) continue;
+            options.swapchain =
+                wlr_output_swapchain_manager_get_swapchain(&swapchains,
+                                                           s->output);
+            so = wlr_scene_get_scene_output(lw_scene, s->output);
+            if (!so) {
+                so = wlr_scene_output_create(lw_scene, s->output);
+                wlr_scene_output_set_position(so, s->x, s->y);
+            }
+            ok = wlr_scene_output_build_state(so, &states[i].base, &options);
+        }
+        if (ok) {
+            started = TRUE;
+            ok = wlr_backend_commit(backend, states, want->len);
+        }
+        if (ok) wlr_output_swapchain_manager_apply(&swapchains);
+    }
+    wlr_output_swapchain_manager_finish(&swapchains);
+    for (i = 0; i < want->len; ++i)
+        wlr_output_state_finish(&states[i].base);
+    g_free(states);
+    if (ok || test) return ok;
+
+    /* some may have changed before one refused */
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+        struct wlr_output_state s;
+
+        if (started) {
+            wlr_output_state_init(&s);
+            wlr_output_head_v1_state_apply(&o->state, &s);
+            if (!wlr_output_commit_state(o->output, &s))
+                g_message("Output %s could not be set back",
+                          o->output->name);
+            wlr_output_state_finish(&s);
+        }
+        if (!o->state.enabled)
+            wlr_scene_output_destroy(
+                wlr_scene_get_scene_output(lw_scene, o->output));
+    }
+    return FALSE;
+}
+
+/*! Sets the outputs and the layout to WANT, or changes nothing and returns
+  FALSE. The caller calls layout_changed(). */
+static gboolean commit(GArray *want)
+{
+    gboolean moved_only = TRUE;
+    GList *it;
+    guint i;
+
+    normalise(want);
+    for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
+        WlrOutput *o = it->data;
+        if (o->fresh || !same_picture(&o->state, STATE(want, i)))
+            moved_only = FALSE;
+    }
+    if (!moved_only && !commit_monitors(want, FALSE)) return FALSE;
+
+    for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
+        WlrOutput *o = it->data;
+        struct wlr_scene_output *so =
+            wlr_scene_get_scene_output(lw_scene, o->output);
+
+        o->state = *STATE(want, i);
+        if (o->state.enabled)
+            wlr_scene_output_layout_add_output(scene_layout,
+                wlr_output_layout_add(lw_layout, o->output, o->state.x,
+                                      o->state.y), so);
+        else {
+            wlr_output_layout_remove(lw_layout, o->output);
+            wlr_scene_output_destroy(so);
+        }
+    }
+    return TRUE;
+}
+
+/*! Tells who follows the layout: the core, only of areas that changed, layer
+  surfaces, taskbars, the pointer and output management clients. */
+static void layout_changed(gint pointer_x, gint pointer_y)
+{
+    struct wlr_output_configuration_v1 *config;
+    Rect *was = areas;
+    guint n_was = n_areas;
+    gboolean changed = FALSE, reserved;
+    GList *it;
+
+    config = wlr_output_configuration_v1_create();
+    areas = g_new0(Rect, g_list_length(outputs) + 1);
+    n_areas = 0;
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+        struct wlr_box box;
+
+        wlr_output_configuration_head_v1_create(config, o->output)->state =
+            o->state;
+        if (!o->state.enabled) continue;
+        wlr_output_layout_get_box(lw_layout, o->output, &box);
+        RECT_SET(areas[n_areas], box.x, box.y, box.width, box.height);
+        ++n_areas;
+    }
+    if (n_areas || !was) {
+        changed = n_areas != n_was ||
+            (was && memcmp(areas, was, n_areas * sizeof(Rect)));
+        g_free(was);
+    } else {
+        /* all are off: the windows stay where they are for when one comes
+           on again */
+        g_free(areas);
+        areas = was;
+        n_areas = n_was;
+    }
+
+    reserved = lw_layers_outputs_changed();
+    if (telling && (changed || reserved)) {
+        lw_begin(0);
+        if (changed) lw_events->outputs_changed();
+        else lw_events->reserved_changed();
+        lw_end();
+    }
+    lw_toplevels_place();
+    /* wlroots took it into the layout at each step of the way */
+    lw_pointer_warp(pointer_x, pointer_y, TRUE);
+    lw_pointer_refresh(0);
+    wlr_output_manager_v1_set_configuration(manager, config);
+}
+
+/* what is remembered */
+
+/*! What a monitor is known by: what it says of itself, and its connector if
+  it says nothing or its twin is connected too. */
+static gchar *monitor_id(const WlrOutput *o)
+{
+    const struct wlr_output *a = o->output;
+    gboolean twin = FALSE;
+    gchar *text, *id;
+    GList *it;
+
+    if (!a->make && !a->model && !a->serial) return g_strescape(a->name, NULL);
+    for (it = outputs; it; it = g_list_next(it)) {
+        const struct wlr_output *b = ((WlrOutput*)it->data)->output;
+        if (a != b && !g_strcmp0(a->make, b->make) &&
+            !g_strcmp0(a->model, b->model) &&
+            !g_strcmp0(a->serial, b->serial))
+            twin = TRUE;
+    }
+    text = g_strdup_printf("%s/%s/%s%s%s", a->make ? a->make : "",
+                           a->model ? a->model : "",
+                           a->serial ? a->serial : "",
+                           twin ? " on " : "", twin ? a->name : "");
+    id = g_strescape(text, NULL);
+    g_free(text);
+    return id;
+}
+
+/*! The ids of the monitors, in their order, and the name of the group that
+  has them; an id may have what a group's name may not. */
+static gchar **monitor_ids(gchar **group)
+{
+    GPtrArray *ids = g_ptr_array_new();
+    GList *it, *sorted = NULL;
+    GString *all = g_string_new(NULL);
+    gchar *sum;
+
+    for (it = outputs; it; it = g_list_next(it)) {
+        gchar *id = monitor_id(it->data);
+        g_ptr_array_add(ids, id);
+        sorted = g_list_insert_sorted(sorted, id, (GCompareFunc)strcmp);
+    }
+    for (it = sorted; it; it = g_list_next(it))
+        g_string_append_printf(all, "%s\n", (gchar*)it->data);
+    sum = g_compute_checksum_for_string(G_CHECKSUM_SHA256, all->str, -1);
+    *group = g_strconcat("monitors-", sum, NULL);
+    g_free(sum);
+    g_string_free(all, TRUE);
+    g_list_free(sorted);
+    g_ptr_array_add(ids, NULL);
+    return (gchar**)g_ptr_array_free(ids, FALSE);
+}
+
+static gchar *state_path(void)
+{
+    const gchar *dir = g_getenv("XDG_STATE_HOME");
+
+    if (dir && g_path_is_absolute(dir))
+        return g_build_filename(dir, "lumen", "outputs", NULL);
+    return g_build_filename(g_get_home_dir(), ".local", "state", "lumen",
+                            "outputs", NULL);
+}
+
+/*! What the file has; empty if it has nothing good. */
+static GKeyFile *state_load(const gchar *path)
+{
+    GKeyFile *f = g_key_file_new();
+    GError *e = NULL;
+    struct stat st;
+
+    if (stat(path, &st) < 0) return f;
+    if (!S_ISREG(st.st_mode) || st.st_size > MAX_FILE)
+        g_message("%s is not a list of monitors", path);
+    else if (!g_key_file_load_from_file(f, path, G_KEY_FILE_NONE, &e)) {
+        g_message("Could not read %s: %s", path, e->message);
+        g_error_free(e);
+        /* it may have read a part */
+        g_key_file_free(f);
+        f = g_key_file_new();
+    }
+    return f;
+}
+
+static void state_key(gchar *key, gsize size, guint i, const gchar *what)
+{
+    g_snprintf(key, size, "%u-%s", i, what);
+}
+
+/*! Keeps what the monitors are set to now, for this set of them. */
+static void remember(void)
+{
+    gchar *path = state_path(), *dir = g_path_get_dirname(path);
+    gchar *group, *data, *text, key[32];
+    gchar **ids = monitor_ids(&group);
+    GKeyFile *f = state_load(path);
+    GError *e = NULL;
+    GList *it;
+    guint i;
+
+    g_key_file_remove_group(f, group, NULL);
+    for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
+        const OutputState *s = &((WlrOutput*)it->data)->state;
+
+        state_key(key, sizeof(key), i, "monitor");
+        g_key_file_set_string(f, group, key, ids[i]);
+        state_key(key, sizeof(key), i, "enabled");
+        g_key_file_set_boolean(f, group, key, s->enabled);
+        state_key(key, sizeof(key), i, "mode");
+        text = g_strdup_printf("%dx%d@%d",
+            s->mode ? s->mode->width : s->custom_mode.width,
+            s->mode ? s->mode->height : s->custom_mode.height,
+            s->mode ? s->mode->refresh : s->custom_mode.refresh);
+        g_key_file_set_string(f, group, key, text);
+        g_free(text);
+        state_key(key, sizeof(key), i, "position");
+        text = g_strdup_printf("%d,%d", s->x, s->y);
+        g_key_file_set_string(f, group, key, text);
+        g_free(text);
+        state_key(key, sizeof(key), i, "transform");
+        g_key_file_set_integer(f, group, key, s->transform);
+        state_key(key, sizeof(key), i, "scale");
+        g_key_file_set_double(f, group, key, s->scale);
+        state_key(key, sizeof(key), i, "adaptive-sync");
+        g_key_file_set_boolean(f, group, key, s->adaptive_sync_enabled);
+    }
+    data = g_key_file_to_data(f, NULL, NULL);
+    g_mkdir_with_parents(dir, 0700);
+    /* a new file takes the old one's place */
+    if (!g_file_set_contents(path, data, -1, &e)) {
+        g_message("Could not remember the monitors: %s", e->message);
+        g_error_free(e);
+    }
+    g_free(data);
+    g_key_file_free(f);
+    g_strfreev(ids);
+    g_free(group);
+    g_free(dir);
+    g_free(path);
+}
+
+/*! Reads the I-th monitor of a group into S. */
+static gboolean recall_one(GKeyFile *f, const gchar *group, guint i,
+                           OutputState *s)
+{
+    struct wlr_output_mode *m;
+    gint w, h, refresh;
+    gboolean ok;
+    GError *e = NULL;
+    gchar key[32], *mode, *position;
+
+    state_key(key, sizeof(key), i, "enabled");
+    s->enabled = g_key_file_get_boolean(f, group, key, &e);
+    state_key(key, sizeof(key), i, "transform");
+    if (!e) s->transform = g_key_file_get_integer(f, group, key, &e);
+    state_key(key, sizeof(key), i, "scale");
+    if (!e) s->scale = g_key_file_get_double(f, group, key, &e);
+    if (e) {
+        g_error_free(e);
+        return FALSE;
+    }
+    state_key(key, sizeof(key), i, "adaptive-sync");
+    if (s->output->adaptive_sync_supported)
+        s->adaptive_sync_enabled =
+            g_key_file_get_boolean(f, group, key, NULL);
+
+    state_key(key, sizeof(key), i, "mode");
+    mode = g_key_file_get_string(f, group, key, NULL);
+    state_key(key, sizeof(key), i, "position");
+    position = g_key_file_get_string(f, group, key, NULL);
+    ok = mode && sscanf(mode, "%dx%d@%d", &w, &h, &refresh) == 3 &&
+        position && sscanf(position, "%d,%d", &s->x, &s->y) == 2;
+    g_free(mode);
+    g_free(position);
+    if (!ok) return FALSE;
+
+    if (wl_list_empty(&s->output->modes)) {
+        s->mode = NULL;
+        s->custom_mode.width = w;
+        s->custom_mode.height = h;
+        s->custom_mode.refresh = refresh;
+        return TRUE;
+    }
+    /* only a mode it has, as the monitor may be dark in any other: that size,
+       at the closest refresh, or the one it prefers */
+    s->mode = NULL;
+    wl_list_for_each(m, &s->output->modes, link)
+        if (m->width == w && m->height == h &&
+            (!s->mode || ABS((gint64)m->refresh - refresh) <
+             ABS((gint64)s->mode->refresh - refresh)))
+            s->mode = m;
+    if (!s->mode) s->mode = wlr_output_preferred_mode(s->output);
+    return TRUE;
+}
+
+/*! Sets the monitors to what is remembered of this set of them. */
+static gboolean recall(void)
+{
+    gchar *path = state_path(), *group, key[32];
+    gchar **ids = monitor_ids(&group);
+    GKeyFile *f = state_load(path);
+    GArray *want = current_states();
+    gboolean ok = g_key_file_has_group(f, group);
+    guint i, j;
+
+    for (i = 0; ok && i < want->len; ++i) {
+        gboolean found = FALSE;
+
+        for (j = 0; ok && !found && j < want->len; ++j) {
+            gchar *id;
+
+            state_key(key, sizeof(key), j, "monitor");
+            id = g_key_file_get_string(f, group, key, NULL);
+            if ((found = !g_strcmp0(id, ids[i])))
+                ok = recall_one(f, group, j, STATE(want, i));
+            g_free(id);
+        }
+        ok = ok && found;
+    }
+    /* a file never leaves the user in the dark */
+    if (ok && !(states_valid(want) && any_on(want) && commit(want))) {
+        g_message("The layout in %s does not work for these monitors", path);
+        ok = FALSE;
+    }
+    g_array_free(want, TRUE);
+    g_key_file_free(f);
+    g_strfreev(ids);
+    g_free(group);
+    g_free(path);
+    return ok;
+}
+
+/* plugging and unplugging */
+
+static gint by_x(gconstpointer a, gconstpointer b)
+{
+    const OutputState *sa = *(OutputState *const*)a;
+    const OutputState *sb = *(OutputState *const*)b;
+
+    return sa->x < sb->x ? -1 : sa->x > sb->x;
+}
+
+/*! Side by side, in the order they have; the ones that are off after them. */
+static void line_up(GArray *a)
+{
+    GPtrArray *sorted = g_ptr_array_new();
+    gint w, h, on, x = 0;
+    guint i;
+
+    for (i = 0; i < a->len; ++i) g_ptr_array_add(sorted, STATE(a, i));
+    g_ptr_array_sort(sorted, by_x);
+    for (on = 1; on >= 0; --on)
+        for (i = 0; i < sorted->len; ++i) {
+            OutputState *s = g_ptr_array_index(sorted, i);
+
+            if (s->enabled != on) continue;
+            s->x = x;
+            s->y = 0;
+            state_size(s, &w, &h);
+            x += w;
+        }
+    g_ptr_array_free(sorted, TRUE);
+}
+
+/*! A set of monitors nothing is remembered about: the new ones come on at
+  the right of the others, that close the gap an unplugged one LEFT. */
+static void set_up(gboolean left)
+{
+    GArray *want = current_states();
+    gboolean dark;
+    GList *it;
+    guint i;
+
+    if (left) {
+        /* the pointer could not cross the gap */
+        line_up(want);
+        commit(want);
+    }
+    dark = !any_on(want);
+    /* one by one, as there may be more than the graphics card can drive */
+    for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
+        WlrOutput *o = it->data;
+        OutputState *s;
+
+        if (!o->fresh && !dark) continue;
+        g_array_free(want, TRUE);
+        want = current_states();
+        s = STATE(want, i);
+        s->x = right_edge(want);
+        s->y = 0;
+        s->enabled = TRUE;
+        if (!commit(want))
+            g_message("Output %s could not be turned on", o->output->name);
+    }
+    g_array_free(want, TRUE);
+}
+
+/*! An output asked for a change: the window it is in, in another compositor
+  or on X, was resized. */
+static void set_asked(WlrOutput *o)
+{
+    const struct wlr_output_state *asked = &o->asked;
+    GArray *want = current_states();
+    OutputState *s = STATE(want, g_list_index(outputs, o));
+    gint w, h, new_w, new_h;
+    guint i;
+
+    if (asked->committed & WLR_OUTPUT_STATE_ENABLED)
+        s->enabled = asked->enabled;
+    if (asked->committed & WLR_OUTPUT_STATE_MODE) {
+        s->mode = asked->mode_type == WLR_OUTPUT_STATE_MODE_FIXED ?
+            asked->mode : NULL;
+        s->custom_mode.width = asked->custom_mode.width;
+        s->custom_mode.height = asked->custom_mode.height;
+        s->custom_mode.refresh = asked->custom_mode.refresh;
+    }
+    if (asked->committed & WLR_OUTPUT_STATE_SCALE)
+        s->scale = asked->scale;
+    if (asked->committed & WLR_OUTPUT_STATE_TRANSFORM)
+        s->transform = asked->transform;
+    o->asked.committed = 0;
+
+    /* the ones past its edges keep their distance */
+    state_size(&o->state, &w, &h);
+    state_size(s, &new_w, &new_h);
+    for (i = 0; i < want->len; ++i) {
+        OutputState *other = STATE(want, i);
+        if (other->x >= o->state.x + w) other->x += new_w - w;
+        if (other->y >= o->state.y + h) other->y += new_h - h;
+    }
+    commit(want);
+    g_array_free(want, TRUE);
+}
+
+static void update_idle(void *data)
+{
+    gboolean left = unplugged, plugged = left;
+    GList *it;
+    gint x, y;
+
+    update = NULL;
+    unplugged = FALSE;
+    lw_pointer_position(&x, &y);
+    for (it = outputs; it; it = g_list_next(it))
+        if (((WlrOutput*)it->data)->fresh) plugged = TRUE;
+    if (plugged && outputs && !recall()) set_up(left);
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+
+        o->fresh = FALSE;
+        if (o->asked.committed) set_asked(o);
+    }
+    layout_changed(x, y);
+}
+
+static void update_later(void)
+{
+    if (!update)
+        update = wl_event_loop_add_idle(
+            wl_display_get_event_loop(lw_display), update_idle, NULL);
+}
+
+static void output_frame(struct wl_listener *l, void *data)
+{
+    WlrOutput *o = wl_container_of(l, o, frame);
+    struct wlr_scene_output *so =
+        wlr_scene_get_scene_output(lw_scene, o->output);
+    struct timespec now;
+
+    if (!so) return;
+    wlr_scene_output_commit(so, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    wlr_scene_output_send_frame_done(so, &now);
+}
+
+static void output_request_state(struct wl_listener *l, void *data)
+{
+    WlrOutput *o = wl_container_of(l, o, request_state);
+    const struct wlr_output_state *s =
+        ((struct wlr_output_event_request_state*)data)->state;
+
+    if (s->committed & WLR_OUTPUT_STATE_ENABLED)
+        o->asked.enabled = s->enabled;
+    if (s->committed & WLR_OUTPUT_STATE_MODE) {
+        o->asked.mode_type = s->mode_type;
+        o->asked.mode = s->mode;
+        o->asked.custom_mode = s->custom_mode;
+    }
+    if (s->committed & WLR_OUTPUT_STATE_SCALE) o->asked.scale = s->scale;
+    if (s->committed & WLR_OUTPUT_STATE_TRANSFORM)
+        o->asked.transform = s->transform;
+    o->asked.committed |= s->committed;
+    update_later();
+}
+
+static void output_free(WlrOutput *o)
+{
+    wl_list_remove(&o->frame.link);
+    wl_list_remove(&o->request_state.link);
+    wl_list_remove(&o->destroy.link);
+    outputs = g_list_remove(outputs, o);
+    g_free(o);
+}
+
+static void output_destroy(struct wl_listener *l, void *data)
+{
+    WlrOutput *o = wl_container_of(l, o, destroy);
+
+    output_free(o);
+    unplugged = TRUE;
+    update_later();
+}
+
+static void output_new(struct wl_listener *l, void *data)
+{
+    struct wlr_output *output = data;
+    WlrOutput *o;
+
+    if (!wlr_output_init_render(output, allocator, renderer)) {
+        g_message("Output %s could not be set up", output->name);
+        return;
+    }
+    o = g_new0(WlrOutput, 1);
+    o->output = output;
+    o->fresh = TRUE;
+    o->state.output = output;
+    o->state.mode = wlr_output_preferred_mode(output);
+    o->state.custom_mode.width = output->width;
+    o->state.custom_mode.height = output->height;
+    o->state.custom_mode.refresh = output->refresh;
+    o->state.scale = output->scale;
+    o->state.transform = output->transform;
+    /* wlroots' nested backends have it on, and don't take off for it */
+    o->state.adaptive_sync_enabled =
+        output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    o->frame.notify = output_frame;
+    wl_signal_add(&output->events.frame, &o->frame);
+    o->request_state.notify = output_request_state;
+    wl_signal_add(&output->events.request_state, &o->request_state);
+    o->destroy.notify = output_destroy;
+    wl_signal_add(&output->events.destroy, &o->destroy);
+    outputs = g_list_append(outputs, o);
+    update_later();
+}
+
+/* what clients ask */
+
+static void manager_request(struct wlr_output_configuration_v1 *config,
+                            gboolean test)
+{
+    struct wlr_output_configuration_head_v1 *head;
+    GArray *want = current_states();
+    gboolean ok;
+    guint i;
+
+    wl_list_for_each(head, &config->heads, link)
+        for (i = 0; i < want->len; ++i) {
+            OutputState *s = STATE(want, i);
+
+            if (s->output != head->state.output) continue;
+            /* one that goes off keeps the rest */
+            if (head->state.enabled) *s = head->state;
+            else s->enabled = FALSE;
+        }
+    ok = states_valid(want);
+    if (ok && test)
+        ok = commit_monitors(want, TRUE);
+    else if (ok) {
+        gint x, y;
+
+        lw_pointer_position(&x, &y);
+        if ((ok = commit(want))) {
+            /* all off is for now, not for the next start */
+            if (any_on(want)) remember();
+            layout_changed(x, y);
+        }
+    }
+    g_array_free(want, TRUE);
+
+    if (ok) wlr_output_configuration_v1_send_succeeded(config);
+    else wlr_output_configuration_v1_send_failed(config);
+    wlr_output_configuration_v1_destroy(config);
+}
+
+static void handle_apply(struct wl_listener *l, void *data)
+{
+    manager_request(data, FALSE);
+}
+
+static void handle_test(struct wl_listener *l, void *data)
+{
+    manager_request(data, TRUE);
+}
+
+/* what the core asks */
+
+guint lw_output_count(void)
+{
+    if (!n_areas) {
+        /* no output yet: pretend there is one, so the core has a screen */
+        g_free(areas);
+        areas = g_new0(Rect, 1);
+        RECT_SET(areas[0], 0, 0, 1024, 768);
+        n_areas = 1;
+    }
+    return n_areas;
+}
+
+void lw_output_area(guint output, Rect *area)
+{
+    g_return_if_fail(output < n_areas);
+    *area = areas[output];
+}
+
+void lw_layout_size(gint *width, gint *height)
+{
+    guint i, n = lw_output_count();
+
+    /* the layout starts at 0, 0 */
+    *width = *height = 0;
+    for (i = 0; i < n; ++i) {
+        *width = MAX(*width, areas[i].x + areas[i].width);
+        *height = MAX(*height, areas[i].y + areas[i].height);
+    }
+}
+
+/* lifetime */
+
+void lw_outputs_tell(gboolean tell)
+{
+    telling = tell;
+}
+
+void lw_outputs_startup(struct wlr_backend *b, struct wlr_allocator *a,
+                        struct wlr_renderer *r)
+{
+    backend = b;
+    allocator = a;
+    renderer = r;
+    scene_layout = wlr_scene_attach_output_layout(lw_scene, lw_layout);
+    new_output.notify = output_new;
+    wl_signal_add(&backend->events.new_output, &new_output);
+
+    manager = wlr_output_manager_v1_create(lw_display);
+    manager_apply.notify = handle_apply;
+    wl_signal_add(&manager->events.apply, &manager_apply);
+    manager_test.notify = handle_test;
+    wl_signal_add(&manager->events.test, &manager_test);
+}
+
+void lw_outputs_shutdown(void)
+{
+    if (update) wl_event_source_remove(update);
+    update = NULL;
+    wl_list_remove(&new_output.link);
+    wl_list_remove(&manager_apply.link);
+    wl_list_remove(&manager_test.link);
+    while (outputs) output_free(outputs->data);
+    g_free(areas);
+    areas = NULL;
+    n_areas = 0;
+}

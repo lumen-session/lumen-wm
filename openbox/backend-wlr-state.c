@@ -24,7 +24,6 @@
 
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
-#include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_shell.h>
 
@@ -174,20 +173,18 @@ static void send_window(struct wl_resource *r, WlrSurface *s, gint stack)
 
 static void state_refresh(struct wl_client *client, struct wl_resource *r)
 {
-    struct wlr_box box;
     struct wlr_surface *kb = lw_seat->keyboard_state.focused_surface;
     WlrSurface *ks = kb ? lw_surface_of(kb) : NULL;
+    gint width, height;
     guint i;
 
-    wlr_output_layout_get_box(lw_layout, NULL, &box);
-    lumen_state_v1_send_screen(r, 0, 0, box.x + box.width,
-                               box.y + box.height);
+    ob_backend->layout_size(&width, &height);
+    lumen_state_v1_send_screen(r, 0, 0, width, height);
     if (current_desktop < n_workareas) {
         const Rect *a = &workareas[current_desktop];
         lumen_state_v1_send_workarea(r, a->x, a->y, a->width, a->height);
     } else
-        lumen_state_v1_send_workarea(r, 0, 0, box.x + box.width,
-                                     box.y + box.height);
+        lumen_state_v1_send_workarea(r, 0, 0, width, height);
     lumen_state_v1_send_desktops(r, desktop_count, current_desktop);
     /* the keys go to the window manager when no client has them */
     lumen_state_v1_send_focus(r, !active && (!ks || !ks->toplevel));

@@ -44,6 +44,7 @@ static struct wl_listener new_surface;
 static struct wlr_scene_tree *trees[4];
 static GList *layers;           /* WlrLayerSurface */
 static GArray *reserved;        /* StrutPartial, for the core */
+static gboolean closing;        /* several go at once; arranged after */
 /* the layer surface that has the keyboard; exclusive: it keeps it until it
    lets go */
 static struct wlr_surface *keyboard;
@@ -132,10 +133,12 @@ static gboolean reserve(const struct wlr_box *full,
     return s->left || s->top || s->right || s->bottom;
 }
 
-static void arrange(void)
+/*! Returns whether the reserved edges changed. */
+static gboolean arrange_all(void)
 {
     struct wlr_output_layout_output *lo;
     GArray *was = reserved;
+    gboolean changed;
     GList *it;
 
     reserved = g_array_new(FALSE, FALSE, sizeof(StrutPartial));
@@ -163,14 +166,43 @@ static void arrange(void)
     for (it = layers; it; it = g_list_next(it))
         place_popups(it->data);
 
-    if (!was || was->len != reserved->len ||
-        memcmp(was->data, reserved->data, was->len * sizeof(StrutPartial)))
-    {
-        lw_begin(0);
-        lw_events->reserved_changed();
-        lw_end();
-    }
+    changed = !was || was->len != reserved->len ||
+        memcmp(was->data, reserved->data, was->len * sizeof(StrutPartial));
     if (was) g_array_free(was, TRUE);
+    return changed;
+}
+
+static void arrange(void)
+{
+    if (closing || !arrange_all()) return;
+    lw_begin(0);
+    lw_events->reserved_changed();
+    lw_end();
+}
+
+/*! Its output went away, and it goes with it. */
+static void close_surface(WlrLayerSurface *ls)
+{
+    wl_list_remove(&ls->output_destroy.link);
+    wl_list_init(&ls->output_destroy.link);
+    ls->wlr->output = NULL;
+    wlr_layer_surface_v1_destroy(ls->wlr);
+}
+
+gboolean lw_layers_outputs_changed(void)
+{
+    GList *it, *next;
+
+    closing = TRUE;
+    for (it = layers; it; it = next) {
+        WlrLayerSurface *ls = it->data;
+
+        next = g_list_next(it);
+        if (!wlr_output_layout_get(lw_layout, ls->wlr->output))
+            close_surface(ls);
+    }
+    closing = FALSE;
+    return arrange_all();
 }
 
 /* the client's own requests */
@@ -268,11 +300,7 @@ static void layer_output_destroy(struct wl_listener *l, void *data)
 {
     WlrLayerSurface *ls = wl_container_of(l, ls, output_destroy);
 
-    /* its output went away, and it goes with it */
-    wl_list_remove(&ls->output_destroy.link);
-    wl_list_init(&ls->output_destroy.link);
-    ls->wlr->output = NULL;
-    wlr_layer_surface_v1_destroy(ls->wlr);
+    close_surface(ls);
 }
 
 static void layer_new(struct wl_listener *l, void *data)

@@ -25,6 +25,7 @@ static const char *const privileged[] = {
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_layer_shell_v1",
     "zwlr_foreign_toplevel_manager_v1",
+    "zwlr_output_manager_v1",
     "lumen_state_v1",
     NULL
 };

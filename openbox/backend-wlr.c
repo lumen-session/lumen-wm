@@ -16,7 +16,7 @@
 */
 
 /* The wlroots backend: Lumen as a Wayland compositor. This file starts the
-   display, the outputs and the scene, and runs wlroots' event loop inside
+   display and the scene, and runs wlroots' event loop inside
    the core's GLib main loop. */
 
 #include "backend-wlr-int.h"
@@ -32,7 +32,6 @@
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
-#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_security_context_v1.h>
@@ -51,21 +50,8 @@ static struct wlr_allocator *allocator;
 static struct wlr_security_context_manager_v1 *security_contexts;
 struct wlr_output_layout *lw_layout;
 struct wlr_compositor *lw_compositor;
-static struct wlr_scene_output_layout *scene_layout;
-static struct wl_listener new_output;
-static gboolean started = FALSE;
 static gchar *running_pid_file;  /* for --reconfigure and --exit */
 static gulong serial = 1;
-
-typedef struct {
-    struct wlr_output *output;
-    struct wlr_scene_output *scene_output;
-    struct wl_listener frame, request_state, destroy;
-} WlrOutput;
-
-static GList *outputs;          /* WlrOutput, in the order they came */
-static Rect *output_areas;
-static guint n_output_areas;
 
 guint32 lw_now(void)
 {
@@ -85,127 +71,6 @@ void lw_end(void)
     lw_events->end();
 }
 
-/* outputs */
-
-static void output_frame(struct wl_listener *l, void *data)
-{
-    WlrOutput *o = wl_container_of(l, o, frame);
-    struct timespec now;
-
-    wlr_scene_output_commit(o->scene_output, NULL);
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    wlr_scene_output_send_frame_done(o->scene_output, &now);
-}
-
-static void output_request_state(struct wl_listener *l, void *data)
-{
-    WlrOutput *o = wl_container_of(l, o, request_state);
-    const struct wlr_output_event_request_state *e = data;
-
-    wlr_output_commit_state(o->output, e->state);
-}
-
-static void outputs_changed(void)
-{
-    if (!started) return;
-    lw_begin(0);
-    lw_events->outputs_changed();
-    lw_end();
-}
-
-static void output_destroy(struct wl_listener *l, void *data)
-{
-    WlrOutput *o = wl_container_of(l, o, destroy);
-
-    wl_list_remove(&o->frame.link);
-    wl_list_remove(&o->request_state.link);
-    wl_list_remove(&o->destroy.link);
-    outputs = g_list_remove(outputs, o);
-    g_free(o);
-    outputs_changed();
-}
-
-static void output_new(struct wl_listener *l, void *data)
-{
-    struct wlr_output *output = data;
-    struct wlr_output_mode *mode;
-    struct wlr_output_layout_output *lo;
-    struct wlr_output_state state;
-    gboolean on;
-    WlrOutput *o;
-
-    wlr_output_init_render(output, allocator, renderer);
-
-    wlr_output_state_init(&state);
-    wlr_output_state_set_enabled(&state, TRUE);
-    if ((mode = wlr_output_preferred_mode(output)))
-        wlr_output_state_set_mode(&state, mode);
-    on = wlr_output_commit_state(output, &state);
-    wlr_output_state_finish(&state);
-    if (!on) {
-        g_message("Output %s could not be turned on", output->name);
-        return;
-    }
-
-    o = g_new0(WlrOutput, 1);
-    o->output = output;
-    o->frame.notify = output_frame;
-    wl_signal_add(&output->events.frame, &o->frame);
-    o->request_state.notify = output_request_state;
-    wl_signal_add(&output->events.request_state, &o->request_state);
-    o->destroy.notify = output_destroy;
-    wl_signal_add(&output->events.destroy, &o->destroy);
-    outputs = g_list_append(outputs, o);
-
-    lo = wlr_output_layout_add_auto(lw_layout, output);
-    o->scene_output = wlr_scene_output_create(lw_scene, output);
-    wlr_scene_output_layout_add_output(scene_layout, lo, o->scene_output);
-
-    outputs_changed();
-}
-
-static guint lw_output_count(void)
-{
-    GList *it;
-    guint i;
-
-    g_free(output_areas);
-    n_output_areas = MAX(g_list_length(outputs), 1);
-    output_areas = g_new0(Rect, n_output_areas);
-    for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
-        WlrOutput *o = it->data;
-        struct wlr_box box;
-
-        wlr_output_layout_get_box(lw_layout, o->output, &box);
-        RECT_SET(output_areas[i], box.x, box.y, box.width, box.height);
-    }
-    /* no output yet: pretend there is one, so the core has a screen */
-    if (!outputs)
-        RECT_SET(output_areas[0], 0, 0, 1024, 768);
-    return n_output_areas;
-}
-
-static void lw_output_area(guint output, Rect *area)
-{
-    g_return_if_fail(output < n_output_areas);
-    *area = output_areas[output];
-}
-
-static void lw_layout_size(gint *width, gint *height)
-{
-    struct wlr_box box;
-
-    wlr_output_layout_get_box(lw_layout, NULL, &box);
-    if (wlr_box_empty(&box)) {
-        *width = 1024;
-        *height = 768;
-    } else {
-        /* the core's layout starts at 0, 0 */
-        *width = box.x + box.width;
-        *height = box.y + box.height;
-    }
-}
-
 /* sandboxed clients */
 
 /* What reads or drives other clients, or draws over them. */
@@ -216,6 +81,7 @@ static const char *const privileged_globals[] = {
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_layer_shell_v1",
     "zwlr_foreign_toplevel_manager_v1",
+    "zwlr_output_manager_v1",
     "lumen_state_v1",
     NULL
 };
@@ -300,11 +166,9 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     wlr_screencopy_manager_v1_create(lw_display);
     security_contexts = wlr_security_context_manager_v1_create(lw_display);
     wl_display_set_global_filter(lw_display, global_filter, NULL);
-    new_output.notify = output_new;
-    wl_signal_add(&backend->events.new_output, &new_output);
 
     lw_scene = wlr_scene_create();
-    scene_layout = wlr_scene_attach_output_layout(lw_scene, lw_layout);
+    lw_outputs_startup(backend, allocator, renderer);
     root = &lw_scene->tree;
     for (i = 0; i < WLR_NUM_LAYERS; ++i)
         lw_layers[i] = wlr_scene_tree_create(root);
@@ -358,26 +222,24 @@ static void lw_shutdown(void)
     lw_toplevels_shutdown();
     lw_layers_shutdown();
     lw_surfaces_shutdown();
-    wl_list_remove(&new_output.link);
+    lw_outputs_shutdown();
     wlr_backend_destroy(backend);
     wl_display_destroy(lw_display);
     wlr_scene_node_destroy(&lw_scene->tree.node);
     lw_layout = NULL;           /* it went with the display */
     lw_display = NULL;
-    g_free(output_areas);
-    output_areas = NULL;
 }
 
 static gboolean lw_claim_screen(void)
 {
     /* the compositor is the window manager */
-    started = TRUE;
+    lw_outputs_tell(TRUE);
     return TRUE;
 }
 
 static void lw_release_screen(void)
 {
-    started = FALSE;
+    lw_outputs_tell(FALSE);
 }
 
 typedef struct {

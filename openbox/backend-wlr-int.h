@@ -144,6 +144,20 @@ guint32 lw_now(void);
 void lw_begin(guint32 time);
 void lw_end(void);
 
+/* backend-wlr-outputs.c: the monitors */
+struct wlr_backend;
+struct wlr_allocator;
+struct wlr_renderer;
+void lw_outputs_startup(struct wlr_backend *backend,
+                        struct wlr_allocator *allocator,
+                        struct wlr_renderer *renderer);
+void lw_outputs_shutdown(void);
+/*! Whether the core hears of changes: not before it has the screen. */
+void lw_outputs_tell(gboolean tell);
+guint lw_output_count(void);
+void lw_output_area(guint output, Rect *area);
+void lw_layout_size(gint *width, gint *height);
+
 /* backend-wlr-canvas.c: what the core draws */
 WlrLayer lw_canvas_layer(ObCanvasLayer layer);
 ObCanvasId lw_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
@@ -292,6 +306,10 @@ struct wlr_surface *lw_layer_keyboard(gboolean *exclusive);
 /*! A press on s, a layer surface, or elsewhere for NULL. */
 void lw_layer_clicked(struct wlr_surface *s);
 guint lw_reserved_edges(const StrutPartial **edges);
+/*! The monitors changed: close what was on the ones that are off, and place
+  the rest again. Returns whether the reserved edges changed; the caller
+  tells the core. */
+gboolean lw_layers_outputs_changed(void);
 
 /* backend-wlr-xwayland.c: X11 clients; without Xwayland support these do
    nothing */
@@ -333,6 +351,8 @@ void lw_publish_stacking(const ObSurfaceId *ids, guint n);
 void lw_publish_active(ObSurfaceId id);
 void lw_publish_surface_titles(ObSurfaceId id, const gchar *title,
                                const gchar *icon);
+/*! Windows or monitors moved: look again which window is on which. */
+void lw_toplevels_place(void);
 void lw_toplevel_app_id(ObSurfaceId id, const gchar *app_id);
 void lw_toplevel_states(ObSurfaceId id, ObSurfaceStates states);
 

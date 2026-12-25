@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests of the compositor alone: starts Lumen on a headless wlroots output
+# Tests of the compositor alone: starts Lumen on headless wlroots outputs
 # and runs the clients of tests/wayland. Skips where Lumen was built without
 # the Wayland backend.
 #
@@ -9,11 +9,8 @@
 set -u
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-SECURITY=${BUILD:-$ROOT/build}/security-context
-POPUPS=${BUILD:-$ROOT/build}/popups
-POINTER=${BUILD:-$ROOT/build}/pointer
-POINTER_X11=${BUILD:-$ROOT/build}/pointer-x11
-if [ ! -x "$SECURITY" ]; then
+BUILD=${BUILD:-$ROOT/build}
+if [ ! -x "$BUILD/security-context" ]; then
     echo "1..0 # SKIP built without the Wayland backend"
     exit 0
 fi
@@ -26,50 +23,127 @@ trap 'kill $wm 2>/dev/null; wait $wm 2>/dev/null; rm -rf "$WORK"' EXIT
 export XDG_RUNTIME_DIR=$WORK/run
 mkdir -m 700 "$XDG_RUNTIME_DIR" "$WORK/home"
 unset DISPLAY WAYLAND_DISPLAY
-
-HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config \
-    XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} \
-    LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \
-    WLR_BACKENDS=headless WLR_RENDERER=${WLR_RENDERER:-pixman} \
-    WLR_HEADLESS_OUTPUTS=1 XWAYLAND_NO_GLAMOR=1 \
-    "$PREFIX/bin/lumen-wm" --sm-disable --config-file "$ROOT/data/rc.xml" \
-    >"$WORK/wm.log" 2>&1 &
-wm=$!
-i=0
-until ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -q '^wayland-[0-9]*$' ||
-      [ $i -ge 50 ]; do
-    sleep 0.1; i=$((i + 1))
-done
-WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')
-export WAYLAND_DISPLAY
-# Lumen's own Xwayland, never the display the tests were started from
-X11=$(sed -n 's/.*X11 clients on DISPLAY=\(:[0-9]*\).*/\1/p' "$WORK/wm.log")
+STATE=$WORK/home/.local/state
 
 status=0
-for t in "$SECURITY" "$POPUPS" "$POINTER"; do
-    echo "# $(basename "$t")"
-    timeout 30 "$t"
+
+# start_wm OUTPUTS [VAR=VALUE...]: Lumen on that many outputs
+start_wm() {
+    outputs=$1
+    shift
+    rm -f "$XDG_RUNTIME_DIR"/wayland-*
+    env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" \
+        XDG_STATE_HOME="$STATE" \
+        XDG_DATA_DIRS="$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}" \
+        LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \
+        WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" \
+        WLR_HEADLESS_OUTPUTS="$outputs" XWAYLAND_NO_GLAMOR=1 "$@" \
+        "$PREFIX/bin/lumen-wm" --sm-disable \
+        --config-file "$ROOT/data/rc.xml" >"$WORK/wm.log" 2>&1 &
+    wm=$!
+    i=0
+    until ls "$XDG_RUNTIME_DIR" 2>/dev/null | grep -q '^wayland-[0-9]*$' ||
+          [ $i -ge 50 ]; do
+        sleep 0.1; i=$((i + 1))
+    done
+    WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-[0-9]*$')
+    export WAYLAND_DISPLAY
+    # Lumen's own Xwayland, never the display the tests were started from
+    X11=$(sed -n 's/.*X11 clients on DISPLAY=\(:[0-9]*\).*/\1/p' \
+          "$WORK/wm.log")
+}
+
+# run_test NAME [ARG...]
+run_test() {
+    echo "# $*"
+    t=$BUILD/$1
+    shift
+    timeout 30 "$t" "$@"
     s=$?
     [ $s -gt $status ] && status=$s
+    [ $s -eq 0 ] || bad=1
+}
+
+stop_wm() {
+    kill $wm
+    wait $wm
+    s=$?
+    wm=
+    if [ $s -eq 0 ]; then
+        echo "# Lumen exits cleanly"
+    else
+        echo "# FAILED: Lumen exited with status $s"
+        status=1
+        bad=1
+    fi
+    if [ $bad -ne 0 ]; then
+        echo "# window manager log:"
+        sed 's/^/#   /' "$WORK/wm.log"
+    fi
+    bad=0
+}
+bad=0
+
+start_wm 1
+run_test security-context
+run_test popups
+run_test pointer
+if [ -x "$BUILD/pointer-x11" ] && [ -n "$X11" ]; then
+    export DISPLAY="$X11"
+    run_test pointer-x11
+    unset DISPLAY
+fi
+stop_wm
+
+# monitors: a layout is set up, and found again by the next Lumen
+saved=$STATE/lumen/outputs
+start_wm 3
+run_test outputs setup
+stop_wm
+cp "$saved" "$WORK/good" || status=1
+start_wm 3
+run_test outputs restored
+if command -v wlr-randr >/dev/null; then
+    echo "# wlr-randr"
+    wlr-randr >"$WORK/randr"
+    if [ "$(grep -c 'Transform: \(90\|normal\|270\)$' "$WORK/randr")" = 3 ] &&
+       [ "$(sed -n 's/^ *Position: //p' "$WORK/randr" | sort -n |
+            tr '\n' ' ')" = "0,0 900,0 4340,0 " ]; then
+        echo "ok 1 - wlr-randr tells the same"
+    else
+        echo "not ok 1 - wlr-randr tells the same"
+        sed 's/^/#   /' "$WORK/randr"
+        status=1
+    fi
+    echo "1..1"
+fi
+stop_wm
+
+# what it cannot use: rubbish, every monitor off, values out of this world
+for change in rubbish 's/enabled=true/enabled=false/' \
+              's/scale=.*/scale=nan/' 's/scale=.*/scale=0/' \
+              's/mode=.*/mode=999999x999999@60000/' 's/mode=.*/mode=/' \
+              's/position=.*/position=2147483647,-2147483648/' \
+              's/transform=.*/transform=99/'; do
+    echo "# remembered: $change"
+    if [ "$change" = rubbish ]; then
+        head -c 4096 /dev/urandom >"$saved"
+    else
+        sed "$change" "$WORK/good" >"$saved"
+        if cmp -s "$saved" "$WORK/good"; then
+            echo "Bail out! $change changes nothing in it"
+            exit 2
+        fi
+    fi
+    start_wm 3
+    run_test outputs defaults
+    stop_wm
 done
-if [ -x "$POINTER_X11" ] && [ -n "$X11" ]; then
-    echo "# $(basename "$POINTER_X11")"
-    DISPLAY=$X11 timeout 30 "$POINTER_X11"
-    s=$?
-    [ $s -gt $status ] && status=$s
-fi
-kill $wm
-wait $wm
-s=$?
-wm=
-if [ $s -eq 0 ]; then
-    echo "# Lumen exits cleanly"
-else
-    echo "# FAILED: Lumen exited with status $s"
-    status=1
-fi
-if [ $status -ne 0 ]; then
-    echo "# window manager log:"
-    sed 's/^/#   /' "$WORK/wm.log"
-fi
+
+rm -f "$saved"
+start_wm 3 LD_PRELOAD="$BUILD/fake-monitors.so" \
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+export LUMEN_PID=$wm
+run_test outputs hotplug
+stop_wm
 exit $status

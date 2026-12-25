@@ -168,15 +168,20 @@ void lw_publish_clients(const ObSurfaceId *ids, guint n)
         active = 0;
 }
 
-void lw_publish_stacking(const ObSurfaceId *ids, guint n)
+void lw_toplevels_place(void)
 {
     GHashTableIter it;
     gpointer h;
 
-    /* windows moved, maybe to another output */
     g_hash_table_iter_init(&it, handles);
     while (g_hash_table_iter_next(&it, NULL, &h))
         update_output(h);
+}
+
+void lw_publish_stacking(const ObSurfaceId *ids, guint n)
+{
+    /* windows moved, maybe to another output */
+    lw_toplevels_place();
 }
 
 void lw_publish_active(ObSurfaceId id)
