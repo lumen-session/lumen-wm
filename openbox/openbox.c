@@ -116,8 +116,6 @@ gint main(gint argc, gchar **argv)
 
     ob_set_state(OB_STATE_STARTING);
 
-    ob_debug_startup();
-
     /* initialize the locale */
     if (!(ob_locale_msg = setlocale(LC_MESSAGES, "")))
         g_message("Couldn't set messages locale category from environment.");
@@ -133,6 +131,10 @@ gint main(gint argc, gchar **argv)
 
     /* parse the command line args, which can change the argv[0] */
     parse_args(&argc, argv);
+    /* the log is of the instance that runs, not of one that only talks to
+       it */
+    if (!remote_control)
+        ob_debug_startup();
     /* parse the environment variables */
     parse_env();
 

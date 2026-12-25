@@ -110,7 +110,8 @@ Rules:
 - **Losing the screen**: when the backend, the session, the renderer or the last backend with outputs is gone,
   Lumen exits with an error (`lost` in `ObBackendEvents`) instead of staying as a black screen, and the display
   manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
-  dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`).
+  dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`). The
+  log of the Lumen before is `openbox.log.old`.
 
 ## How to get there
 

@@ -58,11 +58,13 @@ void ob_debug_startup(void)
         g_message(_("Unable to make directory '%s': %s"),
                   dir, g_strerror(errno));
     else {
-        gchar *name = g_build_filename(obt_paths_cache_home(p),
-                                       "openbox", "openbox.log", NULL);
-        /* unlink it before opening to remove competition */
-        unlink(name);
+        gchar *name = g_build_filename(dir, "openbox.log", NULL);
+        gchar *old = g_strconcat(name, ".old", NULL);
+        /* the last one says why that session ended. moving it also removes
+           competition */
+        if (rename(name, old) < 0) unlink(name);
         log_file = fopen(name, "w");
+        g_free(old);
         g_free(name);
     }
 

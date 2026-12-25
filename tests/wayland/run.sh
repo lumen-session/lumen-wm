@@ -135,12 +135,21 @@ CONFIG=$ROOT/data/rc.xml
 # what it has to live through; its log, and what does not touch it
 start_wm 1
 check "wlroots' own messages stay out of the log" ! grep -q '^wlroots-Debug' "$LOG"
+inode=$(ls -i "$LOG")
+for arg in --version --help --reconfigure --none-such; do
+    env HOME="$WORK/home" XDG_CACHE_HOME="$WORK/home/.cache" \
+        LUMEN_BACKEND=wayland "$PREFIX/bin/lumen-wm" $arg >/dev/null 2>&1
+    check "$arg leaves the log of the Lumen that runs" \
+        test "$(ls -i "$LOG")" = "$inode"
+done
 kill -PIPE $wm
 sleep 0.3
 check "SIGPIPE does not end it" kill -0 $wm
 run_test survive hung
 stop_wm
+cp "$LOG" "$WORK/last.log"
 start_wm 1 LUMEN_WLR_DEBUG=1
+check "the last Lumen's log is kept" cmp "$WORK/last.log" "$LOG.old"
 check "with LUMEN_WLR_DEBUG they are in it" grep -q '^wlroots-Debug' "$LOG"
 run_test survive held
 stop_wm
