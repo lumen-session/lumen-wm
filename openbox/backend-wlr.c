@@ -257,6 +257,8 @@ static void unwatch_backend(void)
 static void log_glib(enum wlr_log_importance level, const char *fmt,
                      va_list args)
 {
+    /* wlroots hands over all of them */
+    if (level > wlr_log_get_verbosity()) return;
     g_logv("wlroots", level == WLR_ERROR ? G_LOG_LEVEL_MESSAGE :
            G_LOG_LEVEL_DEBUG, fmt, args);
 }

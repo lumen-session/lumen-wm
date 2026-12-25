@@ -134,12 +134,14 @@ CONFIG=$ROOT/data/rc.xml
 
 # what it has to live through; its log, and what does not touch it
 start_wm 1
+check "wlroots' own messages stay out of the log" ! grep -q '^wlroots-Debug' "$LOG"
 kill -PIPE $wm
 sleep 0.3
 check "SIGPIPE does not end it" kill -0 $wm
 run_test survive hung
 stop_wm
-start_wm 1
+start_wm 1 LUMEN_WLR_DEBUG=1
+check "with LUMEN_WLR_DEBUG they are in it" grep -q '^wlroots-Debug' "$LOG"
 run_test survive held
 stop_wm
 
