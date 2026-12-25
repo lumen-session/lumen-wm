@@ -315,6 +315,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_xwayland_startup();
     lw_state_startup();
     lw_input_startup(backend);
+    lw_constraints_startup();
 
     socket = wl_display_add_socket_auto(lw_display);
     if (!socket) {
@@ -351,6 +352,7 @@ static void lw_shutdown(void)
     wl_display_destroy_clients(lw_display);
     /* X11 windows go here, while what they are taken out of is still there */
     lw_xwayland_shutdown();
+    lw_constraints_shutdown();
     lw_input_shutdown();
     lw_state_shutdown();
     lw_toplevels_shutdown();

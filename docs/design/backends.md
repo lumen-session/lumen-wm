@@ -186,7 +186,7 @@ Every step is its own small PR, and the contract tests stay green on X11 through
    (`startupnotify.c`) and Xrm for theme files (`obrender/theme.c`, no display needed). Themes are unchanged, and
    `tools/shelf-themes.sh` checks that they still read.
 5. **backend-wlroots** (`openbox/backend-wlr*.c`): a compositor on wlroots' scene graph with xdg-shell,
-   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel and XWayland (ext-workspace waits for a wlroots
+   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel, pointer capture and XWayland (ext-workspace waits for a wlroots
    newer than 0.18, which has no server side for it). The contract tests have a Wayland driver that runs on
    wlroots' headless backend and reads back through `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered
    only with `LUMEN_TEST_PROTOCOL` set), and both drivers run in CI.

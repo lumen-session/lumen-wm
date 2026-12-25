@@ -36,6 +36,8 @@ static const char *const ordinary[] = {
     "zwp_linux_dmabuf_v1", "wl_data_device_manager", "wl_seat", "wl_output",
     "zxdg_output_manager_v1", "xdg_wm_base", "zxdg_decoration_manager_v1",
     "xdg_activation_v1", "xwayland_shell_v1",
+    /* games run in sandboxes too */
+    "zwp_relative_pointer_manager_v1", "zwp_pointer_constraints_v1",
     NULL
 };
 

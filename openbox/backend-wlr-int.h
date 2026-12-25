@@ -38,6 +38,7 @@ struct wlr_surface;
 struct wlr_output;
 struct wlr_xwayland_surface;
 struct wlr_compositor;
+struct wlr_pointer_motion_event;
 
 typedef struct _WlrCanvas WlrCanvas;
 typedef struct _WlrSurface WlrSurface;
@@ -260,6 +261,27 @@ void lw_keyboard_refocus(void);
 void lw_pointer_refresh(guint32 time);
 /*! Something that held the pointer or the keyboard went away. */
 void lw_input_forget(guintptr id);
+/*! Whether the core has the pointer or the keyboard: a grab, or a press on
+  something of its own. */
+gboolean lw_input_taken(void);
+void lw_cursor_at(gdouble *x, gdouble *y);
+/*! Put the pointer somewhere, whatever holds it, and tell who is there. */
+void lw_cursor_place(gdouble x, gdouble y);
+
+/* backend-wlr-constraints.c: pointer capture */
+void lw_constraints_startup(void);
+void lw_constraints_shutdown(void);
+/*! Begin or end holding the pointer, after it moved or what has it or the
+  keyboard changed. */
+void lw_constraints_check(void);
+/*! The same, once the core is done with what it is doing. */
+void lw_constraints_check_later(void);
+/*! Where the pointer may go from x, y on its way to to_x, to_y; FALSE if it
+  may not move. */
+gboolean lw_constrain_motion(gdouble x, gdouble y, gdouble *to_x,
+                             gdouble *to_y);
+/*! Tell the client under the pointer how far the device moved. */
+void lw_relative_motion(const struct wlr_pointer_motion_event *e);
 
 /* backend-wlr-layer.c: layer-shell */
 void lw_layers_startup(void);

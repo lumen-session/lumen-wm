@@ -96,6 +96,7 @@ if use_wayland
   foreach p : [
       wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
       wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
+      wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
       # not in wayland-protocols; vendored from wlr-protocols
       'protocols/wlr-layer-shell-unstable-v1.xml',
       # Lumen's own, for the contract tests
@@ -119,6 +120,8 @@ if use_wayland
       wl_protocol_dir / 'stable/xdg-shell/xdg-shell.xml',
       wl_protocol_dir / 'unstable/xdg-decoration/xdg-decoration-unstable-v1.xml',
       wl_protocol_dir / 'staging/xdg-activation/xdg-activation-v1.xml',
+      wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
+      wl_protocol_dir / 'unstable/relative-pointer/relative-pointer-unstable-v1.xml',
       'protocols/wlr-layer-shell-unstable-v1.xml',
       'protocols/lumen-state-v1.xml',
       # vendored: the virtual input wlroots offers
@@ -404,6 +407,7 @@ executable('lumen-wm',
   use_wayland ? [
     'openbox/backend-wlr.c',
     'openbox/backend-wlr-canvas.c',
+    'openbox/backend-wlr-constraints.c',
     'openbox/backend-wlr-input.c',
     'openbox/backend-wlr-layer.c',
     'openbox/backend-wlr-surface.c',
@@ -568,6 +572,18 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
+  executable('pointer',
+    'tests/wayland/pointer.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client, xkbcommon])
+  if use_xwayland
+    executable('pointer-x11',
+      'tests/wayland/pointer-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
+  endif
   # on a headless wlroots output, with an installed Lumen
   run_target('contract-wayland-run',
     command: ['sh', '-c', 'CONTRACT="$1" "$2" "$3"', 'sh',

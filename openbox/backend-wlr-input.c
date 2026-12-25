@@ -365,6 +365,9 @@ gboolean lw_grab_keyboard(gboolean grab, guint32 time)
 {
     kbd_grabbed = grab;
     if (!grab) g_array_set_size(core_keys, 0);
+    /* letting go may be the start of moving the focus (window switching) */
+    if (grab) lw_constraints_check();
+    else lw_constraints_check_later();
     return TRUE;
 }
 
@@ -390,15 +393,14 @@ void lw_keyboard_refocus(void)
     struct wlr_surface *s = lw_layer_keyboard(NULL);
 
     if (!s) s = client_kbd;
-    if (!s) {
+    if (!s)
         wlr_seat_keyboard_notify_clear_focus(lw_seat);
-        return;
-    }
-    if (k)
+    else if (k)
         wlr_seat_keyboard_notify_enter(lw_seat, s, k->keycodes,
                                        k->num_keycodes, &k->modifiers);
     else
         wlr_seat_keyboard_notify_enter(lw_seat, s, NULL, 0, NULL);
+    lw_constraints_check();
 }
 
 /* what is under the pointer */
@@ -688,22 +690,55 @@ void lw_pointer_refresh(guint32 time)
        restacks change what is under it */
     if (ptr_grabbed || implicit) return;
     pointer_moved(time);
+    lw_constraints_check();
+}
+
+gboolean lw_input_taken(void)
+{
+    /* a held press may still be the client's */
+    return kbd_grabbed || ptr_grabbed || (implicit && !held);
+}
+
+void lw_cursor_at(gdouble *x, gdouble *y)
+{
+    *x = cursor->x;
+    *y = cursor->y;
+}
+
+void lw_cursor_place(gdouble x, gdouble y)
+{
+    wlr_cursor_warp_closest(cursor, NULL, x, y);
+    lw_pointer_refresh(0);
+}
+
+/*! Moves the pointer as far as what holds it lets it. */
+static void cursor_to(struct wlr_input_device *dev, gdouble x, gdouble y,
+                      guint32 time)
+{
+    lw_constraints_check();
+    if (!lw_constrain_motion(cursor->x, cursor->y, &x, &y)) return;
+    wlr_cursor_warp_closest(cursor, dev, x, y);
+    pointer_moved(time);
+    lw_constraints_check();
 }
 
 static void cursor_motion(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_event *e = data;
 
-    wlr_cursor_move(cursor, &e->pointer->base, e->delta_x, e->delta_y);
-    pointer_moved(e->time_msec);
+    lw_relative_motion(e);
+    cursor_to(&e->pointer->base, cursor->x + e->delta_x,
+              cursor->y + e->delta_y, e->time_msec);
 }
 
 static void cursor_motion_absolute(struct wl_listener *l, void *data)
 {
     struct wlr_pointer_motion_absolute_event *e = data;
+    gdouble x, y;
 
-    wlr_cursor_warp_absolute(cursor, &e->pointer->base, e->x, e->y);
-    pointer_moved(e->time_msec);
+    wlr_cursor_absolute_to_layout_coords(cursor, &e->pointer->base, e->x,
+                                         e->y, &x, &y);
+    cursor_to(&e->pointer->base, x, y, e->time_msec);
 }
 
 static guint x_button(guint32 b)
@@ -855,6 +890,8 @@ static void cursor_button(struct wl_listener *l, void *data)
             }
             if (b && b->cursor != OB_CURSOR_NONE) show_cursor(b->cursor);
             core_button(button, TRUE, ev->time_msec, over, !over);
+            /* it may keep the pointer until the button is up */
+            lw_constraints_check();
             return;
         }
     }
@@ -1009,6 +1046,7 @@ gboolean lw_grab_pointer(gboolean grab, gboolean owner_events,
         wlr_seat_pointer_notify_clear_focus(lw_seat);
         crossing(crossing_over, 0, time, OB_CROSSING_GRAB);
         crossing_over = 0;
+        lw_constraints_check();
         show_cursor(c);
     } else {
         lw_pointer_refresh(time);
@@ -1025,7 +1063,12 @@ gboolean lw_pointer_position(gint *x, gint *y)
 
 void lw_pointer_warp(gint x, gint y, gboolean swallow)
 {
-    wlr_cursor_warp_closest(cursor, NULL, x, y);
+    gdouble to_x = x, to_y = y;
+
+    /* the core's own grabs end what holds the pointer; without one, that
+       stays true to the client */
+    if (!lw_constrain_motion(cursor->x, cursor->y, &to_x, &to_y)) return;
+    wlr_cursor_warp_closest(cursor, NULL, to_x, to_y);
     if (!swallow) pointer_moved(0);
 }
 
