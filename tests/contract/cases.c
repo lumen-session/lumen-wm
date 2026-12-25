@@ -961,6 +961,23 @@ static void root_menu_chooses_window(void)
     ct_window_destroy(a);
 }
 
+/* Turning the wheel sideways beside a menu's entries closes it. */
+static void sideways_wheel_closes_menu(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_settle();
+    int before = ct_popup_count();
+
+    for (int i = 0; i < 3; ++i) {
+        ct_input_root_click(2);
+        CT_EVENTUALLY(ct_popup_count() > before);
+        ct_settle();
+        /* the menu's corner is right there */
+        ct_input_root_click(6 + i % 2);
+        CT_EVENTUALLY(ct_popup_count() == before);
+    }
+}
+
 /* A spin of the wheel over the desktop switches one desktop, not one for
    every notch: until wheelDesktopTime (300 ms by default) has passed, more
    turns of the wheel do nothing. Then the wheel switches again. */
@@ -1108,6 +1125,7 @@ const ct_case ct_cases[] = {
     { "title_double_click_maximizes", title_double_click_maximizes },
     { "root_menu_opens_and_closes", root_menu_opens_and_closes },
     { "root_menu_chooses_window", root_menu_chooses_window },
+    { "sideways_wheel_closes_menu", sideways_wheel_closes_menu },
     { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
     { "drag_unmaximizes", drag_unmaximizes },

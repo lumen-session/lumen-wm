@@ -1111,6 +1111,8 @@ static void cursor_axis(struct wl_listener *l, void *data)
             if (!bb) over = 0;
         }
         core_button(b, TRUE, ev->time_msec, over, !over);
+        /* the press can close the menu it was over */
+        if (!lw_canvas_alive(over) && !lw_surface_lookup(over)) over = 0;
         core_button(b, FALSE, ev->time_msec, over, !over);
         return;
     }
