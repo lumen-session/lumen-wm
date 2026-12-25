@@ -219,4 +219,38 @@ stop_wm
 fake_seat 1
 run_test seat held
 stop_wm
+
+# must_fail WHAT: Lumen exits by itself, soon, with an error of its own
+must_fail() {
+    i=0
+    while kill -0 $wm 2>/dev/null && [ $i -lt 50 ]; do
+        sleep 0.1; i=$((i + 1))
+    done
+    if [ $i -ge 50 ]; then
+        kill -9 $wm
+        wait $wm 2>/dev/null
+        s="none: it stays"
+    else
+        wait $wm
+        s=$?
+    fi
+    wm=
+    # a crash found by a sanitizer is a 1 too
+    if [ "$s" = 1 ] && ! grep -q Sanitizer "$WORK/wm.log"; then
+        echo "ok 1 - Lumen exits with an error: $1"
+    else
+        echo "not ok 1 - Lumen exits with an error: $1 (status $s)"
+        sed 's/^/#   /' "$WORK/wm.log"
+        status=1
+    fi
+    echo "1..1"
+    bad=0
+}
+for what in backend screens session renderer; do
+    fake_seat 1
+    run_test seat lose $what
+    must_fail "the $what is gone"
+done
+fake_seat 1 FAKE_SEAT=broken
+must_fail "the backend does not start"
 exit $status

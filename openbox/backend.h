@@ -893,6 +893,10 @@ struct _ObBackendEvents {
     void (*running_requested)(guint what);
     /*! Another window manager takes over the screen (X11: --replace). */
     void (*replaced)(void);
+    /*! What the backend shows things on is gone for good (Wayland: the
+      graphics card, the seat, or the compositor it is a window of): the core
+      exits with an error. Said until it does. */
+    void (*lost)(void);
     /*! The keyboard map changed; key bindings are looked up again. */
     void (*keymap_changed)(void);
     /*! desktop is DESKTOP_ALL for every desktop; it may be out of range. */

@@ -107,6 +107,9 @@ Rules:
   decides (`XF86Switch_VT_1` to `12`): in layouts with AltGr, such as the Spanish one, only the left Alt counts. A
   virtual keyboard can't switch, and in a nested Lumen the keys are the client's. While another console shows,
   nothing is drawn and clients get no frame callbacks.
+- **Losing the screen**: when the backend, the session, the renderer or the last backend with outputs is gone,
+  Lumen exits with an error (`lost` in `ObBackendEvents`) instead of staying as a black screen, and the display
+  manager can offer to log in again.
 
 ## How to get there
 

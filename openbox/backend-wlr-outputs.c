@@ -257,6 +257,8 @@ static gboolean commit_monitors(const GArray *want, gboolean test)
     GList *it;
     guint i;
 
+    /* the last one may have gone with the backend */
+    if (!want->len) return TRUE;
     states = g_new0(struct wlr_backend_output_state, want->len);
     for (i = 0; i < want->len; ++i) {
         states[i].output = STATE(want, i)->output;

@@ -706,6 +706,12 @@ static void replaced(void)
     ob_exit_replace();
 }
 
+static void lost(void)
+{
+    g_message("There is nothing to show the session on any more. Exiting.");
+    ob_exit(1);
+}
+
 static void keymap_changed(void)
 {
     ob_set_state(OB_STATE_RECONFIGURING);
@@ -742,6 +748,7 @@ const ObBackendEvents ob_backend_events = {
     .desktop_layout_changed = screen_update_layout,
     .running_requested = running_requested,
     .replaced = replaced,
+    .lost = lost,
     .keymap_changed = keymap_changed,
     .outputs_changed = screen_resize,
     .reserved_changed = screen_update_areas,

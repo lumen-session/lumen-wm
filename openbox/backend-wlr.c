@@ -29,6 +29,10 @@
 
 #include <wlr/config.h>
 #include <wlr/backend.h>
+#if WLR_HAS_LIBINPUT_BACKEND
+#include <wlr/backend/libinput.h>
+#endif
+#include <wlr/backend/multi.h>
 #if WLR_HAS_SESSION
 #include <wlr/backend/session.h>
 #endif
@@ -48,10 +52,13 @@ struct wl_display *lw_display = NULL;
 struct wlr_scene *lw_scene = NULL;
 struct wlr_scene_tree *lw_layers[WLR_NUM_LAYERS];
 
-static struct wlr_backend *backend;
+static struct wlr_backend *backend;     /* NULL once it is gone */
 /* the seat's, NULL without one (nested, headless) */
 static struct wlr_session *session;
-static struct wl_listener session_active;
+static struct wl_listener backend_destroy, renderer_lost;
+static struct wl_listener session_active, session_destroy;
+static GList *screens;          /* wl_listener, for each backend with outputs */
+static gboolean lost;           /* there is nothing to show anything on */
 static struct wlr_renderer *renderer;
 static struct wlr_allocator *allocator;
 static struct wlr_security_context_manager_v1 *security_contexts;
@@ -111,7 +118,7 @@ static bool global_filter(const struct wl_client *client,
     return true;
 }
 
-/* the seat: other consoles */
+/* the seat: other consoles, and losing it */
 
 gboolean lw_session_away(void)
 {
@@ -139,6 +146,110 @@ static void handle_session_active(struct wl_listener *l, void *data)
     else lw_outputs_back();
 }
 
+/*! It can't go on; source_dispatch() tells the core, once wlroots is done. */
+static void lose(const gchar *what)
+{
+    if (!lost) g_message("wlroots lost its %s", what);
+    lost = TRUE;
+}
+
+static void forget(struct wl_listener *l)
+{
+    wl_list_remove(&l->link);
+    wl_list_init(&l->link);
+}
+
+static void handle_session_destroy(struct wl_listener *l, void *data)
+{
+    forget(&session_active);
+    forget(&session_destroy);
+    session = NULL;
+    lose("session");
+}
+
+static void handle_renderer_lost(struct wl_listener *l, void *data)
+{
+    lose("GPU");
+}
+
+static void screen_free(gpointer l)
+{
+    wl_list_remove(&((struct wl_listener*)l)->link);
+    g_free(l);
+}
+
+static void handle_screen_destroy(struct wl_listener *l, void *data)
+{
+    screens = g_list_remove(screens, l);
+    screen_free(l);
+    if (!screens) lose("screen");
+}
+
+static void screen_watch(struct wlr_backend *b, void *data)
+{
+    struct wl_listener *l;
+
+#if WLR_HAS_LIBINPUT_BACKEND
+    if (wlr_backend_is_libinput(b)) return;
+#endif
+    l = g_new0(struct wl_listener, 1);
+    l->notify = handle_screen_destroy;
+    wl_signal_add(&b->events.destroy, l);
+    screens = g_list_prepend(screens, l);
+}
+
+/*! Takes everyone off a signal that is about to be freed. */
+static void signal_clear(struct wl_signal *s)
+{
+    while (!wl_list_empty(&s->listener_list)) {
+        struct wl_list *link = s->listener_list.next;
+        wl_list_remove(link);
+        wl_list_init(link);
+    }
+}
+
+static void handle_backend_destroy(struct wl_listener *l, void *data)
+{
+    signal_clear(&backend->events.new_input);
+    signal_clear(&backend->events.new_output);
+    forget(&backend_destroy);
+    backend = NULL;
+    lose("backend");
+}
+
+/*! Watches for the end of what the backend runs on. WLR_BACKENDS makes one
+  that stays when all in it are gone, so those are watched too. */
+static void watch_backend(void)
+{
+    backend_destroy.notify = handle_backend_destroy;
+    wl_signal_add(&backend->events.destroy, &backend_destroy);
+    renderer_lost.notify = handle_renderer_lost;
+    wl_signal_add(&renderer->events.lost, &renderer_lost);
+    if (wlr_backend_is_multi(backend))
+        wlr_multi_for_each_backend(backend, screen_watch, NULL);
+
+    wl_list_init(&session_active.link);
+    wl_list_init(&session_destroy.link);
+#if WLR_HAS_SESSION
+    if (session) {
+        session_active.notify = handle_session_active;
+        wl_signal_add(&session->events.active, &session_active);
+        session_destroy.notify = handle_session_destroy;
+        wl_signal_add(&session->events.destroy, &session_destroy);
+    }
+#endif
+}
+
+static void unwatch_backend(void)
+{
+    forget(&backend_destroy);
+    forget(&renderer_lost);
+    forget(&session_active);
+    forget(&session_destroy);
+    g_list_free_full(screens, screen_free);
+    screens = NULL;
+}
+
 /* lifetime */
 
 /*! What wlroots says, in a domain of its own: a client that dies is enough
@@ -161,6 +272,8 @@ static gchar *pid_file(const gchar *socket)
     g_free(name);
     return path;
 }
+
+static void lw_shutdown(void);
 
 static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
                             const ObBackendEvents *events)
@@ -189,6 +302,10 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     }
     wlr_renderer_init_wl_display(renderer, lw_display);
     allocator = wlr_allocator_autocreate(backend, renderer);
+    if (!allocator) {
+        g_message("wlroots could not create an allocator");
+        return FALSE;
+    }
 
     lw_compositor = wlr_compositor_create(lw_display, 5, renderer);
     wlr_subcompositor_create(lw_display);
@@ -215,21 +332,17 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_constraints_startup();
     /* last, so its tree is above all the others */
     lw_lock_startup(backend);
-    wl_list_init(&session_active.link);
-#if WLR_HAS_SESSION
-    if (session) {
-        session_active.notify = handle_session_active;
-        wl_signal_add(&session->events.active, &session_active);
-    }
-#endif
+    watch_backend();
 
     socket = wl_display_add_socket_auto(lw_display);
     if (!socket) {
         g_message("Could not make a Wayland socket");
+        lw_shutdown();
         return FALSE;
     }
     if (!wlr_backend_start(backend)) {
         g_message("wlroots could not start its backend");
+        lw_shutdown();
         return FALSE;
     }
     /* what Lumen starts (autostart, actions) runs on this display */
@@ -250,7 +363,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
 static void lw_shutdown(void)
 {
     if (!lw_display) return;
-    wl_list_remove(&session_active.link);
+    unwatch_backend();
     if (running_pid_file) {
         unlink(running_pid_file);
         g_free(running_pid_file);
@@ -297,20 +410,24 @@ static gboolean source_prepare(GSource *s, gint *timeout)
 {
     wl_display_flush_clients(lw_display);
     *timeout = -1;
-    return FALSE;
+    return lost;
 }
 
 static gboolean source_check(GSource *s)
 {
     WlrSource *ws = (WlrSource*)s;
 
-    return g_source_query_unix_fd(s, ws->fd) & G_IO_IN;
+    return lost || g_source_query_unix_fd(s, ws->fd) & G_IO_IN;
 }
 
 static gboolean source_dispatch(GSource *s, GSourceFunc cb, gpointer data)
 {
-    wl_event_loop_dispatch(wl_display_get_event_loop(lw_display), 0);
-    wl_display_flush_clients(lw_display);
+    if (!lost) {
+        wl_event_loop_dispatch(wl_display_get_event_loop(lw_display), 0);
+        wl_display_flush_clients(lw_display);
+    }
+    /* from here, as the main loop runs and wlroots is done */
+    if (lost) lw_events->lost();
     return G_SOURCE_CONTINUE;
 }
 
