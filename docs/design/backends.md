@@ -101,6 +101,12 @@ Rules:
   An opaque cover sits above the whole scene and only lock surfaces get input until the lock's client unlocks. If
   that client dies the session stays locked, and another one can take over. lumen-power
   starts swaylock when the screen goes black and when logind asks, and again if it dies.
+- **Logging in without a display manager** (Wayland only): a display manager's screen and the session are two programs
+  that take the graphics card from each other, which shows as a black screen. `lumen-login@USER.service` starts the
+  session at boot instead, locked: `LUMEN_START_LOCKED` is the command that locks it, and Lumen shows only
+  `LUMEN_LOGIN_PICTURE` until that unlocks, starts it again if it dies, and ends with an error if it can't, after which
+  systemd falls back to LightDM. The password is asked for by swaylock, through `lumen-swaylock`, that gives it the
+  wallpaper, the colours and the font of the settings. Nothing enables the service.
 - **Nobody there**: X counts the idleness, blanks the screen and turns the monitors off itself (MIT-SCREEN-SAVER,
   DPMS), told by lumen-power with `xset`. On Wayland the compositor only tells (`backend-wlr-idle.c`): a client asks
   for the times with ext-idle-notify, and turns the monitors off with wlr-output-power-management; lumen-power has a

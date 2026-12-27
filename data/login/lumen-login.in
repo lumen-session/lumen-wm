@@ -1,0 +1,18 @@
+#!/bin/sh
+# lumen-login SESSION [ARG...]: runs a Wayland session of Lumen that starts
+# locked, without a login screen before it: lumen-login.service starts it, and
+# the screen lock asks for the password.
+
+# at boot the graphics card may take a while
+i=0
+until grep -qsx connected /sys/class/drm/card*-*/status || [ $i -ge 100 ]; do
+    sleep 0.1
+    i=$((i + 1))
+done
+
+LOCKER=${LUMEN_LOCKER:-@bindir@/lumen-swaylock}
+export LUMEN_BACKEND=wayland LUMEN_START_LOCKED="$LOCKER"
+# the screen lock's own pictures, so that nothing changes as it comes
+LUMEN_LOGIN_PICTURE=$("$LOCKER" --pictures) || LUMEN_LOGIN_PICTURE=
+export LUMEN_LOGIN_PICTURE
+exec "$@"

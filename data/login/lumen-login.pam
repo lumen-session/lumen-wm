@@ -1,0 +1,10 @@
+# lumen-login@.service: nobody is asked for a password here, the screen lock
+# does; only systemd uses this
+auth      required   pam_deny.so
+@include common-account
+session   required   pam_limits.so
+session   required   pam_loginuid.so
+session   required   pam_env.so readenv=1
+session   required   pam_env.so readenv=1 envfile=/etc/default/locale
+@include common-session
+password  required   pam_deny.so

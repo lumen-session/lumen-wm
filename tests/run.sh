@@ -12,6 +12,7 @@ export BUILD=${BUILD:-$PWD/build}
 export ITEM=$BUILD/tray-item CONTRACT=$BUILD/contract-x11
 [ -d "$BUILD" ] && t meson test -C "$BUILD" --print-errorlogs
 t tests/contract/run.sh "$PREFIX"
+t tests/login/run.sh "$PREFIX"
 t tests/tray/run.sh "$PREFIX"
 t tests/shelf/run.sh "$PREFIX"
 t tests/shelf/attention.sh "$PREFIX"

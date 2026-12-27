@@ -894,6 +894,22 @@ endforeach
 # the shelf's player
 install_data('desktop/lumen-media', install_dir: bindir,
              install_mode: 'rwxr-xr-x')
+if use_wayland
+  # the screen lock with the look of the settings, and a session that starts
+  # with it instead of with a display manager; nothing enables the service
+  login = configuration_data()
+  login.set('bindir', prefix / bindir)
+  login.set('datadir', prefix / get_option('datadir'))
+  foreach f : [['desktop/lumen-swaylock.in', bindir, 'rwxr-xr-x'],
+               ['data/login/lumen-login.in', bindir, 'rwxr-xr-x'],
+               ['data/login/lumen-login@.service.in',
+                'lib/systemd/system', 'rw-r--r--']]
+    configure_file(input: f[0], output: '@BASENAME@', configuration: login,
+                   install_dir: f[1], install_mode: f[2])
+  endforeach
+  install_data('data/login/lumen-login.pam', rename: 'lumen-login',
+               install_dir: get_option('sysconfdir') / 'pam.d')
+endif
 if nls
   subdir('po')
 endif
