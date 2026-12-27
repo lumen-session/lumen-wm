@@ -788,6 +788,7 @@ const ObBackend ob_backend_wlr = {
     .canvas_present = lw_canvas_present,
     .canvas_fill = lw_canvas_fill,
     .canvas_set_border = lw_canvas_set_border,
+    .canvas_set_edge = lw_canvas_set_edge,
     .canvas_set_outline = lw_canvas_set_outline,
     .canvas_set_input = lw_canvas_set_input,
     .canvas_set_effects = lw_canvas_set_effects,

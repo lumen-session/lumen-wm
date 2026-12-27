@@ -90,8 +90,8 @@ keeps that behaviour for now).
   it is X11 only, with no wlroots needed.
 - [x] `backend-wlroots` skeleton: outputs, the scene graph, the seat, keyboard bindings through xkbcommon,
   virtual keyboards and pointers (wtype, wlrctl).
-- [x] Windows through xdg-shell, with server-side decorations through xdg-decoration; a client without
-  xdg-decoration draws its own and gets no frame. xdg-activation brings a window forward.
+- [x] Windows through xdg-shell, with server-side decorations through xdg-decoration, or KDE's
+  protocol, which GTK 3 speaks; a client with neither draws its own and gets no frame. xdg-activation brings a window forward.
 - [x] Shelf, menus and popups as scene nodes; layer-shell for external panels, backgrounds and launchers, whose
   exclusive zones count as struts.
 - [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.18, so pagers wait for

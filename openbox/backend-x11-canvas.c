@@ -386,6 +386,8 @@ void x11_canvas_set_border(ObCanvasId c, gint width, guint32 argb)
         XSetWindowBorder(obt_display, (Window)c, x11_pixel(argb));
 }
 
+void x11_canvas_set_edge(ObCanvasId c, gint width, guint32 argb) {}
+
 void x11_canvas_set_outline(ObCanvasId c, const ObImage *mask)
 {
     Pixmap bits;

@@ -242,7 +242,36 @@ else
     run_test fades still
 fi
 stop_wm
-rm "$WORK/home/.config/picom/picom.conf"
+
+# round corners, with the frame's line around them; without OpenGL, square
+printf 'corner-radius = 20;\nshadow = false;\nrules = (\n  { match = "!focused && window_type = '"'normal'"'"; dim = 0.0; }\n);\n' \
+    >"$WORK/home/.config/picom/picom.conf"
+mkdir -p "$WORK/home/.themes/Line/openbox-3"
+cat >"$WORK/home/.themes/Line/openbox-3/themerc" <<'EOF'
+border.width: 6
+padding.width: 4
+window.handle.width: 0
+window.client.padding.width: 0
+window.*.title.bg: flat solid
+window.*.title.bg.color: #303030
+window.*.label.bg: parentrelative
+window.*.title.separator.color: #303030
+window.active.border.color: #00ff00
+window.inactive.border.color: #008000
+EOF
+CONFIG=$WORK/line.xml
+sed -e 's|<name>Clearlooks</name>|<name>Line</name>|' -e 's|<gap>8</gap>|<gap>0</gap>|' \
+    -e 's|<keyboard>|&<keybind key="W-t"><action name="Maximize"><direction>vertical</direction></action></keybind>|' \
+    "$ROOT/data/rc.xml" >"$CONFIG"
+start_wm 1
+if [ "${WLR_RENDERER:-pixman}" = gles2 ]; then
+    run_test corners
+else
+    run_test corners square
+fi
+stop_wm
+CONFIG=$ROOT/data/rc.xml
+rm -r "$WORK/home/.config/picom/picom.conf" "$WORK/home/.themes"
 
 # the shelf hears the pointer, solid and translucent
 for opacity in 100 65; do

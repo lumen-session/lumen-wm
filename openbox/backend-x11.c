@@ -2138,6 +2138,7 @@ const ObBackend ob_backend_x11 = {
     .canvas_present = x11_canvas_present,
     .canvas_fill = x11_canvas_fill,
     .canvas_set_border = x11_canvas_set_border,
+    .canvas_set_edge = x11_canvas_set_edge,
     .canvas_set_outline = x11_canvas_set_outline,
     .canvas_set_input = x11_canvas_set_input,
     .canvas_set_effects = x11_canvas_set_effects,

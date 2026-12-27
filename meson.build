@@ -627,6 +627,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
+  executable('corners',
+    'tests/wayland/corners.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   executable('shelf',
     'tests/wayland/shelf.c',
     contract_protocols,

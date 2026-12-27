@@ -158,7 +158,8 @@ typedef struct {
     GLuint id;
     GLint tex, mask, norm, offset, target, size, radius, scale, mask_box,
         opacity, whole, blurred, origin, body, lens, sharp, ratio, turn, bending,
-        edge_width, parting, clear, ripple, phase, seed, was, was_box, mixing, seen;
+        edge_width, parting, clear, ripple, phase, seed, was, was_box, mixing, seen,
+        frame, frame_width;
 } Program;
 
 enum { A_DST, A_SRC, A_POS };
@@ -197,6 +198,8 @@ typedef struct {
     gfloat whole;                       /* as glass_whole() says */
     gfloat seed[2];
     gint radius;                        /* of its corners */
+    gint frame_width;                   /* of the line along them */
+    gfloat frame[4];
     /* all but SILK and DUST: where the window shows now, and how much */
     struct wlr_fbox at;
     gfloat seen;
@@ -844,8 +847,23 @@ static const gchar final_src[] = FRAGMENT LENS
     "    gl_FragColor = vec4(rgb * a, a);\n"
     "}\n";
 
-/* what was under a corner, outside of its round, or of what a client drew */
-static const gchar corner_src[] = FRAGMENT
+/* how much of a point is on the line along a window's sides, whose inner
+   corners are round as well. q: how far it is past the inside of the window's
+   corner, from its middle */
+#define FRAME \
+    "uniform vec4 frame;\n" \
+    "uniform float frame_width;\n" \
+    "float framed(vec2 q, float radius, float scale) {\n" \
+    "    float r = max(radius - frame_width, 0.0);\n" \
+    "    vec2 p = q - radius + frame_width + r;\n" \
+    "    float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - r;\n" \
+    "    return frame_width > 0.0 ? clamp(0.5 + d * scale, 0.0, 1.0) *\n" \
+    "        step(0.0, min(q.x, q.y)) : 0.0;\n" \
+    "}\n"
+
+/* what was under a corner, outside of its round, or of what a client drew;
+   and the window's line inside of it, which is drawn straight */
+static const gchar corner_src[] = FRAGMENT FRAME
     "uniform vec2 size;\n"
     "uniform float radius, scale;\n"
     "#ifdef MASK\n"
@@ -861,13 +879,17 @@ static const gchar corner_src[] = FRAGMENT
     "    float d = length(max(q, 0.0)) - radius;\n"
     "    float a = clamp(0.5 + d * scale, 0.0, 1.0);\n"
     "#endif\n"
-    "    gl_FragColor = vec4(texture2D(tex, uv).rgb * a, a);\n"
+    "    vec4 c = vec4(texture2D(tex, uv).rgb * a, a);\n"
+    "#ifndef MASK\n"
+    "    c += frame * framed(q, radius, scale) * (1.0 - a);\n"
+    "#endif\n"
+    "    gl_FragColor = c;\n"
     "}\n";
 
 /* a window's picture, bent (at.x is how lit it is) or in specks (minus how
    much of each is seen); size is the picture's, in pixels, and body where
    in it the window is, with its shadow around */
-static const gchar mesh_src[] = FRAGMENT LENS
+static const gchar mesh_src[] = FRAGMENT LENS FRAME
     "uniform PICTURE mask, was;\n"
     "uniform vec2 size, origin;\n"
     "uniform float blurred, radius, mixing, seen, whole;\n"
@@ -899,9 +921,12 @@ static const gchar mesh_src[] = FRAGMENT LENS
     "    vec2 half_size = body.zw * 0.5;\n"
     "    vec2 r = abs(uv * size - body.xy - half_size) - half_size;\n"
     "    float inside = step(max(r.x, r.y), 0.0);\n"
-    "    if (radius > 0.0)\n"
+    "    if (radius > 0.0) {\n"
+    "        float f = framed(r + radius, radius, 1.0) * inside;\n"
+    "        c = c * (1.0 - f * frame.a) + frame * f;\n"
     "        c *= mix(1.0, clamp(0.5 + radius -\n"
     "            length(max(r + radius, 0.0)), 0.0, 1.0), inside);\n"
+    "    }\n"
     "    if (blurred > 0.0) {\n"
     "        float a = (1.0 - c.a) * smoothstep(whole / 8.0, whole, c.a) *\n"
     "            inside;\n"
@@ -984,6 +1009,8 @@ static gboolean program(Program *p, const gchar *head, const gchar *src)
         p->was_box = glGetUniformLocation(p->id, "was_box");
         p->mixing = glGetUniformLocation(p->id, "mixing");
         p->seen = glGetUniformLocation(p->id, "seen");
+        p->frame = glGetUniformLocation(p->id, "frame");
+        p->frame_width = glGetUniformLocation(p->id, "frame_width");
     }
     if (v) glDeleteShader(v);
     if (f) glDeleteShader(f);
@@ -1820,6 +1847,19 @@ static void corner_copied(struct wl_listener *l, void *data)
     gl_end(&saved);
 }
 
+/*! The line along the sides of a window, as it shows. */
+static gint frame_line(const WlrCanvas *c, gfloat rgba[4])
+{
+    /* what darkens a window without the focus is under its corners */
+    const gfloat lit = (c->dim ? 1 - dim : 1) / 255;
+
+    rgba[0] = (c->edge_argb >> 16 & 0xff) * lit;
+    rgba[1] = (c->edge_argb >> 8 & 0xff) * lit;
+    rgba[2] = (c->edge_argb & 0xff) * lit;
+    rgba[3] = 1;
+    return c->edge_width;
+}
+
 static void corner_restored(struct wl_listener *l, void *data)
 {
     Corner *k = wl_container_of(l, k, restore);
@@ -1837,6 +1877,7 @@ static void corner_restored(struct wl_listener *l, void *data)
     Saved saved;
     Vertex v[6];
     gint i, lx, ly;
+    gfloat frame[4];
 
     /* nothing drawn there now: it is as it was left */
     if (copied[n] != k) return;
@@ -1873,6 +1914,12 @@ static void corner_restored(struct wl_listener *l, void *data)
         e->output->output->height);
     glUniform2f(p->size, w, h);
     glUniform1f(p->radius, r);
+    glUniform1f(p->frame_width, k->of->client ? 0 : frame_line(c, frame));
+    if (!k->of->client) {
+        /* see-through as the rest of it */
+        for (i = 0; i < 4; ++i) frame[i] *= k->over->opacity;
+        glUniform4fv(p->frame, 1, frame);
+    }
     glUniform1f(p->scale, m.scale);
     if (p != &cornered[0]) {
         use_texture(p->mask, 1, &attribs);
@@ -2615,6 +2662,7 @@ static gboolean picture_take(Effect *e, WlrCanvas *c,
     if (!wlr_box_intersection(&pic, &pic, &limit)) return FALSE;
     e->pic = pic;
     e->radius = c->corners ? c->corners->radius : 0;
+    e->frame_width = frame_line(c, e->frame);
     w = ceil(pic.width * k);
     h = ceil(pic.height * k);
 
@@ -2795,6 +2843,8 @@ static void effect_drawn(struct wl_listener *l, void *data)
             glUniform2f(p->size, e->pic.width, e->pic.height);
             glUniform4f(p->body, -e->pic.x, -e->pic.y, e->width, e->height);
             glUniform1f(p->radius, e->radius);
+            glUniform1f(p->frame_width, e->frame_width);
+            glUniform4fv(p->frame, 1, e->frame);
             v = e->kind == SILK ? silk_mesh(e, &m, &count) :
                 e->kind == DUST ? dust_mesh(e, &m, &count) :
                 flat_mesh(e, &m, &count);

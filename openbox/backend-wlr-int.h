@@ -96,6 +96,8 @@ struct _WlrCanvas {
     gint body_radius;
     gint border_width;
     guint32 border_argb;
+    gint edge_width;            /* canvas_set_edge */
+    guint32 edge_argb;
     gint x, y, width, height;
     gboolean shown;
     gboolean minimized;         /* it was hidden for that */
@@ -232,6 +234,7 @@ void lw_canvas_show(ObCanvasId c, gboolean show);
 void lw_canvas_present(ObCanvasId c, const ObImage *img, const Rect *damage);
 void lw_canvas_fill(ObCanvasId c, guint32 argb);
 void lw_canvas_set_border(ObCanvasId c, gint width, guint32 argb);
+void lw_canvas_set_edge(ObCanvasId c, gint width, guint32 argb);
 void lw_canvas_set_outline(ObCanvasId c, const ObImage *mask);
 void lw_canvas_set_input(ObCanvasId c, const Rect *rects, guint n);
 void lw_canvas_set_strut(ObCanvasId c, const StrutPartial *strut);
