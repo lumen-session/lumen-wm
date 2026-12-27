@@ -172,6 +172,8 @@ extern struct wlr_seat *lw_seat;
 extern struct wlr_output_layout *lw_layout;
 extern struct wlr_compositor *lw_compositor;
 guint32 lw_now(void);
+/*! Lumen can't go on: it ends, with an error, once it is back in its loop. */
+void lw_give_up(void);
 /*! Start one event for the core, and end it. */
 void lw_begin(guint32 time);
 void lw_end(void);
@@ -213,6 +215,10 @@ void lw_welcome_forget(const struct wlr_output *output);
 void lw_welcome_frame(void);
 /*! There is a wallpaper more. */
 void lw_welcome_wallpaper(void);
+/*! The session starts locked: the picture is on the lock's cover, in TREE,
+  and stays until it is unlocked. */
+void lw_welcome_cover(struct wlr_scene_tree *tree);
+void lw_welcome_uncover(void);
 
 /* backend-wlr-canvas.c: what the core draws */
 /*! A copy of a picture, for the scene. */
@@ -471,6 +477,8 @@ gboolean lw_layers_outputs_changed(void);
 struct wlr_backend;
 void lw_lock_startup(struct wlr_backend *backend);
 void lw_lock_shutdown(void);
+/*! Starts what unlocks a session that started locked. */
+void lw_lock_run(void);
 /*! The session is locked: nothing but lock surfaces shows or gets input. */
 gboolean lw_locked(void);
 struct wlr_surface *lw_lock_surface_at(gdouble x, gdouble y, gdouble *sx,

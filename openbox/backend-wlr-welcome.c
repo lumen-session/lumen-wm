@@ -20,14 +20,18 @@
    once the wallpaper is there under it.
 
    LUMEN_LOGIN_PICTURE has the picture, a PNG, or several with colons between
-   them: each monitor gets the one whose shape is the most like its own, as
-   the login screen may have one for those on their side. Without it there is
-   none of this. */
+   them: each monitor gets the one that is for its connector, as in
+   DP-1=/a.png, or else the one whose shape is the most like its own, as the
+   login screen may have one for those on their side. Without it there is none
+   of this.
+
+   In a session that starts locked it shows until it is unlocked. */
 
 #include "backend-wlr-int.h"
 
 #include <cairo.h>
 #include <math.h>
+#include <string.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_output.h>
 
@@ -41,15 +45,21 @@
 #define SEEN_THROUGH 0.99
 
 typedef struct {
+    gchar *output;                      /* the connector it is for, or NULL */
+    struct wlr_buffer *buffer;
+} Picture;
+
+typedef struct {
     const struct wlr_output *output;    /* only to tell them apart */
     struct wlr_scene_buffer *node;
 } Cover;
 
 static struct wlr_scene_tree *tree;     /* NULL: there is nothing to do */
-static GSList *pictures;                /* struct wlr_buffer */
+static GSList *pictures;                /* Picture */
 static GSList *covers;                  /* Cover */
 static struct wl_event_source *timer;
 static gboolean fading;
+static gboolean held;                   /* until it is unlocked */
 static guint32 since;                   /* its first frame; 0 before it */
 
 static struct wlr_buffer *load(const gchar *path)
@@ -92,6 +102,15 @@ static bool takes_no_input(struct wlr_scene_buffer *b, double *x, double *y)
     return false;
 }
 
+static void picture_free(gpointer data)
+{
+    Picture *p = data;
+
+    wlr_buffer_drop(p->buffer);
+    g_free(p->output);
+    g_free(p);
+}
+
 static void end(void)
 {
     if (!tree) return;
@@ -99,7 +118,7 @@ static void end(void)
     tree = NULL;
     g_slist_free_full(covers, g_free);
     covers = NULL;
-    g_slist_free_full(pictures, (GDestroyNotify)wlr_buffer_drop);
+    g_slist_free_full(pictures, picture_free);
     pictures = NULL;
     wl_event_source_remove(timer);
     timer = NULL;
@@ -149,7 +168,24 @@ void lw_welcome_frame(void)
 
 void lw_welcome_wallpaper(void)
 {
-    if (tree && covers && lw_layers_wallpapers()) go();
+    if (tree && covers && !held && lw_layers_wallpapers()) go();
+}
+
+void lw_welcome_cover(struct wlr_scene_tree *over)
+{
+    if (!tree) return;
+    wlr_scene_node_reparent(&tree->node, over);
+    held = TRUE;
+    wl_event_source_timer_update(timer, 0);
+}
+
+void lw_welcome_uncover(void)
+{
+    if (!tree || !held) return;
+    wlr_scene_node_reparent(&tree->node, &lw_scene->tree);
+    held = FALSE;
+    wl_event_source_timer_update(timer, PATIENCE);
+    lw_welcome_wallpaper();
 }
 
 static Cover *cover(const struct wlr_output *output)
@@ -187,11 +223,16 @@ void lw_welcome_place(struct wlr_output *output, const Rect *area)
     if ((so = wlr_scene_get_scene_output(lw_scene, output)))
         wlr_scene_output_set_position(so, area->x, area->y);
     for (it = pictures; it; it = g_slist_next(it)) {
-        struct wlr_buffer *b = it->data;
-        const gdouble d = fabs(log(shape * b->height / b->width));
+        const Picture *p = it->data;
+        const gdouble d =
+            fabs(log(shape * p->buffer->height / p->buffer->width));
 
+        if (!g_strcmp0(p->output, output->name)) {
+            best = p->buffer;
+            break;
+        }
         if (best && d >= off) continue;
-        best = b;
+        best = p->buffer;
         off = d;
     }
     if (!c) {
@@ -224,13 +265,22 @@ void lw_welcome_startup(void)
     /* not for a Lumen started from this one, nor for it when it restarts */
     g_unsetenv("LUMEN_LOGIN_PICTURE");
     for (i = 0; path[i]; ++i) {
-        struct wlr_buffer *b = *path[i] ? load(path[i]) : NULL;
-        if (b) pictures = g_slist_append(pictures, b);
+        /* a path starts with a slash, and no connector has one */
+        const gchar *file = strchr(path[i], '/');
+        struct wlr_buffer *b = file ? load(file) : NULL;
+        Picture *p;
+
+        if (!b) continue;
+        p = g_new0(Picture, 1);
+        p->buffer = b;
+        if (file > path[i] + 1 && file[-1] == '=')
+            p->output = g_strndup(path[i], file - path[i] - 1);
+        pictures = g_slist_append(pictures, p);
     }
     g_strfreev(path);
     if (!pictures) return;
 
-    fading = FALSE;
+    fading = held = FALSE;
     tree = wlr_scene_tree_create(&lw_scene->tree);
     timer = wl_event_loop_add_timer(wl_display_get_event_loop(lw_display),
                                     timed_out, NULL);

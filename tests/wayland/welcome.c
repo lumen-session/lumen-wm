@@ -5,7 +5,8 @@
    from the start, over everything but the screen lock, and it fades away once
    all have a wallpaper ("wallpaper") or, if none comes, by itself ("alone").
    "quiet" is the first on one monitor, with nothing else drawn meanwhile;
-   "lock" locks the screen while they show, and "none" is for pictures that can't be read. Prints TAP. */
+   "lock" locks the screen while they show, "locked DIR" and "covered" are
+   for a session that starts locked, and "none" is for pictures that can't be read. Prints TAP. */
 
 #define _GNU_SOURCE
 #include "client.h"
@@ -161,6 +162,83 @@ static const struct ext_session_lock_v1_listener lock_listener = {
     l_locked, l_finished
 };
 
+/* a session that starts locked, with tests/wayland/locker.c */
+
+static int entered;
+
+static void k_keymap(void *d, struct wl_keyboard *k, uint32_t f, int fd,
+                     uint32_t size) { close(fd); }
+static void k_enter(void *d, struct wl_keyboard *k, uint32_t s,
+                    struct wl_surface *w, struct wl_array *keys)
+{
+    ++entered;
+}
+static void k_leave(void *d, struct wl_keyboard *k, uint32_t s,
+                    struct wl_surface *w) {}
+static void k_key(void *d, struct wl_keyboard *k, uint32_t s, uint32_t t,
+                  uint32_t key, uint32_t st) {}
+static void k_modifiers(void *d, struct wl_keyboard *k, uint32_t s,
+                        uint32_t a, uint32_t b, uint32_t c, uint32_t e) {}
+static void k_repeat(void *d, struct wl_keyboard *k, int32_t r, int32_t e) {}
+static const struct wl_keyboard_listener k_listener = {
+    k_keymap, k_enter, k_leave, k_key, k_modifiers, k_repeat
+};
+
+/*! How many times the locker locked. */
+static int lockers(void)
+{
+    FILE *f = fopen("ran", "r");
+    int n = 0, c;
+
+    if (!f) return 0;
+    while ((c = fgetc(f)) != EOF) n += c == '\n';
+    fclose(f);
+    return n;
+}
+
+static void touch(const char *name)
+{
+    FILE *f = fopen(name, "w");
+
+    if (f) fclose(f);
+}
+
+static void start_locked(void)
+{
+    struct zwp_virtual_keyboard_v1 *k = keyboard_new();
+    uint64_t end;
+    bool covered = true;
+    int i, n;
+    Win w;
+
+    ok(all_show(WIDE, TALL), "each monitor starts with its picture");
+    ok(WAIT(lockers() == 1), "the locker is started");
+    wl_keyboard_add_listener(wl_seat_get_keyboard(seat), &k_listener, NULL);
+    win_open(&w, "under", 0xffffff);
+    for (i = 0; i < n_monitors; ++i) wallpaper(&monitors[i]);
+    key(k, KEY_A, true);
+    key(k, KEY_A, false);
+    /* past what it waits for wallpapers */
+    run_for(4500);
+    ok(all_show(WIDE, TALL), "with windows and wallpapers it stays covered");
+    ok(!entered, "and a window has no keyboard");
+
+    touch("die");
+    end = now_ms() + 3000;
+    while (lockers() < 2 && now_ms() < end)
+        covered = all_show(WIDE, TALL) && covered;
+    ok(lockers() == 2, "a locker that dies is started again");
+    ok(covered && all_show(WIDE, TALL), "and nothing shows meanwhile");
+
+    xdg_toplevel_set_minimized(w.top);
+    touch("unlock");
+    n = fade(&monitors[0], WALL, 3000);
+    printf("# %d steps\n", n);
+    ok(n > 1, "once unlocked it fades to the desktop");
+    win_open(&w, "after", 0xffffff);
+    ok(WAIT(entered), "where windows have the keyboard");
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "";
@@ -175,7 +253,13 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    if (!strcmp(what, "none")) {
+    if (!strcmp(what, "locked") && argc > 2 && !chdir(argv[2])) {
+        start_locked();
+    } else if (!strcmp(what, "covered")) {
+        for (i = 0; i < n_monitors; ++i) wallpaper(&monitors[i]);
+        run_for(300);
+        ok(all_show(BLACK, BLACK), "without a picture the cover is black");
+    } else if (!strcmp(what, "none")) {
         ok(all_show(BLACK, BLACK), "without a picture nothing is over all");
     } else if (!strcmp(what, "alone")) {
         ok(all_show(WIDE, TALL), "each monitor starts with its picture");

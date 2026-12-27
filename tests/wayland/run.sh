@@ -481,6 +481,27 @@ start_wm 3 LUMEN_LOGIN_PICTURE="$WORK/none.png:$ROOT/meson.build:"
 run_test welcome none
 stop_wm
 
+# a session that starts locked
+mkdir "$WORK/locker"
+start_wm 3 LUMEN_LOGIN_PICTURE="$login" \
+    LUMEN_START_LOCKED="'$BUILD/locker' '$WORK/locker'"
+run_test welcome locked "$WORK/locker"
+check "what it starts isn't told to lock too" \
+    ! grep -qz LUMEN_START_LOCKED /proc/"$(tail -1 "$WORK/locker/ran")"/environ
+stop_wm
+# restarting is no way around it
+rm -f "$WORK/locker"/*
+start_wm 3 LUMEN_START_LOCKED="'$BUILD/locker' '$WORK/locker'"
+i=0
+until [ -s "$WORK/locker/ran" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+sleep 1
+kill -USR1 $wm
+sleep 1
+run_test welcome covered
+check "one that restarts while it is locked keeps its locker" \
+    test "$(grep -c . "$WORK/locker/ran")" = 1
+stop_wm
+
 # what it cannot use: rubbish, every monitor off, values out of this world
 for change in rubbish 's/enabled=true/enabled=false/' \
               's/scale=.*/scale=nan/' 's/scale=.*/scale=0/' \
@@ -599,6 +620,11 @@ for what in backend screens session renderer; do
     fake_seat 1
     run_test seat lose $what
     must_fail "the $what is gone" "wlroots lost its"
+done
+# never uncovered for want of a locker; it ends, and another login screen may come
+for locker in false /none/such; do
+    start_wm 1 LUMEN_START_LOCKED=$locker
+    must_fail "nothing can unlock it" "Nothing can unlock the session"
 done
 fake_seat 1 FAKE_SEAT=broken
 must_fail "the backend does not start" "could not start its backend"

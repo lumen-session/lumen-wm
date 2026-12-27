@@ -164,6 +164,11 @@ static void lose(const gchar *what)
     lost = TRUE;
 }
 
+void lw_give_up(void)
+{
+    lost = TRUE;
+}
+
 static void forget(struct wl_listener *l)
 {
     wl_list_remove(&l->link);
@@ -378,6 +383,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
 
     /* let the outputs come before the core asks about them */
     wl_event_loop_dispatch(wl_display_get_event_loop(lw_display), 0);
+    lw_lock_run();
     return TRUE;
 }
 

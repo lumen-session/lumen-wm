@@ -26,7 +26,14 @@
      the cover.
    - when the client dies the cover stays, and another one may take over.
    - backend-wlr-input.c gives input to the lock surfaces alone while
-     lw_locked(). */
+     lw_locked().
+
+   LUMEN_START_LOCKED has it locked before it shows anything, for a session
+   that nobody logged in to: it is the command that locks and asks for the
+   password. Until that unlocks, it is started again whenever it dies, and if
+   it can't be, Lumen ends, with an error, and never uncovers. The login
+   screen's picture, if there is one (backend-wlr-welcome.c), shows on the
+   cover meanwhile. */
 
 #include "backend-wlr-int.h"
 
@@ -35,6 +42,12 @@
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_session_lock_v1.h>
+
+/* times in a row that the locker may end at once */
+#define LOCKER_TRIES 5
+/* ms after which it did not end at once, and between its tries */
+#define LOCKER_LASTS 10000
+#define LOCKER_AGAIN 200
 
 /* from the layout's origin to each side */
 #define COVER_REACH (1 << 20)
@@ -61,6 +74,12 @@ static gboolean locked;
 /* who locked; NULL while locked: it died */
 static struct wlr_session_lock_v1 *lock;
 static struct wl_listener new_surface, unlock, lock_destroy;
+/* LUMEN_START_LOCKED, until it is unlocked */
+static gchar *locker;
+static GPid locker_pid;         /* 0: it doesn't run */
+static guint locker_watch, locker_later;
+static guint32 locker_since;
+static gint locker_failed;
 static GList *outputs;          /* LockOutput */
 static GList *surfaces;         /* LockSurface, in the order they came */
 
@@ -238,11 +257,72 @@ struct wlr_surface *lw_lock_keyboard(void)
     return first;
 }
 
+/* the locker of a session that starts locked */
+
+static gboolean locker_run(gpointer data);
+
+static void locker_again(void)
+{
+    if (!locked || !locker || locker_pid || locker_later) return;
+    if (locker_failed >= LOCKER_TRIES) {
+        g_message("Nothing can unlock the session: \"%s\" ends without "
+                  "asking for the password", locker);
+        lw_give_up();
+        return;
+    }
+    locker_later = g_timeout_add(LOCKER_AGAIN * (locker_failed + 1),
+                                 locker_run, NULL);
+}
+
+static void locker_ended(GPid pid, gint status, gpointer data)
+{
+    g_spawn_close_pid(pid);
+    locker_pid = 0;
+    locker_watch = 0;
+    if (lw_now() - locker_since >= LOCKER_LASTS) locker_failed = 0;
+    ++locker_failed;
+    /* another may have the session; or this one's end isn't known yet. It is
+       for lock_gone() then */
+    if (!lock) locker_again();
+}
+
+static gboolean locker_run(gpointer data)
+{
+    gchar **argv = NULL;
+    GError *e = NULL;
+
+    locker_later = 0;
+    if (!locked || !locker || locker_pid || lock) return G_SOURCE_REMOVE;
+    locker_since = lw_now();
+    if (g_shell_parse_argv(locker, NULL, &argv, &e) &&
+        g_spawn_async(NULL, argv, NULL,
+                      G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                      NULL, NULL, &locker_pid, &e))
+        locker_watch = g_child_watch_add(locker_pid, locker_ended, NULL);
+    else {
+        g_message("Could not start the screen locker: %s", e->message);
+        g_error_free(e);
+        locker_pid = 0;
+        ++locker_failed;
+        locker_again();
+    }
+    g_strfreev(argv);
+    return G_SOURCE_REMOVE;
+}
+
+void lw_lock_run(void)
+{
+    locker_run(NULL);
+}
+
 /* locking and unlocking */
 
 static void lock_unlock(struct wl_listener *l, void *data)
 {
     locked = FALSE;
+    g_free(locker);
+    locker = NULL;
+    lw_welcome_uncover();
     wlr_scene_node_set_enabled(&tree->node, FALSE);
     lw_input_unlock();
 }
@@ -254,6 +334,7 @@ static void lock_gone(struct wl_listener *l, void *data)
     wl_list_remove(&unlock.link);
     wl_list_remove(&lock_destroy.link);
     lock = NULL;
+    locker_again();
 }
 
 static void lock_new(struct wl_listener *l, void *data)
@@ -307,6 +388,15 @@ void lw_lock_startup(struct wlr_backend *backend)
     wl_signal_add(&backend->events.new_output, &new_output);
     layout_change.notify = layout_changed;
     wl_signal_add(&lw_layout->events.change, &layout_change);
+
+    locker = g_strdup(g_getenv("LUMEN_START_LOCKED"));
+    /* not for a Lumen started from this one */
+    g_unsetenv("LUMEN_START_LOCKED");
+    if (!locker) return;
+    /* nothing has had any input yet, so there is none to take away */
+    locked = TRUE;
+    wlr_scene_node_set_enabled(&tree->node, TRUE);
+    lw_welcome_cover(tree);
 }
 
 void lw_lock_shutdown(void)
@@ -315,4 +405,9 @@ void lw_lock_shutdown(void)
     wl_list_remove(&new_lock.link);
     wl_list_remove(&new_output.link);
     wl_list_remove(&layout_change.link);
+    if (locker_watch) g_source_remove(locker_watch);
+    if (locker_later) g_source_remove(locker_later);
+    locker_watch = locker_later = 0;
+    g_free(locker);
+    locker = NULL;
 }

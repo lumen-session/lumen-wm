@@ -622,6 +622,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     name_prefix: '',
     c_args: ['-std=gnu99'],
     dependencies: cc.find_library('dl', required: false))
+  executable('locker',
+    'tests/wayland/locker.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   executable('welcome',
     'tests/wayland/welcome.c',
     contract_protocols,
