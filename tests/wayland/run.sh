@@ -122,6 +122,18 @@ fi
 run_test lock
 stop_wm
 
+# X11 windows whose first picture comes before wlroots knows them
+if [ -x "$BUILD/shown-x11" ]; then
+    start_wm 1 LD_PRELOAD="$BUILD/late-x11.so" \
+        ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+    if [ -n "$X11" ]; then
+        export DISPLAY="$X11"
+        run_test shown-x11
+        unset DISPLAY
+    fi
+    stop_wm
+fi
+
 start_wm 2
 run_test popups monitor
 stop_wm

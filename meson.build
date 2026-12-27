@@ -661,6 +661,17 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
       contract_protocols,
       c_args: ['-std=gnu99'],
       dependencies: [wayland_client, x11])
+    executable('shown-x11',
+      'tests/wayland/shown-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
+    # pictures before their windows, preloaded into the Lumen under test
+    shared_module('late-x11',
+      'tests/wayland/late-x11.c',
+      name_prefix: '',
+      c_args: ['-std=gnu99'],
+      dependencies: [xwayland_deps, cc.find_library('dl', required: false)])
     executable('menu-x11',
       'tests/wayland/menu-x11.c',
       contract_protocols,

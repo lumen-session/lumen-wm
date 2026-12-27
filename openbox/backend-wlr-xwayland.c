@@ -88,6 +88,15 @@ static GList *managed;          /* WlrSurfaces, showing or not */
 
 static void adopt(struct wlr_xwayland_surface *xw);
 
+/*! wlroots maps a surface as a picture comes, but only once it knows which
+  window it is of. The first one may come before, and Xwayland sends no more
+  until that one shows: the window never would. */
+static void show_if_drawn(struct wlr_xwayland_surface *xw)
+{
+    if (!xw->surface->mapped && wlr_surface_has_buffer(xw->surface))
+        wlr_surface_map(xw->surface);
+}
+
 static gboolean has_atom(const xcb_atom_t *list, size_t n, guint which)
 {
     xcb_atom_t a = g_atomic_int_get((gint*)&atoms[which]);
@@ -586,6 +595,7 @@ static void or_associate(struct wl_listener *l, void *data)
     wl_signal_add(&u->xw->surface->events.map, &u->map);
     u->unmap.notify = or_unmap;
     wl_signal_add(&u->xw->surface->events.unmap, &u->unmap);
+    show_if_drawn(u->xw);
 }
 
 static void or_dissociate(struct wl_listener *l, void *data)
@@ -643,8 +653,10 @@ static void new_unmanaged(struct wlr_xwayland_surface *xw)
                   &u->set_override_redirect);
     /* it was the other kind, and has been told already */
     if (xw->surface) {
+        const gboolean shows = xw->surface->mapped;
+
         or_associate(&u->associate, NULL);
-        if (xw->surface->mapped) or_map(&u->map, NULL);
+        if (shows) or_map(&u->map, NULL);
     }
 }
 
@@ -705,6 +717,7 @@ static void xw_associate(struct wl_listener *l, void *data)
     wl_signal_add(&s->xw->surface->events.unmap, &s->unmap);
     /* it is about to show */
     lw_xw_read_icons(s);
+    show_if_drawn(s->xw);
 }
 
 static void xw_dissociate(struct wl_listener *l, void *data)
@@ -924,8 +937,10 @@ static void new_managed(struct wlr_xwayland_surface *xw)
                   &s->set_override_redirect);
     /* it was the other kind, and has been told already */
     if (xw->surface) {
+        const gboolean shows = xw->surface->mapped;
+
         xw_associate(&s->associate, NULL);
-        if (xw->surface->mapped) xw_map(&s->map, NULL);
+        if (shows) xw_map(&s->map, NULL);
     }
 }
 
