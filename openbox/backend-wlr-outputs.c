@@ -371,6 +371,23 @@ static gboolean commit_monitors(const GArray *want, gboolean test)
     return FALSE;
 }
 
+/*! Puts the login screen's picture where the monitors are in A. */
+static void place_welcome(const GArray *a)
+{
+    guint i;
+
+    for (i = 0; i < a->len; ++i) {
+        const OutputState *s = STATE(a, i);
+        Rect area = { s->x, s->y, 0, 0 };
+
+        if (s->enabled) {
+            state_size(s, &area.width, &area.height);
+            lw_welcome_place(s->output, &area);
+        } else
+            lw_welcome_forget(s->output);
+    }
+}
+
 /*! Sets the outputs and the layout to WANT, or changes nothing and returns
   FALSE. The caller calls layout_changed(). */
 static gboolean commit(GArray *want)
@@ -386,17 +403,14 @@ static gboolean commit(GArray *want)
             moved_only = FALSE;
     }
     /* before the first picture of a monitor that comes on */
-    for (i = 0; i < want->len; ++i) {
-        const OutputState *s = STATE(want, i);
-        Rect area = { s->x, s->y, 0, 0 };
+    place_welcome(want);
+    if (!moved_only && !commit_monitors(want, FALSE)) {
+        GArray *was = current_states();
 
-        if (s->enabled) {
-            state_size(s, &area.width, &area.height);
-            lw_welcome_place(s->output, &area);
-        } else
-            lw_welcome_forget(s->output);
+        place_welcome(was);
+        g_array_free(was, TRUE);
+        return FALSE;
     }
-    if (!moved_only && !commit_monitors(want, FALSE)) return FALSE;
 
     for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
         WlrOutput *o = it->data;

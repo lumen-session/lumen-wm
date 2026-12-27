@@ -205,7 +205,7 @@ void lw_layout_size(gint *width, gint *height);
 void lw_welcome_startup(void);
 void lw_welcome_shutdown(void);
 /*! An output is about to show this part of the layout, or never will again. */
-void lw_welcome_place(const struct wlr_output *output, const Rect *area);
+void lw_welcome_place(struct wlr_output *output, const Rect *area);
 void lw_welcome_forget(const struct wlr_output *output);
 /*! An output is about to be drawn. */
 void lw_welcome_frame(void);

@@ -37,6 +37,8 @@
 #define FADE 500
 /* ms after which it is gone, if no monitor draws */
 #define STALLED (FADE + 1000)
+/* its opacity as it starts to go: not what it had */
+#define SEEN_THROUGH 0.99
 
 typedef struct {
     const struct wlr_output *output;    /* only to tell them apart */
@@ -117,7 +119,7 @@ static void go(void)
     fading = TRUE;
     since = 0;
     /* something to draw, for lw_welcome_frame() to come */
-    set_opacity(0.99);
+    set_opacity(SEEN_THROUGH);
     wl_event_source_timer_update(timer, STALLED);
 }
 
@@ -139,9 +141,10 @@ void lw_welcome_frame(void)
         end();
         return;
     }
-    /* slow at both ends */
+    /* slow at both ends; another one each time, as the next frame only comes
+       if there was something to draw in this one */
     left = 1 - (gfloat)(now - since) / FADE;
-    set_opacity(MIN(left * left * (3 - 2 * left), 0.99));
+    set_opacity(SEEN_THROUGH * left * left * (3 - 2 * left));
 }
 
 void lw_welcome_wallpaper(void)
@@ -168,9 +171,10 @@ void lw_welcome_forget(const struct wlr_output *output)
     g_free(c);
 }
 
-void lw_welcome_place(const struct wlr_output *output, const Rect *area)
+void lw_welcome_place(struct wlr_output *output, const Rect *area)
 {
     const gdouble shape = (gdouble)area->width / area->height;
+    struct wlr_scene_output *so;
     struct wlr_buffer *best = NULL;
     struct wlr_fbox part;
     gdouble off = 0;
@@ -179,6 +183,9 @@ void lw_welcome_place(const struct wlr_output *output, const Rect *area)
 
     /* one that comes while it fades is too late */
     if (!tree || (!(c = cover(output)) && fading)) return;
+    /* one that is on is drawn as it changes, and has to look there already */
+    if ((so = wlr_scene_get_scene_output(lw_scene, output)))
+        wlr_scene_output_set_position(so, area->x, area->y);
     for (it = pictures; it; it = g_slist_next(it)) {
         struct wlr_buffer *b = it->data;
         const gdouble d = fabs(log(shape * b->height / b->width));

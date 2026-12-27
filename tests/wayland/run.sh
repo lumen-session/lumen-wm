@@ -431,6 +431,12 @@ login=$WORK/wide.png:$WORK/none.png:$WORK/tall.png
 start_wm 3 LUMEN_LOGIN_PICTURE="$login"
 run_test welcome wallpaper
 stop_wm
+start_wm 1 LUMEN_LOGIN_PICTURE="$login" LD_PRELOAD="$BUILD/opacities.so" \
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+run_test welcome quiet
+steps=$(grep '^opacity' "$WORK/wm.log" | sort -u | wc -l)
+check "it goes step by step by itself ($steps)" test "$steps" -ge 5
+stop_wm
 start_wm 3 LUMEN_LOGIN_PICTURE="$login"
 run_test welcome alone
 stop_wm

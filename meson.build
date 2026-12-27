@@ -616,6 +616,12 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
+  # says the opacities the Lumen under test sets, preloaded into it
+  shared_module('opacities',
+    'tests/wayland/opacities.c',
+    name_prefix: '',
+    c_args: ['-std=gnu99'],
+    dependencies: cc.find_library('dl', required: false))
   executable('welcome',
     'tests/wayland/welcome.c',
     contract_protocols,

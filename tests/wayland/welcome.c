@@ -4,7 +4,8 @@
    run.sh sets up, two of them on their side: each shows the one of its shape
    from the start, over everything but the screen lock, and it fades away once
    all have a wallpaper ("wallpaper") or, if none comes, by itself ("alone").
-   "none" is for pictures that can't be read. Prints TAP. */
+   "quiet" is the first on one monitor, with nothing else drawn meanwhile;
+   "lock" locks the screen while they show, and "none" is for pictures that can't be read. Prints TAP. */
 
 #define _GNU_SOURCE
 #include "client.h"
@@ -169,7 +170,7 @@ int main(int argc, char **argv)
     wl_registry_add_listener(wl_display_get_registry(dpy), &m_registry, NULL);
     wl_display_roundtrip(dpy);
     wl_display_roundtrip(dpy);
-    if (n_monitors != 3 || !layer_shell) {
+    if (n_monitors != (strcmp(what, "quiet") ? 3 : 1) || !layer_shell) {
         printf("Bail out! %d monitors\n", n_monitors);
         return 2;
     }
@@ -183,6 +184,11 @@ int main(int argc, char **argv)
         ok(n > 1, "it fades without a wallpaper too");
         run_for(200);
         ok(all_show(BLACK, BLACK), "on all of them");
+    } else if (!strcmp(what, "quiet")) {
+        /* looking has the monitor drawn: run.sh counts the steps instead */
+        for (i = 0; i < n_monitors; ++i) wallpaper(&monitors[i]);
+        run_for(800);
+        ok(all_show(WALL, WALL), "the picture is gone in time");
     } else if (!strcmp(what, "lock")) {
         struct ext_session_lock_v1 *l;
         int locked = 0;
