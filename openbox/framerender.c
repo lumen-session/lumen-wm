@@ -75,6 +75,11 @@ void framerender_frame(ObFrame *self)
                                    (c >> 8) & 0xff, c & 0xff);
         }
 
+        /* maximized sideways, it has no line on its sides */
+        ob_backend->canvas_set_edge(self->window,
+                                    self->max_horz ? 0 : self->bwidth,
+                                    paint_argb(px));
+
         paint_fill(self->left, px);
         paint_fill(self->right, px);
 

@@ -663,6 +663,10 @@ struct _ObBackend {
     /*! A line of width pixels around the outside of it (X11: the window
       border), or none for 0. */
     void (*canvas_set_border)(ObCanvasId c, gint width, guint32 argb);
+    /*! The line of width pixels a decoration draws along its four sides, 0
+      if it has none on some of them: where the compositor rounds its
+      corners, the line follows them. X11's finds it out by itself. */
+    void (*canvas_set_edge)(ObCanvasId c, gint width, guint32 argb);
     /*! Cut it to an outline: mask, in ObImage's layout, shows the canvas
       where its pixels' alpha is not 0; NULL makes it whole again (X11
       Shape). For a canvas without alpha, such as a menu with round

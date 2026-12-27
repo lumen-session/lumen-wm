@@ -461,6 +461,15 @@ void lw_canvas_set_border(ObCanvasId id, gint width, guint32 argb)
     lw_dress(c);
 }
 
+void lw_canvas_set_edge(ObCanvasId id, gint width, guint32 argb)
+{
+    WlrCanvas *c = canvas(id);
+
+    /* the corners are drawn again with what the core paints of it */
+    c->edge_width = MAX(width, 0);
+    c->edge_argb = argb;
+}
+
 void lw_canvas_set_outline(ObCanvasId c, const ObImage *mask)
 {
     /* every canvas can show transparency here, so the core draws its

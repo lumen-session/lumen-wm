@@ -41,6 +41,7 @@ static const char *const ordinary[] = {
     /* as with the clipboard, only the client with the keyboard has it */
     "zwp_primary_selection_device_manager_v1", "wl_seat", "wl_output",
     "zxdg_output_manager_v1", "xdg_wm_base", "zxdg_decoration_manager_v1",
+    "org_kde_kwin_server_decoration_manager",
     "xdg_activation_v1", "xwayland_shell_v1",
     /* games run in sandboxes too */
     "zwp_relative_pointer_manager_v1", "zwp_pointer_constraints_v1",

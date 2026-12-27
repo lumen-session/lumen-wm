@@ -31,6 +31,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_server_decoration.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/edges.h>
@@ -40,6 +41,9 @@ static struct wl_listener new_xdg_toplevel, new_xdg_popup;
 static struct wlr_xdg_decoration_manager_v1 *decorations;
 static struct wl_listener new_decoration;
 static void decoration_new(struct wl_listener *l, void *data);
+static struct wlr_server_decoration_manager *kde_decorations;
+static struct wl_listener kde_new_decoration;
+static void kde_decoration_new(struct wl_listener *l, void *data);
 static struct wlr_xdg_activation_v1 *activation;
 static struct wl_listener request_activate;
 /* the WlrSurfaces alive, to check the core's ids against */
@@ -841,6 +845,12 @@ void lw_surfaces_startup(void)
     new_decoration.notify = decoration_new;
     wl_signal_add(&decorations->events.new_toplevel_decoration,
                   &new_decoration);
+    kde_decorations = wlr_server_decoration_manager_create(lw_display);
+    wlr_server_decoration_manager_set_default_mode(kde_decorations,
+        WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+    kde_new_decoration.notify = kde_decoration_new;
+    wl_signal_add(&kde_decorations->events.new_decoration,
+                  &kde_new_decoration);
     activation = wlr_xdg_activation_v1_create(lw_display);
     request_activate.notify = activation_request;
     wl_signal_add(&activation->events.request_activate, &request_activate);
@@ -851,6 +861,7 @@ void lw_surfaces_shutdown(void)
     wl_list_remove(&new_xdg_toplevel.link);
     wl_list_remove(&new_xdg_popup.link);
     wl_list_remove(&new_decoration.link);
+    wl_list_remove(&kde_new_decoration.link);
     wl_list_remove(&request_activate.link);
     sizing = sizing_waits = NULL;
     if (sizing_tick_id) g_source_remove(sizing_tick_id);
@@ -865,6 +876,58 @@ void lw_surfaces_shutdown(void)
     mapped = NULL;
     g_hash_table_unref(alive);
     alive = NULL;
+}
+
+/* KDE's older protocol for the same, which is the one GTK 3 knows: a window
+   without a header bar of its own has Lumen's frame through it */
+
+typedef struct {
+    struct wlr_server_decoration *d;
+    struct wl_listener mode, destroy;
+} KdeDecoration;
+
+static void kde_decoration_mode(struct wl_listener *l, void *data)
+{
+    KdeDecoration *k = wl_container_of(l, k, mode);
+    struct wlr_xdg_toplevel *t =
+        wlr_xdg_toplevel_try_from_wlr_surface(k->d->surface);
+
+    if (t && t->base->data) emit_changed(t->base->data, OB_SURFACE_INFO_DECOR);
+}
+
+static void kde_decoration_destroy(struct wl_listener *l, void *data)
+{
+    KdeDecoration *k = wl_container_of(l, k, destroy);
+
+    wl_list_remove(&k->mode.link);
+    wl_list_remove(&k->destroy.link);
+    g_free(k);
+}
+
+static void kde_decoration_new(struct wl_listener *l, void *data)
+{
+    KdeDecoration *k = g_new0(KdeDecoration, 1);
+
+    k->d = data;
+    k->mode.notify = kde_decoration_mode;
+    wl_signal_add(&k->d->events.mode, &k->mode);
+    k->destroy.notify = kde_decoration_destroy;
+    wl_signal_add(&k->d->events.destroy, &k->destroy);
+    kde_decoration_mode(&k->mode, NULL);
+}
+
+/*! Whether it draws its own frame, or has none. */
+static gboolean decorates_itself(const WlrSurface *s)
+{
+    const struct wlr_server_decoration *d;
+
+    if (s->decoration)
+        return decoration_mode(s->decoration) ==
+            WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    wl_list_for_each(d, &kde_decorations->decorations, link)
+        if (d->surface == s->toplevel->base->surface)
+            return d->mode != WLR_SERVER_DECORATION_MANAGER_MODE_SERVER;
+    return TRUE;
 }
 
 /* xdg-decoration: Lumen draws the decorations, but for the clients that say
@@ -1114,9 +1177,11 @@ static void report_focus(void *data)
 {
     focus_report = NULL;
     lw_begin(0);
+    lw_events->focus_changed(surface(focus_to) ? focus_to : OB_SURFACE_NONE);
+    /* after that: the core leaves the frame of the one it takes for focused
+       as it is */
     if (focus_from && focus_from != focus_to && surface(focus_from))
         lw_events->focus_left(focus_from);
-    lw_events->focus_changed(surface(focus_to) ? focus_to : OB_SURFACE_NONE);
     lw_end();
     focus_from = focus_to;
 }
@@ -1449,11 +1514,8 @@ void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
                                   &pid, NULL, NULL);
         info->pid = pid;
     }
-    if ((fields & OB_SURFACE_INFO_DECOR) &&
-        (!s->decoration || decoration_mode(s->decoration) ==
-         WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE))
-    {
-        /* without xdg-decoration, or if it asks to, it draws its own, like a
+    if ((fields & OB_SURFACE_INFO_DECOR) && decorates_itself(s)) {
+        /* without a protocol for it, or if it asks to, it draws its own, like a
            client with Motif hints for no decorations */
         info->decor_hints.flags = OB_MWM_FLAG_DECORATIONS;
         info->decor_hints.decorations = 0;

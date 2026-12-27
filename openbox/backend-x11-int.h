@@ -84,6 +84,7 @@ void x11_dialog_set_parent(ObCanvasId c, ObSurfaceId parent,
                            ObSurfaceId group, gboolean modal);
 void x11_canvas_fill(ObCanvasId c, guint32 argb);
 void x11_canvas_set_border(ObCanvasId c, gint width, guint32 argb);
+void x11_canvas_set_edge(ObCanvasId c, gint width, guint32 argb);
 void x11_canvas_set_outline(ObCanvasId c, const ObImage *mask);
 /*! The pixel for argb in the default visual. */
 gulong x11_pixel(guint32 argb);
