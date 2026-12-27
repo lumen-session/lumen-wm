@@ -55,7 +55,7 @@ enum {
     ATOM_STATE_SKIP_TASKBAR, ATOM_STATE_SKIP_PAGER, ATOM_STATE_ABOVE,
     ATOM_STATE_BELOW, ATOM_STATE_SHADED,
     ATOM_STATE_ATTENTION,
-    ATOM_ICON, ATOM_TYPE_DND,
+    ATOM_ICON, ATOM_TYPE_DND, ATOM_AROUND,
     NUM_ATOMS
 };
 static const gchar *const atom_names[NUM_ATOMS] = {
@@ -68,7 +68,7 @@ static const gchar *const atom_names[NUM_ATOMS] = {
     "_NET_WM_STATE_ABOVE", "_NET_WM_STATE_BELOW",
     "_NET_WM_STATE_SHADED", "_NET_WM_STATE_DEMANDS_ATTENTION",
     "_NET_WM_ICON",
-    "_NET_WM_WINDOW_TYPE_DND"
+    "_NET_WM_WINDOW_TYPE_DND", "_GTK_FRAME_EXTENTS"
 };
 static xcb_atom_t atoms[NUM_ATOMS];
 
@@ -156,6 +156,28 @@ static ObSurfaceStates asked_states(const struct wlr_xwayland_surface *xw)
     }
     free(r);
     return s;
+}
+
+/*! Reads how much of a window is around its body, as asked_states() does. */
+static void read_around(WlrSurface *s)
+{
+    xcb_connection_t *c = wlr_xwayland_get_xwm_connection(xwayland);
+    const xcb_atom_t a = g_atomic_int_get((gint*)&atoms[ATOM_AROUND]);
+    xcb_get_property_reply_t *r;
+    guint i;
+
+    memset(s->around, 0, sizeof(s->around));
+    if (!c || !a) return;
+    r = xcb_get_property_reply(c, xcb_get_property(c, FALSE, s->xw->window_id,
+                                                   a, XCB_ATOM_CARDINAL, 0,
+                                                   4), NULL);
+    if (r && r->type == XCB_ATOM_CARDINAL && r->format == 32 &&
+        xcb_get_property_value_length(r) == sizeof(guint32) * 4)
+        for (i = 0; i < 4; ++i)
+            /* the client may say anything */
+            s->around[i] = MIN(((guint32*)xcb_get_property_value(r))[i],
+                               G_MAXINT16);
+    free(r);
 }
 
 /* icons: they are read in a thread, on a connection of its own. Reading waits
@@ -406,6 +428,11 @@ static int xwm_event(struct wlr_xwm *xwm, xcb_generic_event_t *event)
 
         if (has_atom(&p->atom, 1, ATOM_ICON) && (s = managed_of(p->window)))
             lw_surface_icon_changed(s);
+        else if (has_atom(&p->atom, 1, ATOM_AROUND) &&
+                 (s = managed_of(p->window))) {
+            read_around(s);
+            lw_dress_client(s);
+        }
         return 0;
     }
     if (type != XCB_CLIENT_MESSAGE || !has_atom(&e->type, 1, ATOM_STATE) ||
@@ -695,6 +722,7 @@ static void xw_map(struct wl_listener *l, void *data)
        one it would never hear where it is */
     s->width = s->xw->width;
     s->height = s->xw->height;
+    read_around(s);
     lw_surface_mapped(s);
 }
 

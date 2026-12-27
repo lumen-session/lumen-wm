@@ -134,6 +134,9 @@ struct _WlrSurface {
     ObSurfaceStates initial_states;
     /* the size limits the core last heard of */
     gint min_width, min_height, max_width, max_height;
+    /* how much of an X11 one, on its left, right, top and bottom, isn't its
+       body, as it says itself (_GTK_FRAME_EXTENTS) */
+    gint around[4];
     guint32 size_serial;    /* of the last size an XDG client was told */
 
     struct wl_listener map, unmap, commit, destroy;

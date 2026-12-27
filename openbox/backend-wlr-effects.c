@@ -83,6 +83,8 @@
 #define SOLID 0.9999f
 /* the radius of the shelf's islands, the start menu and notifications */
 #define ISLAND_RADIUS 16
+/* RADIUS in kitty/widget.py */
+#define BUBBLE_RADIUS 12
 /* silk is cut into cells this large, narrower across for round pleats */
 #define SILK_CELL_W 8
 #define SILK_CELL_H 24
@@ -1541,7 +1543,7 @@ static void glass_client(WlrSurface *s)
     /* what picom.conf blurs behind, by app id or class */
     static const gchar *const apps[] = {
         "lumen-start", "lumen-files", "lumen-terminal", "lumen-player",
-        "xfce4-terminal", "kitty"
+        "xfce4-terminal", "kitty", "kitty-bubble"
     };
     const gchar *title, *app = NULL;
     struct wlr_box b;
@@ -2014,6 +2016,26 @@ static gboolean is_start(WlrSurface *s)
         !g_ascii_strcasecmp(app, "lumen-start");
 }
 
+/*! Kitty's bubble: it draws its own round body, with a tail to one side. */
+static gboolean is_bubble(WlrSurface *s)
+{
+    const gchar *title, *app = NULL;
+
+    return lw_surface_names(lw_surface_id(s), &title, &app) && app &&
+        !g_ascii_strcasecmp(app, "kitty-bubble");
+}
+
+/*! Its body, in its frame; FALSE if nothing is left of it. */
+static gboolean bubble_body(const WlrCanvas *c, const WlrSurface *s,
+                            struct wlr_box *b)
+{
+    b->x = c->border_width + s->around[0];
+    b->y = c->border_width + s->around[2];
+    b->width = c->width - s->around[0] - s->around[1];
+    b->height = c->height - s->around[2] - s->around[3];
+    return b->width > 2 * BUBBLE_RADIUS && b->height > 2 * BUBBLE_RADIUS;
+}
+
 /*! From what alpha on a client has glass behind it, all of it: from almost
   none, for it to be as clear as it likes; but not behind the soft shadow
   that X11 clients with a frame of their own have inside of their window. */
@@ -2211,13 +2233,18 @@ void lw_dress(WlrCanvas *c)
         shadow_put(c, &b, c->body_radius);
     } else if ((s = c->owner && c->owner->frame == c ? c->owner :
                 c->dialog)) {
+        struct wlr_box body;
         gboolean shadow;
         gint corner;
 
         window_dress(s, &corner, &shadow);
         corners_put(c, s, corner);
-        shadow_put(c, shadow ? &all : NULL,
-                   c->corners ? c->corners->radius : 0);
+        if (is_bubble(s))
+            shadow_put(c, bubble_body(c, s, &body) ? &body : NULL,
+                       BUBBLE_RADIUS);
+        else
+            shadow_put(c, shadow ? &all : NULL,
+                       c->corners ? c->corners->radius : 0);
         dim_put(c, s);
         glass_client(s);
     } else {
