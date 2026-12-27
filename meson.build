@@ -900,6 +900,7 @@ if use_wayland
   login = configuration_data()
   login.set('bindir', prefix / bindir)
   login.set('datadir', prefix / get_option('datadir'))
+  login.set('libexecdir', prefix / get_option('libexecdir'))
   foreach f : [['desktop/lumen-swaylock.in', bindir, 'rwxr-xr-x'],
                ['data/login/lumen-login.in', bindir, 'rwxr-xr-x'],
                ['data/login/lumen-login@.service.in',

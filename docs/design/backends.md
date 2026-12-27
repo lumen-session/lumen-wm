@@ -106,7 +106,8 @@ Rules:
   session at boot instead, locked: `LUMEN_START_LOCKED` is the command that locks it, and Lumen shows only
   `LUMEN_LOGIN_PICTURE` until that unlocks, starts it again if it dies, and ends with an error if it can't, after which
   systemd falls back to LightDM. The password is asked for by swaylock, through `lumen-swaylock`, that gives it the
-  wallpaper, the colours and the font of the settings. Nothing enables the service.
+  wallpaper, the colours and the font of the settings. `desktop/swaylock` builds one with a clock and a field in place
+  of the ring; only what it draws is changed, and if it dies the plain one takes its turn. Nothing enables the service.
 - **Nobody there**: X counts the idleness, blanks the screen and turns the monitors off itself (MIT-SCREEN-SAVER,
   DPMS), told by lumen-power with `xset`. On Wayland the compositor only tells (`backend-wlr-idle.c`): a client asks
   for the times with ext-idle-notify, and turns the monitors off with wlr-output-power-management; lumen-power has a

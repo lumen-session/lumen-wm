@@ -1,0 +1,382 @@
+diff --git a/include/swaylock.h b/include/swaylock.h
+index cd4e73e..20b41ea 100644
+--- a/include/swaylock.h
++++ b/include/swaylock.h
+@@ -136,6 +136,9 @@ void swaylock_handle_key(struct swaylock_state *state,
+ 		xkb_keysym_t keysym, uint32_t codepoint);
+ 
+ void render(struct swaylock_surface *surface);
++void lumen_start(struct swaylock_state *state);
++void lumen_end(void);
++bool lumen_draw(struct swaylock_surface *surface);
+ void damage_state(struct swaylock_state *state);
+ void clear_password_buffer(struct swaylock_password *pw);
+ void schedule_auth_idle(struct swaylock_state *state);
+diff --git a/lumen.c b/lumen.c
+new file mode 100644
+index 0000000..4b7e7d9
+--- /dev/null
++++ b/lumen.c
+@@ -0,0 +1,260 @@
++/* Lumen's look: a large clock with the date on every monitor and, on the
++   largest one, who is locked out and a field with a dot for each character.
++   What it does with the password is swaylock's, untouched. */
++#include <locale.h>
++#include <pwd.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++#include "cairo.h"
++#include "loop.h"
++#include "swaylock.h"
++
++#define PI 3.14159265358979323846
++/* the sizes are for a monitor 720 high or wide, whichever is less */
++#define SIDE 720.0
++#define BOX_W 480.0
++#define BOX_TOP 90.0
++#define BOX_BOTTOM 600.0
++#define FIELD_W 280.0
++#define FIELD_H 46.0
++#define DOTS 14
++
++static char user[128];
++static bool spanish;
++static int shown_minute = -1;
++
++static const char *tr(const char *en, const char *es) {
++	return spanish ? es : en;
++}
++
++static struct tm now(void) {
++	time_t t = time(NULL);
++	struct tm tm = {0};
++	localtime_r(&t, &tm);
++	return tm;
++}
++
++static void tick(void *data) {
++	struct swaylock_state *state = data;
++	loop_add_timer(state->eventloop, 1000, tick, state);
++	if (now().tm_min != shown_minute) {
++		damage_state(state);
++	}
++}
++
++void lumen_start(struct swaylock_state *state) {
++	setlocale(LC_TIME, "");
++	const char *lang = setlocale(LC_MESSAGES, "");
++	spanish = lang && strncmp(lang, "es", 2) == 0;
++	struct passwd *pw = getpwuid(getuid());
++	if (pw) {
++		snprintf(user, sizeof(user), "%s", pw->pw_gecos ? pw->pw_gecos : "");
++		user[strcspn(user, ",")] = '\0';
++		if (!user[0]) {
++			snprintf(user, sizeof(user), "%s", pw->pw_name);
++		}
++	}
++	loop_add_timer(state->eventloop, 1000, tick, state);
++}
++
++void lumen_end(void) {
++	/* lumen-swaylock leaves it, to know of a crash */
++	const char *path = getenv("LUMEN_LOCK_TRY");
++	if (path) {
++		unlink(path);
++	}
++}
++
++/* The largest monitor; of two the same, always the same one. */
++static struct swaylock_surface *asks(struct swaylock_state *state) {
++	struct swaylock_surface *s, *best = NULL;
++	wl_list_for_each(s, &state->surfaces, link) {
++		uint64_t area = (uint64_t)s->width * s->height;
++		uint64_t most = best ? (uint64_t)best->width * best->height : 0;
++		if (area > most || (area && area == most &&
++				s->output_global_name < best->output_global_name)) {
++			best = s;
++		}
++	}
++	return best;
++}
++
++static void colour(cairo_t *c, uint32_t rgba, double alpha) {
++	cairo_set_source_rgba(c, (rgba >> 24 & 0xff) / 255.0,
++		(rgba >> 16 & 0xff) / 255.0, (rgba >> 8 & 0xff) / 255.0,
++		(rgba & 0xff) / 255.0 * alpha);
++}
++
++/* Centred at x, with the middle of its digits at y. */
++static void text(cairo_t *c, const char *s, double x, double y, double size,
++		double widest, uint32_t rgba, double alpha, bool shadow) {
++	cairo_text_extents_t all, digit;
++	cairo_set_font_size(c, size);
++	cairo_text_extents(c, s, &all);
++	if (all.x_advance > widest) {
++		size *= widest / all.x_advance;
++		cairo_set_font_size(c, size);
++		cairo_text_extents(c, s, &all);
++	}
++	cairo_text_extents(c, "0", &digit);
++	x -= all.x_advance / 2;
++	y += digit.height / 2;
++	cairo_new_path(c);
++	if (shadow) {
++		cairo_move_to(c, x, y + 1.5);
++		cairo_text_path(c, s);
++		cairo_set_line_join(c, CAIRO_LINE_JOIN_ROUND);
++		for (int w = 9; w > 0; w -= 3) {
++			cairo_set_line_width(c, w);
++			cairo_set_source_rgba(c, 0, 0, 0, 0.07 * alpha);
++			cairo_stroke_preserve(c);
++		}
++		cairo_set_source_rgba(c, 0, 0, 0, 0.25 * alpha);
++		cairo_fill(c);
++	}
++	cairo_move_to(c, x, y);
++	colour(c, rgba, alpha);
++	cairo_show_text(c, s);
++	cairo_new_path(c);
++}
++
++static void pill(cairo_t *c, double x, double y, double w, double h) {
++	const double r = h / 2;
++	cairo_new_path(c);
++	cairo_arc(c, x + w / 2 - r, y, r, -PI / 2, PI / 2);
++	cairo_arc(c, x - w / 2 + r, y, r, PI / 2, PI * 3 / 2);
++	cairo_close_path(c);
++}
++
++static int typed(const struct swaylock_password *pw) {
++	int n = 0;
++	for (size_t i = 0; i < pw->len; ++i) {
++		n += ((unsigned char)pw->buffer[i] & 0xc0) != 0x80;
++	}
++	return n;
++}
++
++static void draw_field(cairo_t *c, struct swaylock_state *state) {
++	const struct swaylock_colors *k = &state->args.colors;
++	const double x = BOX_W / 2, y = 520;
++	const bool wrong = state->auth_state == AUTH_STATE_INVALID;
++	const bool checks = state->auth_state == AUTH_STATE_VALIDATING;
++	const uint32_t accent = k->key_highlight;
++	int n = typed(&state->password);
++
++	text(c, user, x, 468, 21, BOX_W, k->text.input, 1, true);
++
++	pill(c, x, y, FIELD_W, FIELD_H);
++	colour(c, k->background, 0.72);
++	cairo_fill_preserve(c);
++	colour(c, wrong && !n ? k->text.wrong : accent, n || wrong || checks ? 1 : 0.6);
++	cairo_set_line_width(c, 2);
++	cairo_stroke(c);
++
++	if (checks) {
++		text(c, tr("Checking…", "Comprobando…"), x, y, 17, FIELD_W - FIELD_H,
++			k->text.input, 0.8, false);
++	} else if (n) {
++		double gap = 17;
++		if (n > DOTS) {
++			n = DOTS;
++		}
++		for (int i = 0; i < n; ++i) {
++			cairo_new_path(c);
++			cairo_arc(c, x + (i - (n - 1) / 2.0) * gap, y, 4.5, 0, 2 * PI);
++			colour(c, accent, 1);
++			cairo_fill(c);
++		}
++	} else {
++		text(c, tr("Password", "Contraseña"), x, y, 17, FIELD_W - FIELD_H,
++			k->text.input, 0.5, false);
++	}
++
++	const char *said = NULL;
++	uint32_t rgba = k->text.input;
++	if (wrong) {
++		said = tr("Wrong password", "Contraseña incorrecta");
++		rgba = k->text.wrong;
++	} else if (state->xkb.caps_lock) {
++		said = tr("Caps Lock is on", "Bloq Mayús activado");
++		rgba = accent;
++	} else if (state->xkb.keymap) {
++		xkb_layout_index_t i, all = xkb_keymap_num_layouts(state->xkb.keymap);
++		for (i = 0; all > 1 && i < all && !said; ++i) {
++			if (xkb_state_layout_index_is_active(state->xkb.state, i,
++					XKB_STATE_LAYOUT_EFFECTIVE) == 1) {
++				said = xkb_keymap_layout_get_name(state->xkb.keymap, i);
++			}
++		}
++	}
++	if (said) {
++		cairo_text_extents_t e;
++		cairo_set_font_size(c, 16);
++		cairo_text_extents(c, said, &e);
++		double w = e.x_advance < FIELD_W ? e.x_advance : FIELD_W;
++		pill(c, x, 570, w + 30, 30);
++		colour(c, k->background, 0.72);
++		cairo_fill(c);
++		text(c, said, x, 570, 16, FIELD_W, rgba, 1, false);
++	}
++}
++
++bool lumen_draw(struct swaylock_surface *surface) {
++	struct swaylock_state *state = surface->state;
++	const uint32_t fg = state->args.colors.text.input;
++	const double least = surface->width < surface->height ?
++		surface->width : surface->height;
++	const double u = least / SIDE;
++	const int w = BOX_W * u, h = (BOX_BOTTOM - BOX_TOP) * u;
++	const int x = ((int)surface->width - w) / 2;
++	const int y = surface->height / 2.0 + (BOX_TOP - SIDE / 2) * u;
++
++	if (w < 1 || h < 1) {
++		return false;
++	}
++	struct pool_buffer *buffer = get_next_buffer(state->shm,
++		surface->indicator_buffers, w * surface->scale, h * surface->scale);
++	if (!buffer) {
++		return false;
++	}
++
++	cairo_t *c = buffer->cairo;
++	cairo_identity_matrix(c);
++	cairo_set_operator(c, CAIRO_OPERATOR_CLEAR);
++	cairo_paint(c);
++	cairo_set_operator(c, CAIRO_OPERATOR_OVER);
++	cairo_scale(c, u * surface->scale, u * surface->scale);
++	cairo_translate(c, 0, -BOX_TOP);
++	/* grey: what is behind isn't known here */
++	cairo_font_options_t *fo = cairo_font_options_create();
++	cairo_font_options_set_hint_style(fo, CAIRO_HINT_STYLE_NONE);
++	cairo_font_options_set_hint_metrics(fo, CAIRO_HINT_METRICS_OFF);
++	cairo_font_options_set_antialias(fo, CAIRO_ANTIALIAS_GRAY);
++	cairo_set_font_options(c, fo);
++	cairo_font_options_destroy(fo);
++	cairo_select_font_face(c, state->args.font, CAIRO_FONT_SLANT_NORMAL,
++		CAIRO_FONT_WEIGHT_NORMAL);
++
++	char s[128];
++	struct tm tm = now();
++	if (strftime(s, sizeof(s), "%H:%M", &tm)) {
++		text(c, s, BOX_W / 2, 210, 150, BOX_W, fg, 1, true);
++	}
++	if (strftime(s, sizeof(s), tr("%A, %-d %B", "%A, %-d de %B"), &tm)) {
++		text(c, s, BOX_W / 2, 317, 28, BOX_W, fg, 0.92, true);
++	}
++	shown_minute = tm.tm_min;
++	if (surface == asks(state)) {
++		draw_field(c, state);
++	}
++
++	wl_subsurface_set_position(surface->subsurface, x, y);
++	wl_surface_set_buffer_scale(surface->child, surface->scale);
++	wl_surface_attach(surface->child, buffer->buffer, 0, 0);
++	wl_surface_damage_buffer(surface->child, 0, 0, INT32_MAX, INT32_MAX);
++	wl_surface_commit(surface->child);
++	return true;
++}
+diff --git a/main.c b/main.c
+index 4461304..912dc53 100644
+--- a/main.c
++++ b/main.c
+@@ -162,8 +162,8 @@ static void ext_session_lock_surface_v1_handle_configure(void *data,
+ 	surface->width = width;
+ 	surface->height = height;
+ 	ext_session_lock_surface_v1_ack_configure(lock_surface, serial);
+-	surface->dirty = true;
+-	render(surface);
++	// which one asks for the password may be another now
++	damage_state(surface->state);
+ }
+ 
+ static const struct ext_session_lock_surface_v1_listener ext_session_lock_surface_v1_listener = {
+@@ -205,6 +205,10 @@ static void handle_wl_output_done(void *data, struct wl_output *output) {
+ static void handle_wl_output_scale(void *data, struct wl_output *output,
+ 		int32_t factor) {
+ 	struct swaylock_surface *surface = data;
++	if (surface->scale != factor) {
++		// as many pixels as before may be another size now
++		surface->last_buffer_width = 0;
++	}
+ 	surface->scale = factor;
+ 	if (surface->state->run_display) {
+ 		surface->dirty = true;
+@@ -240,6 +244,7 @@ static void ext_session_lock_v1_handle_locked(void *data, struct ext_session_loc
+ static void ext_session_lock_v1_handle_finished(void *data, struct ext_session_lock_v1 *lock) {
+ 	swaylock_log(LOG_ERROR, "Failed to lock session -- "
+ 			"is another lockscreen running?");
++	lumen_end();
+ 	exit(2);
+ }
+ 
+@@ -289,6 +294,7 @@ static void handle_global_remove(void *data, struct wl_registry *registry,
+ 	wl_list_for_each(surface, &state->surfaces, link) {
+ 		if (surface->output_global_name == name) {
+ 			destroy_surface(surface);
++			damage_state(state);
+ 			break;
+ 		}
+ 	}
+@@ -1029,7 +1035,9 @@ static struct swaylock_state state;
+ 
+ static void display_in(int fd, short mask, void *data) {
+ 	if (wl_display_dispatch(state.display) == -1) {
+-		state.run_display = false;
++		// not 0, that says it was unlocked
++		swaylock_log(LOG_ERROR, "Lost the compositor");
++		exit(2);
+ 	}
+ }
+ 
+@@ -1177,6 +1185,7 @@ int main(int argc, char **argv) {
+ 		return EXIT_FAILURE;
+ 	}
+ 	state.eventloop = loop_create();
++	lumen_start(&state);
+ 
+ 	struct wl_registry *registry = wl_display_get_registry(state.display);
+ 	wl_registry_add_listener(registry, &registry_listener, &state);
+@@ -1263,7 +1272,13 @@ int main(int argc, char **argv) {
+ 		loop_poll(state.eventloop);
+ 	}
+ 
++	if (state.run_display) {
++		swaylock_log(LOG_ERROR, "Lost the compositor");
++		return 2;
++	}
++
+ 	ext_session_lock_v1_unlock_and_destroy(state.ext_session_lock_v1);
++	lumen_end();
+ 	wl_display_roundtrip(state.display);
+ 
+ 	free(state.args.font);
+diff --git a/meson.build b/meson.build
+index 5894323..059f8a4 100644
+--- a/meson.build
++++ b/meson.build
+@@ -97,6 +97,7 @@ sources = [
+ 	'comm.c',
+ 	'log.c',
+ 	'loop.c',
++	'lumen.c',
+ 	'main.c',
+ 	'password.c',
+ 	'password-buffer.c',
+diff --git a/render.c b/render.c
+index a5e978f..a3ea0f9 100644
+--- a/render.c
++++ b/render.c
+@@ -100,7 +100,9 @@ void render(struct swaylock_surface *surface) {
+ 		surface->last_buffer_height = buffer_height;
+ 	}
+ 
+-	render_frame(surface);
++	if (!lumen_draw(surface)) {
++		render_frame(surface);
++	}
+ 	surface->dirty = false;
+ 	surface->frame = wl_surface_frame(surface->surface);
+ 	wl_callback_add_listener(surface->frame, &surface_frame_listener, surface);

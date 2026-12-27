@@ -32,7 +32,8 @@ HALVINGS = 4            # of the wallpaper's size, and back: the blur
 BARE = "#303030"        # beside a wallpaper that doesn't fill the monitor
 DRAWN = "1"             # of what the pictures are: another one makes them anew
 PLAIN = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "border": "#3a3f47"}
-WRONG = "e5484d"
+WRONG = "ff6b70"
+OURS = os.environ.get("LUMEN_LOCKSCREEN") or "@libexecdir@/lumen-wm/swaylock"     # the name is what others look for
 
 
 def look():
@@ -193,6 +194,22 @@ def dressed():
     return options
 
 
+def ours():
+    """The swaylock with Lumen's clock and field (desktop/swaylock), if it is there and works; else None. It removes
+    LUMEN_LOCK_TRY as it ends: if that is still there it died, and it is the other one's turn."""
+    try:
+        subprocess.run([OURS, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=PATIENCE, check=True)
+        mark = os.environ["XDG_RUNTIME_DIR"] + "/lumen-lock-try"
+        if os.path.exists(mark):
+            os.unlink(mark)
+            return None
+        open(mark, "w").close()
+        os.environ["LUMEN_LOCK_TRY"] = mark
+        return OURS
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return None
+
+
 def swaylock():
     """The real one, if this has its name."""
     me = os.path.realpath(__file__)
@@ -216,7 +233,13 @@ def main(args):
             options = dressed()
         except Exception as e:
             print("lumen-swaylock: without its look:", e, file=sys.stderr)
-    os.execv(real, ["swaylock"] + args + options)
+    for path in (ours() if options else None, real):
+        try:
+            if path:
+                os.execv(path, ["swaylock"] + args + options)
+        except OSError as e:
+            print("lumen-swaylock: %s: %s" % (path, e), file=sys.stderr)
+    sys.exit(1)
 
 
 if __name__ == "__main__":

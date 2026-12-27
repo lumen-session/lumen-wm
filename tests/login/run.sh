@@ -81,6 +81,22 @@ sed 's/102030/203040/' "$HOME/.themes/T/openbox-3/themerc" >"$WORK/t" && cp "$WO
 touch -d '2001-01-01' "$WORK/a:b.png"
 lock; [ "$(picture DP-1)" != "$before" ] && [ ! -e "$before" ]; ok $? "a new wallpaper has a new picture, and the old one goes"
 
+# the one with Lumen's look
+mkdir "$WORK/run" "$WORK/ours"
+cat >"$WORK/ours/swaylock" <<EOF
+#!/bin/sh
+[ "\$1" = --version ] && exit \$(cat "$WORK/ours/broken" 2>/dev/null || echo 0)
+echo ours >"$WORK/args"
+[ -e "$WORK/ours/dies" ] || rm -f "\$LUMEN_LOCK_TRY"
+EOF
+chmod 755 "$WORK/ours/swaylock"
+ours() { XDG_RUNTIME_DIR=$WORK/run LUMEN_LOCKSCREEN=$WORK/ours/swaylock lock; }
+ours; ours; [ "$(cat "$WORK/args")" = ours ]; ok $? "the one with Lumen's look comes first"
+touch "$WORK/ours/dies"; ours; ours; [ "$(head -1 "$WORK/args")" = --color ]; ok $? "the other one, after it died"
+ours; [ "$(cat "$WORK/args")" = ours ]; ok $? "and then it has another try"
+rm "$WORK/ours/dies" "$WORK/run/lumen-lock-try"
+echo 1 >"$WORK/ours/broken"; ours; [ "$(head -1 "$WORK/args")" = --color ]; ok $? "or if it doesn't start"
+
 # called swaylock, it finds the other one and not itself
 ln -s "$LOCK" "$WORK/shim/swaylock"
 rm -f "$WORK/args"; PATH=$WORK/shim:$PATH timeout 10 swaylock; [ -s "$WORK/args" ]; ok $? "it can have swaylock's name"
