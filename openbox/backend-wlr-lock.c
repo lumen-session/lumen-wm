@@ -37,6 +37,7 @@
 
 #include "backend-wlr-int.h"
 
+#include <signal.h>
 #include <wlr/backend.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_output.h>
@@ -48,6 +49,8 @@
 /* ms after which it did not end at once, and between its tries */
 #define LOCKER_LASTS 10000
 #define LOCKER_AGAIN 200
+/* and that it may take to lock */
+#define LOCKER_HANGS 30000
 
 /* from the layout's origin to each side */
 #define COVER_REACH (1 << 20)
@@ -77,7 +80,7 @@ static struct wl_listener new_surface, unlock, lock_destroy;
 /* LUMEN_START_LOCKED, until it is unlocked */
 static gchar *locker;
 static GPid locker_pid;         /* 0: it doesn't run */
-static guint locker_watch, locker_later;
+static guint locker_watch, locker_later, locker_late;
 static guint32 locker_since;
 static gint locker_failed;
 static GList *outputs;          /* LockOutput */
@@ -279,11 +282,25 @@ static void locker_ended(GPid pid, gint status, gpointer data)
     g_spawn_close_pid(pid);
     locker_pid = 0;
     locker_watch = 0;
-    if (lw_now() - locker_since >= LOCKER_LASTS) locker_failed = 0;
+    if (!locker_late && lw_now() - locker_since >= LOCKER_LASTS)
+        locker_failed = 0;
+    if (locker_late) g_source_remove(locker_late);
+    locker_late = 0;
     ++locker_failed;
     /* another may have the session; or this one's end isn't known yet. It is
        for lock_gone() then */
     if (!lock) locker_again();
+}
+
+/*! It runs, but there is no lock: locker_ended() is next. */
+static gboolean locker_hangs(gpointer data)
+{
+    if (lock) {
+        locker_late = 0;
+        return G_SOURCE_REMOVE;
+    }
+    kill(locker_pid, SIGKILL);
+    return G_SOURCE_CONTINUE;
 }
 
 static gboolean locker_run(gpointer data)
@@ -298,7 +315,10 @@ static gboolean locker_run(gpointer data)
         g_spawn_async(NULL, argv, NULL,
                       G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
                       NULL, NULL, &locker_pid, &e))
+    {
         locker_watch = g_child_watch_add(locker_pid, locker_ended, NULL);
+        locker_late = g_timeout_add(LOCKER_HANGS, locker_hangs, NULL);
+    }
     else {
         g_message("Could not start the screen locker: %s", e->message);
         g_error_free(e);
@@ -407,7 +427,8 @@ void lw_lock_shutdown(void)
     wl_list_remove(&layout_change.link);
     if (locker_watch) g_source_remove(locker_watch);
     if (locker_later) g_source_remove(locker_later);
-    locker_watch = locker_later = 0;
+    if (locker_late) g_source_remove(locker_late);
+    locker_watch = locker_later = locker_late = 0;
     g_free(locker);
     locker = NULL;
 }

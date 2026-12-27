@@ -59,6 +59,7 @@ static GSList *pictures;                /* Picture */
 static GSList *covers;                  /* Cover */
 static struct wl_event_source *timer;
 static gboolean fading;
+static gboolean waited;                 /* PATIENCE is over */
 static gboolean held;                   /* until it is unlocked */
 static guint32 since;                   /* its first frame; 0 before it */
 
@@ -144,6 +145,8 @@ static void go(void)
 
 static int timed_out(void *data)
 {
+    waited = TRUE;
+    if (held) return 0;
     if (fading) end();
     else go();
     return 0;
@@ -176,7 +179,6 @@ void lw_welcome_cover(struct wlr_scene_tree *over)
     if (!tree) return;
     wlr_scene_node_reparent(&tree->node, over);
     held = TRUE;
-    wl_event_source_timer_update(timer, 0);
 }
 
 void lw_welcome_uncover(void)
@@ -184,8 +186,9 @@ void lw_welcome_uncover(void)
     if (!tree || !held) return;
     wlr_scene_node_reparent(&tree->node, &lw_scene->tree);
     held = FALSE;
-    wl_event_source_timer_update(timer, PATIENCE);
-    lw_welcome_wallpaper();
+    /* windows have the keyboard already */
+    if (waited) go();
+    else lw_welcome_wallpaper();
 }
 
 static Cover *cover(const struct wlr_output *output)
@@ -280,7 +283,7 @@ void lw_welcome_startup(void)
     g_strfreev(path);
     if (!pictures) return;
 
-    fading = held = FALSE;
+    fading = held = waited = FALSE;
     tree = wlr_scene_tree_create(&lw_scene->tree);
     timer = wl_event_loop_add_timer(wl_display_get_event_loop(lw_display),
                                     timed_out, NULL);

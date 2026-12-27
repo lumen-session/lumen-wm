@@ -11,9 +11,11 @@ until grep -qsx connected /sys/class/drm/card*-*/status || [ $i -ge 100 ]; do
 done
 
 LOCKER=${LUMEN_LOCKER:-@bindir@/lumen-swaylock}
-export LUMEN_BACKEND=wayland LUMEN_START_LOCKED="$LOCKER"
+# not with swaylock's own configuration: some versions have a time there in
+# which no password is needed, and here nobody has given one yet
+export LUMEN_BACKEND=wayland LUMEN_START_LOCKED="$LOCKER --config /dev/null"
 # the screen lock's own pictures, so that nothing changes as it comes
-LUMEN_LOGIN_PICTURE=$("$LOCKER" --pictures) || LUMEN_LOGIN_PICTURE=
+LUMEN_LOGIN_PICTURE=$(timeout -s KILL 10 "$LOCKER" --pictures) || LUMEN_LOGIN_PICTURE=
 export LUMEN_LOGIN_PICTURE
 
 # as Debian's display managers do: the SSH agent, Flatpak's programs...

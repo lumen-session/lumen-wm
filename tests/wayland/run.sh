@@ -486,8 +486,12 @@ mkdir "$WORK/locker"
 start_wm 3 LUMEN_LOGIN_PICTURE="$login" \
     LUMEN_START_LOCKED="'$BUILD/locker' '$WORK/locker'"
 run_test welcome locked "$WORK/locker"
-check "what it starts isn't told to lock too" \
-    ! grep -qz LUMEN_START_LOCKED /proc/"$(tail -1 "$WORK/locker/ran")"/environ
+stop_wm
+# unlocked long after it started, it doesn't wait for wallpapers that aren't there
+rm -f "$WORK/locker"/*
+start_wm 3 LUMEN_LOGIN_PICTURE="$login" \
+    LUMEN_START_LOCKED="'$BUILD/locker' '$WORK/locker'"
+run_test welcome bare "$WORK/locker"
 stop_wm
 # restarting is no way around it
 rm -f "$WORK/locker"/*
@@ -500,6 +504,9 @@ sleep 1
 run_test welcome covered
 check "one that restarts while it is locked keeps its locker" \
     test "$(grep -c . "$WORK/locker/ran")" = 1
+env=/proc/$(tail -1 "$WORK/locker/ran")/environ
+check "which runs" grep -qz '^WAYLAND_DISPLAY=' "$env"
+check "and isn't told to lock too" ! grep -qz '^LUMEN_START_LOCKED=' "$env"
 stop_wm
 
 # what it cannot use: rubbish, every monitor off, values out of this world

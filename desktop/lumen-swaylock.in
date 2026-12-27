@@ -1,12 +1,27 @@
 #!/usr/bin/python3 -I
 """lumen-swaylock [OPTION...]: swaylock with the look of Lumen's settings: each monitor's wallpaper, blurred, and the
 colours and the font of the theme. The options are swaylock's, and it becomes swaylock, so it can take its name in PATH.
-Who has a configuration of swaylock's own keeps that look.
+Who has a configuration of swaylock's own keeps that look, unless --config says which.
 lumen-swaylock --pictures: only makes those pictures, and prints them as LUMEN_LOGIN_PICTURE takes them.
 
 Whatever goes wrong with the look, the screen is locked."""
 import configparser, hashlib, json, os, re, shutil, subprocess, sys
 
+
+class Said:
+    """stderr, but a full disk behind it raises nothing."""
+    def write(self, s):
+        try:
+            os.write(2, s.encode(errors="replace"))
+        except OSError:
+            pass
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+sys.stderr = Said()
 HOME = os.path.expanduser("~")
 CONF = os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config"
 STATE = os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state"
@@ -146,16 +161,18 @@ def make(want, bg):
                 os.unlink(CACHE + "/" + old)
 
 
-def pictures(bg):
-    """Connector -> its picture, made if there is time for it."""
-    want = wanted(bg)
-    if any(not os.path.exists(w[0]) for w in want.values()):
-        try:
-            subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--pictures"], stdout=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, timeout=PATIENCE)
-        except (OSError, subprocess.SubprocessError):
-            pass
-    return {name: w[0] for name, w in want.items() if os.path.exists(w[0])}
+def pictures():
+    """Connector -> its picture, made if there is time for it. Another process looks for the wallpapers, as a disk of the
+    network may never answer; then it isn't waited for even once killed."""
+    child = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--pictures"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        said = child.communicate(timeout=PATIENCE)[0]
+    except subprocess.TimeoutExpired:
+        child.kill()
+        return {}
+    found = (p.partition("=") for p in said.strip().split(":"))
+    return {name: path for name, _, path in found if path and os.path.exists(path)}
 
 
 def dressed():
@@ -171,7 +188,7 @@ def dressed():
                               ("-wrong", WRONG, WRONG)):
         options += ["--inside%s-color" % state, inside, "--ring%s-color" % state, ring,
                     "--text%s-color" % state, text]
-    for name, path in pictures("#" + c["bg"]).items():
+    for name, path in pictures().items():
         options += ["--image", name + ":" + path]
     return options
 
@@ -194,7 +211,7 @@ def main(args):
         print(":".join("%s=%s" % (n, w[0]) for n, w in want.items() if os.path.exists(w[0])))
         return
     real, options = swaylock(), []
-    if not any(os.path.exists(p) for p in (HOME + "/.swaylock/config", CONF + "/swaylock/config")):
+    if "--config" in args or not any(os.path.exists(p) for p in (HOME + "/.swaylock/config", CONF + "/swaylock/config")):
         try:
             options = dressed()
         except Exception as e:

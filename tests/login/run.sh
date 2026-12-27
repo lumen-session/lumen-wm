@@ -89,6 +89,7 @@ PATH=$WORK/shim:/none "$PREFIX/bin/lumen-swaylock" 2>/dev/null; [ $? = 1 ]; ok $
 mkdir -p "$HOME/.config/swaylock"; touch "$HOME/.config/swaylock/config"
 lock; ok $? "with a configuration of swaylock's it locks"
 [ ! -s "$WORK/args" ]; ok $? "and leaves the look to that"
+lock --config /dev/null; [ -n "$(after --font)" ]; ok $? "but not to another that it is told"
 rm -r "$HOME/.config/swaylock"
 
 for what in '{' '[]' '{"A": 1, "B": {"name": 3, "picture": [], "fit": {}}}' '{"A": {"name": "DP-1", "picture": "/etc/passwd"}}' \
@@ -107,13 +108,19 @@ mkfifo "$WORK/fifo"
 echo "{\"A/B/1\": {\"name\": \"DP-1\", \"picture\": \"$WORK/fifo\"}}" >"$C/wallpaper-wayland.json"
 s=$(date +%s); lock; r=$?; [ $r = 0 ] && [ $(($(date +%s) - s)) -le 4 ]; ok $? "it doesn't wait for a picture that takes forever"
 
+echo "<" >"$C/rc.xml"
+rm -f "$WORK/args"; "$LOCK" 2>/dev/full; [ -e "$WORK/args" ]; ok $? "it locks when it can't say what is wrong"
+good_rc
+s=$(date +%s); LUMEN_LOCKER=$LOCK timeout 20 "$PREFIX/bin/lumen-login" true x; r=$?
+[ $r = 0 ] && [ $(($(date +%s) - s)) -le 14 ]; ok $? "nor does the session"
+
 # what starts the session
 printf '#!/bin/sh\n[ "${1:-}" = --pictures ] && echo DP-1=/p.png\n' >"$WORK/bin/locker"; chmod 755 "$WORK/bin/locker"
 LUMEN_LOCKER=$WORK/bin/locker timeout 20 "$PREFIX/bin/lumen-login" sh -c \
     'echo "$LUMEN_BACKEND $LUMEN_START_LOCKED $LUMEN_LOGIN_PICTURE $1"' x y >"$WORK/out"
-[ "$(cat "$WORK/out")" = "wayland $WORK/bin/locker DP-1=/p.png y" ]; ok $? "a session starts locked, with its picture"
+[ "$(cat "$WORK/out")" = "wayland $WORK/bin/locker --config /dev/null DP-1=/p.png y" ]; ok $? "a session starts locked, with its picture"
 printf '#!/bin/sh\necho "through $LUMEN_START_LOCKED $1"\n' >"$WORK/bin/xsession"; chmod 755 "$WORK/bin/xsession"
 LUMEN_LOCKER=$WORK/bin/locker LUMEN_XSESSION=$WORK/bin/xsession timeout 20 "$PREFIX/bin/lumen-login" /session >"$WORK/out"
-[ "$(cat "$WORK/out")" = "through $WORK/bin/locker /session" ]; ok $? "through Xsession, where there is one"
+[ "$(cat "$WORK/out")" = "through $WORK/bin/locker --config /dev/null /session" ]; ok $? "through Xsession, where there is one"
 echo "1..$n"
 exit $bad

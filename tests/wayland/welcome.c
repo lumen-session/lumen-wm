@@ -255,6 +255,16 @@ int main(int argc, char **argv)
 
     if (!strcmp(what, "locked") && argc > 2 && !chdir(argv[2])) {
         start_locked();
+    } else if (!strcmp(what, "bare") && argc > 2 && !chdir(argv[2])) {
+        uint64_t since;
+
+        ok(WAIT(lockers() == 1), "the locker is started");
+        run_for(4500);
+        ok(all_show(WIDE, TALL), "it stays covered");
+        since = now_ms();
+        touch("unlock");
+        while (all_show(WIDE, TALL) && now_ms() - since < 6000) run_for(20);
+        ok(now_ms() - since < 2000, "and fades as soon as it is unlocked");
     } else if (!strcmp(what, "covered")) {
         for (i = 0; i < n_monitors; ++i) wallpaper(&monitors[i]);
         run_for(300);
