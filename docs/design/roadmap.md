@@ -105,11 +105,12 @@ keeps that behaviour for now).
 - [x] A Wayland contract driver on wlroots' headless backend (`tests/contract/driver-wayland.c`, reading back
   through `lumen_state_v1`, a test-only protocol), with both drivers running in CI.
 - [x] Packaging and docs: a `wayland-sessions` entry, the README, this page and [backends.md](backends.md).
+- [x] Idleness: ext-idle-notify, idle inhibitors and output power, for lumen-power to blank, lock and turn the
+  monitors off.
 
-Left for later: locking or turning monitors off when idle (no ext-idle-notify or output power protocol yet),
-night light (no gamma control), the Displays page of Lumen Settings, which still calls xrandr and so can't set up
-monitors on Wayland, ext-workspace and a newer wlroots, hiding the panels' layer under a fullscreen window, and the
-keyboard for X11 popups (override-redirect windows) under XWayland.
+Left for later: night light (no gamma control), the Displays page of Lumen Settings, which still calls xrandr
+and so can't set up monitors on Wayland, ext-workspace and a newer wlroots, hiding the panels' layer under a
+fullscreen window, and the keyboard for X11 popups (override-redirect windows) under XWayland.
 
 ## What the user sees, and when
 

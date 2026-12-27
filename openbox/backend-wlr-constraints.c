@@ -67,7 +67,7 @@ static void find_surface(struct wlr_scene_buffer *b, int x, int y, void *data)
 
 /*! Where a surface is on the layout; FALSE if it doesn't show. Asked each
   time, as windows move and subsurfaces in them. */
-static gboolean surface_place(struct wlr_surface *s, gint *x, gint *y)
+gboolean lw_surface_place(struct wlr_surface *s, gint *x, gint *y)
 {
     Place p = { s, 0, 0, FALSE };
 
@@ -87,7 +87,7 @@ static void layout_region(Constraint *c, pixman_region32_t *r)
     gint x, y;
 
     pixman_region32_init(r);
-    if (!surface_place(c->wlr->surface, &x, &y)) return;
+    if (!lw_surface_place(c->wlr->surface, &x, &y)) return;
     pixman_region32_copy(r, &c->wlr->region);
     pixman_region32_translate(r, x, y);
 
@@ -173,7 +173,7 @@ static gboolean cursor_hint(Constraint *c, gdouble *x, gdouble *y)
         !c->wlr->current.cursor_hint.enabled || lw_input_taken() ||
         lw_seat->pointer_state.focused_surface != s ||
         hx < 0 || hy < 0 || hx >= s->current.width ||
-        hy >= s->current.height || !surface_place(s, &sx, &sy))
+        hy >= s->current.height || !lw_surface_place(s, &sx, &sy))
         return FALSE;
     *x = sx + hx;
     *y = sy + hy;

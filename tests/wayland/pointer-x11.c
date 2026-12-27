@@ -182,6 +182,35 @@ static void game(bool takes)
     XSync(x, True);
 }
 
+/*! The pointer leaves a window and comes back in one go: a click then is where
+  it is. */
+static void back(void)
+{
+    XEvent e;
+    int px, py;
+
+    win = XCreateSimpleWindow(x, DefaultRootWindow(x), 0, 0, W, H, 0, 0, 0);
+    XSelectInput(x, win, ButtonPressMask | FocusChangeMask |
+                 PointerMotionMask);
+    XMapWindow(x, win);
+    next(FocusIn, &e);
+    into_window();
+    move_by(3, 0);
+    where(&px, &py);
+    move_by(0, H / 2 + 60);
+    move_by(0, -H / 2 - 60);
+    XSync(x, True);
+    zwlr_virtual_pointer_v1_button(vptr, 1, 0x110, 1);
+    zwlr_virtual_pointer_v1_frame(vptr);
+    zwlr_virtual_pointer_v1_button(vptr, 2, 0x110, 0);
+    zwlr_virtual_pointer_v1_frame(vptr);
+    wl_display_roundtrip(dpy);
+    ok(next(ButtonPress, &e) && e.xbutton.y > py - 3 && e.xbutton.y < py + 3,
+       "a click right as the pointer is back is where it is");
+    XDestroyWindow(x, win);
+    XSync(x, True);
+}
+
 /*! A window asks for attention, takes it back, asks again and goes: nothing
   of it may blink after that. */
 static void urgent(void)
@@ -237,6 +266,7 @@ int main(void)
     }
     game(true);
     game(false);
+    back();
     urgent();
     XCloseDisplay(x);
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");

@@ -2,7 +2,8 @@
 
    The popups of clients (menus, tooltips): one on a window and one on a
    layer surface are configured, so they can show, and stay on the output.
-   Prints TAP. */
+   popups monitor, with two monitors side by side: the ones of a window stay
+   on the monitor it is on, also when they are placed again. Prints TAP. */
 
 #define _GNU_SOURCE
 #include <poll.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include "lumen-state-v1-client-protocol.h"
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
@@ -23,6 +25,8 @@ static struct wl_compositor *compositor;
 static struct wl_shm *shm;
 static struct xdg_wm_base *wm;
 static struct zwlr_layer_shell_v1 *layer_shell;
+static struct lumen_state_v1 *state;
+static int client_x;            /* where the window is, as Lumen says */
 static int tests, failed;
 
 typedef struct {
@@ -47,14 +51,34 @@ static void global(void *data, struct wl_registry *r, uint32_t name,
     else if (!strcmp(i, wl_shm_interface.name))
         shm = wl_registry_bind(r, name, &wl_shm_interface, 1);
     else if (!strcmp(i, xdg_wm_base_interface.name))
-        wm = wl_registry_bind(r, name, &xdg_wm_base_interface, 2);
+        wm = wl_registry_bind(r, name, &xdg_wm_base_interface,
+                              version < 3 ? version : 3);
     else if (!strcmp(i, zwlr_layer_shell_v1_interface.name))
         layer_shell = wl_registry_bind(r, name,
                                        &zwlr_layer_shell_v1_interface, 1);
+    else if (!strcmp(i, lumen_state_v1_interface.name))
+        state = wl_registry_bind(r, name, &lumen_state_v1_interface, 1);
 }
 static void global_remove(void *data, struct wl_registry *r, uint32_t n) {}
 static const struct wl_registry_listener registry_listener = {
     global, global_remove
+};
+
+static void s_rect(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
+                   int32_t w, int32_t h) {}
+static void s_client(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
+                     int32_t w, int32_t h) { client_x = x; }
+static void s_desktops(void *d, struct lumen_state_v1 *s, uint32_t n,
+                       uint32_t c) {}
+static void s_number(void *d, struct lumen_state_v1 *s, uint32_t n) {}
+static void s_window(void *d, struct lumen_state_v1 *s, struct wl_surface *w,
+                     uint32_t st, int32_t desk, int32_t stack,
+                     const char *title) {}
+static void s_done(void *d, struct lumen_state_v1 *s) {}
+static const struct lumen_state_v1_listener state_listener = {
+    .screen = s_rect, .workarea = s_rect, .desktops = s_desktops,
+    .focus = s_number, .popups = s_number, .window = s_window,
+    .frame = s_rect, .client = s_client, .done = s_done
 };
 
 static void ping(void *data, struct xdg_wm_base *b, uint32_t serial)
@@ -133,12 +157,10 @@ static void window(Win *w)
     w->surface = wl_compositor_create_surface(compositor);
 }
 
-/*! A 200x100 popup at X, Y of PARENT (NULL: a layer surface takes it). */
-static void popup(Win *w, struct xdg_surface *parent, int x, int y)
+static struct xdg_positioner *positioner(int x, int y)
 {
     struct xdg_positioner *p = xdg_wm_base_create_positioner(wm);
 
-    window(w);
     xdg_positioner_set_size(p, 200, 100);
     xdg_positioner_set_anchor_rect(p, x, y, 1, 1);
     xdg_positioner_set_anchor(p, XDG_POSITIONER_ANCHOR_TOP_LEFT);
@@ -146,6 +168,15 @@ static void popup(Win *w, struct xdg_surface *parent, int x, int y)
     xdg_positioner_set_constraint_adjustment(p,
         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X |
         XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y);
+    return p;
+}
+
+/*! A 200x100 popup at X, Y of PARENT (NULL: a layer surface takes it). */
+static void popup(Win *w, struct xdg_surface *parent, int x, int y)
+{
+    struct xdg_positioner *p = positioner(x, y);
+
+    window(w);
     w->xdg = xdg_wm_base_get_xdg_surface(wm, w->surface);
     xdg_surface_add_listener(w->xdg, &xdg_listener, w);
     w->popup = xdg_surface_get_popup(w->xdg, parent, p);
@@ -160,7 +191,87 @@ static void popup_free(Win *w)
     wl_surface_destroy(w->surface);
 }
 
-int main(void)
+/*! Headless outputs are 1280 wide: the window is on the second one, near the
+  side of the first, and then the other way around. */
+static void monitors(Win *w)
+{
+    static const int at[] = { 1290, 900 };
+    struct xdg_positioner *p;
+    Win menu, sub;
+    int i;
+
+    lumen_state_v1_add_listener(state, &state_listener, NULL);
+    for (i = 0; i < 2; ++i) {
+        const int from = at[i] > 1280 ? 1280 : 0;
+
+        lumen_state_v1_move_resize(state, w->surface, at[i], 100, 320, 240);
+        wl_display_roundtrip(dpy);
+        lumen_state_v1_refresh(state);
+        wl_display_roundtrip(dpy);
+        printf("# the window is at %d\n", client_x);
+        popup(&menu, w->xdg, from ? -150 : 290, 10);
+        wl_surface_commit(menu.surface);
+        ok(wait_for(&menu.configured) && client_x + menu.x >= from &&
+           client_x + menu.x + menu.w <= from + 1280,
+           "a popup stays on the monitor of its window");
+        printf("# it is at %d\n", client_x + menu.x);
+        show(&menu, 200, 100);
+        menu.configured = false;
+        p = positioner(from ? -120 : 280, 20);
+        xdg_popup_reposition(menu.popup, p, 1);
+        xdg_positioner_destroy(p);
+        ok(wait_for(&menu.configured) && client_x + menu.x >= from &&
+           client_x + menu.x + menu.w <= from + 1280,
+           "also when it is placed again");
+        printf("# it is at %d\n", client_x + menu.x);
+        /* one of its own slides to the very edge */
+        popup(&sub, menu.xdg, from ? -150 : 190, 10);
+        wl_surface_commit(sub.surface);
+        ok(wait_for(&sub.configured) &&
+           client_x + menu.x + sub.x == (from ? from : 1280 - sub.w),
+           "and a popup's popup too");
+        printf("# it is at %d\n", client_x + menu.x + sub.x);
+        popup_free(&sub);
+        /* the window goes to the other monitor under its menu */
+        lumen_state_v1_move_resize(state, w->surface, at[!i], 100, 320, 240);
+        wl_display_roundtrip(dpy);
+        lumen_state_v1_refresh(state);
+        wl_display_roundtrip(dpy);
+        menu.configured = false;
+        p = positioner(from ? 280 : -120, 20);
+        xdg_popup_reposition(menu.popup, p, 2);
+        xdg_positioner_destroy(p);
+        ok(wait_for(&menu.configured) &&
+           client_x + menu.x == (from ? 1280 - menu.w : 1280),
+           "it goes with the window to another monitor");
+        printf("# it is at %d\n", client_x + menu.x);
+        popup_free(&menu);
+    }
+
+    /* one that draws its own shadow, of 30 pixels, says where it is within */
+    xdg_surface_set_window_geometry(w->xdg, 30, 30, 240, 140);
+    wl_surface_commit(w->surface);
+    wl_display_roundtrip(dpy);
+    for (i = 0; i < 2; ++i) {
+        const int from = at[i] > 1280 ? 1280 : 0;
+
+        lumen_state_v1_move_resize(state, w->surface, at[i] + (from ? 0 : 100),
+                                   100, 240, 140);
+        wl_display_roundtrip(dpy);
+        lumen_state_v1_refresh(state);
+        wl_display_roundtrip(dpy);
+        popup(&menu, w->xdg, from ? -150 : 230, 10);
+        wl_surface_commit(menu.surface);
+        ok(wait_for(&menu.configured) &&
+           client_x + menu.x == (from ? from : 1280 - menu.w),
+           "the shadow of a window doesn't count");
+        printf("# the window is at %d, it at %d\n", client_x,
+               client_x + menu.x);
+        popup_free(&menu);
+    }
+}
+
+int main(int argc, char **argv)
 {
     struct xdg_toplevel *top;
     struct zwlr_layer_surface_v1 *layer;
@@ -173,7 +284,7 @@ int main(void)
     wl_registry_add_listener(wl_display_get_registry(dpy),
                              &registry_listener, NULL);
     if (wl_display_roundtrip(dpy) < 0 || !compositor || !shm || !wm ||
-        !layer_shell)
+        !layer_shell || !state)
     {
         printf("Bail out! a global is missing\n");
         return 2;
@@ -188,6 +299,12 @@ int main(void)
     ok(wait_for(&w.configured), "a window is configured");
     show(&w, 300, 200);
     wl_display_roundtrip(dpy);
+
+    if (argc > 1) {
+        monitors(&w);
+        printf("1..%d\n", tests);
+        return failed;
+    }
 
     popup(&menu, w.xdg, 10, 20);
     wl_surface_commit(menu.surface);

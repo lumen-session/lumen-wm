@@ -1071,3 +1071,49 @@ msgid "Reminder %d hour before"
 msgid_plural "Reminder %d hours before"
 msgstr[0] "Aviso %d hora antes"
 msgstr[1] "Aviso %d horas antes"
+
+#: openbox/shelf.c
+#, c-format
+msgid "%d d %d h"
+msgstr "%d d %d h"
+
+#: openbox/shelf.c
+#, c-format
+msgid "%d h %d min"
+msgstr "%d h %d min"
+
+#: openbox/shelf.c
+#, c-format
+msgid "%d min"
+msgstr "%d min"
+
+#: openbox/shelf.c
+msgid "Claude usage"
+msgstr "Uso de Claude"
+
+#: openbox/shelf.c
+#, c-format
+msgid "%s limit"
+msgstr "Límite de %s"
+
+#: openbox/shelf.c
+msgid "%a %-d %b, %H:%M"
+msgstr "%a %-d %b, %H:%M"
+
+#: openbox/shelf.c
+#, c-format
+msgid "Starts again %s, in %s"
+msgstr "Se reinicia el %s, en %s"
+
+#: openbox/shelf.c
+msgid "It started again"
+msgstr "Ya se reinició"
+
+#: openbox/shelf.c
+msgid "Told just now"
+msgstr "Dato de ahora mismo"
+
+#: openbox/shelf.c
+#, c-format
+msgid "Told %s ago"
+msgstr "Dato de hace %s"

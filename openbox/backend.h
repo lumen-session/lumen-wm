@@ -407,7 +407,11 @@ typedef enum {
     OB_CANVAS_INVISIBLE      = 1 << 5,
     /*! it draws with transparency where the screen can show it (X11: a
       32-bit visual while a compositor runs); canvas_has_alpha() says */
-    OB_CANVAS_ALPHA          = 1 << 6
+    OB_CANVAS_ALPHA          = 1 << 6,
+    /*! a part of a frame under its client, from the client's corner, that
+      fills in for what the client doesn't cover yet: it never shows through
+      a translucent client (X11: no window shows through its child) */
+    OB_CANVAS_UNDER_CLIENT   = 1 << 7
 } ObCanvasFlags;
 
 #define OB_CANVAS_INPUT_BUTTONS (OB_CANVAS_INPUT_PRESS | \
@@ -667,6 +671,12 @@ struct _ObBackend {
     /*! Where it takes input, relative to it; NULL for all of it, n = 0 for
       nowhere (click-through). */
     void (*canvas_set_input)(ObCanvasId c, const Rect *rects, guint n);
+    /*! Give it what windows have, as the user set it: a blur behind body
+      (relative to it, with corners of this radius) and a shadow around that.
+      TRUE if it does, and FALSE if what is behind would show as it is and a
+      shadow is for the core to draw. NULL takes them away. */
+    gboolean (*canvas_set_effects)(ObCanvasId c, const Rect *body,
+                                   gint radius);
     /*! Reserve an edge of the output, as a strut or a layer-shell
       exclusive zone. */
     void (*canvas_set_strut)(ObCanvasId c, const StrutPartial *strut);

@@ -21,7 +21,11 @@
    of monitors that was connected together, and comes back with that set.
 
    Every change goes through commit(): all the monitors are tested and set
-   together, and only what the backend took reaches the layout. */
+   together, and only what the backend took reaches the layout.
+
+   A monitor that sleeps (zwlr_output_power_manager_v1) is something else: it
+   is off to save power, and on to everyone but wlroots. Only its picture
+   goes. */
 
 #include "backend-wlr-int.h"
 
@@ -47,6 +51,16 @@
 /* a file larger than this isn't ours */
 #define MAX_FILE (1024 * 1024)
 
+/* ms between the frames clients are told of on a monitor that sleeps */
+#define ASLEEP_FRAME 1000
+/* ms that monitors have to be there again after they slept: some seem
+   unplugged while they do */
+#define SETTLE 3000
+/* ms before one that did not wake is tried again */
+#define WAKE_AGAIN 1000
+/* times it is, for one input */
+#define WAKE_TRIES 5
+
 typedef struct wlr_output_head_v1_state OutputState;
 
 typedef struct {
@@ -57,13 +71,17 @@ typedef struct {
     gboolean fresh;             /* just plugged in, not set up yet */
     /* it did not come on when it should; not one the user turned off */
     gboolean failed;
+    gboolean asleep;            /* its state is on, but not the monitor */
     Rect told;                  /* where the core has it; empty: it hasn't */
     /* what it asked for itself, only the plain values of it */
     struct wlr_output_state asked;
     struct wl_listener frame, request_state, destroy;
 } WlrOutput;
 
-static GList *outputs;          /* WlrOutput, in the order they came */
+/* WlrOutput, in the order that is remembered of them, or they first came in:
+   the core counts them so, and <primaryMonitor> is a number */
+static GList *outputs;
+static GPtrArray *connectors;   /* the names of all there were, as they came */
 /* the ones that are on, as the core knows them */
 static Rect *areas;
 static guint n_areas;
@@ -82,6 +100,16 @@ static struct wl_event_source *update;
 static gboolean unplugged;
 /* it has to wait for the user to come back from another console */
 static gboolean postponed;
+
+/* some monitor went to sleep, and nobody was there since. What is plugged or
+   unplugged meanwhile waits: a monitor may seem gone only because it sleeps,
+   and another must not come on */
+static gboolean sleeping;
+static guint slept_with;        /* the monitors there were then */
+static gboolean stale;          /* the layout changed meanwhile */
+static gint64 wake_after;       /* not before, as one did not */
+static guint wake_tries;        /* left, since somebody came */
+static struct wl_event_source *waking, *settling, *asleep_frames;
 
 /* states: an array of them has one for each of outputs, in their order */
 
@@ -248,6 +276,25 @@ static gboolean same_picture(const OutputState *a, const OutputState *b)
                      a->custom_mode.refresh == b->custom_mode.refresh));
 }
 
+static WlrOutput *find(const struct wlr_output *output)
+{
+    GList *it;
+
+    for (it = outputs; it; it = g_list_next(it))
+        if (((WlrOutput*)it->data)->output == output) return it->data;
+    return NULL;
+}
+
+/*! What the monitor itself has to be set to for S. */
+static OutputState awake(const OutputState *s)
+{
+    const WlrOutput *o = find(s->output);
+    OutputState state = *s;
+
+    if (o && o->asleep) state.enabled = FALSE;
+    return state;
+}
+
 /*! Sets the monitors to WANT, or only tests it. */
 static gboolean commit_monitors(const GArray *want, gboolean test)
 {
@@ -261,9 +308,11 @@ static gboolean commit_monitors(const GArray *want, gboolean test)
     if (!want->len) return TRUE;
     states = g_new0(struct wlr_backend_output_state, want->len);
     for (i = 0; i < want->len; ++i) {
-        states[i].output = STATE(want, i)->output;
+        const OutputState s = awake(STATE(want, i));
+
+        states[i].output = s.output;
         wlr_output_state_init(&states[i].base);
-        wlr_output_head_v1_state_apply(STATE(want, i), &states[i].base);
+        wlr_output_head_v1_state_apply(&s, &states[i].base);
     }
     wlr_output_swapchain_manager_init(&swapchains, backend);
     ok = wlr_output_swapchain_manager_prepare(&swapchains, states,
@@ -277,7 +326,7 @@ static gboolean commit_monitors(const GArray *want, gboolean test)
             };
             struct wlr_scene_output *so;
 
-            if (!s->enabled) continue;
+            if (!awake(s).enabled) continue;
             options.swapchain =
                 wlr_output_swapchain_manager_get_swapchain(&swapchains,
                                                            s->output);
@@ -306,8 +355,10 @@ static gboolean commit_monitors(const GArray *want, gboolean test)
         struct wlr_output_state s;
 
         if (started) {
+            const OutputState was = awake(&o->state);
+
             wlr_output_state_init(&s);
-            wlr_output_head_v1_state_apply(&o->state, &s);
+            wlr_output_head_v1_state_apply(&was, &s);
             if (!wlr_output_commit_state(o->output, &s))
                 g_message("Output %s could not be set back",
                           o->output->name);
@@ -343,6 +394,7 @@ static gboolean commit(GArray *want)
 
         o->state = *STATE(want, i);
         if (o->state.enabled) o->failed = FALSE;
+        else o->asleep = FALSE;
         if (o->state.enabled)
             wlr_scene_output_layout_add_output(scene_layout,
                 wlr_output_layout_add(lw_layout, o->output, o->state.x,
@@ -446,6 +498,7 @@ static void layout_changed(gint pointer_x, gint pointer_y)
         lw_end();
     }
     g_free(moved);
+    lw_xw_main_monitor(TRUE);
     lw_toplevels_place();
     lw_pointer_refresh(0);
     wlr_output_manager_v1_set_configuration(manager, config);
@@ -678,6 +731,7 @@ static gboolean recall(void)
     gchar **ids = monitor_ids(&group);
     GKeyFile *f = state_load(path);
     GArray *want = current_states(), *saved = current_states();
+    GList **places = g_new0(GList*, want->len + 1), *order = NULL;
     gboolean ok = g_key_file_has_group(f, group);
     GList *it;
     guint i, j;
@@ -690,9 +744,11 @@ static gboolean recall(void)
 
             state_key(key, sizeof(key), j, "monitor");
             id = g_key_file_get_string(f, group, key, NULL);
-            if ((found = !g_strcmp0(id, ids[i])))
+            if ((found = !g_strcmp0(id, ids[i]))) {
                 ok = recall_one(f, group, j, STATE(want, i),
                                 STATE(saved, i));
+                places[j] = g_list_nth(outputs, i);
+            }
             g_free(id);
         }
         ok = ok && found;
@@ -715,6 +771,16 @@ static gboolean recall(void)
     if (ok)
         for (it = outputs; it; it = g_list_next(it))
             ((WlrOutput*)it->data)->failed = FALSE;
+    /* one that was unplugged, as some seem to be while they sleep, came last:
+       it is the one it was */
+    for (i = 0; ok && i < want->len; ++i) ok = places[i] != NULL;
+    if (ok) {
+        for (i = want->len; i > 0; --i)
+            order = g_list_prepend(order, places[i - 1]->data);
+        g_list_free(outputs);
+        outputs = order;
+    }
+    g_free(places);
     g_array_free(want, TRUE);
     g_array_free(saved, TRUE);
     g_key_file_free(f);
@@ -840,6 +906,16 @@ static void set_asked(WlrOutput *o)
     g_array_free(want, TRUE);
 }
 
+static void update_later(void);
+
+static int settled(void *data)
+{
+    wl_event_source_remove(settling);
+    settling = NULL;
+    update_later();
+    return 0;
+}
+
 static void update_idle(void *data)
 {
     gboolean left = unplugged, plugged = left;
@@ -848,7 +924,13 @@ static void update_idle(void *data)
 
     update = NULL;
     /* no monitor takes anything now, and would be taken for one that can't */
-    if ((postponed = lw_session_away())) return;
+    if ((postponed = lw_session_away() || sleeping)) return;
+    if (settling) {
+        /* the rest may come yet */
+        if (g_list_length(outputs) < slept_with) return;
+        wl_event_source_remove(settling);
+        settling = NULL;
+    }
     unplugged = FALSE;
     lw_pointer_position(&x, &y);
     for (it = outputs; it; it = g_list_next(it))
@@ -879,10 +961,169 @@ static void output_frame(struct wl_listener *l, void *data)
 
     /* while another console shows no commit works, and clients told to go on
        would draw as fast as they can: lw_outputs_back() goes on */
-    if (!so || lw_session_away()) return;
+    if (!so || o->asleep || lw_session_away() || lw_sizing_holds()) return;
+    lw_effects_before(so);
     wlr_scene_output_commit(so, NULL);
+    lw_effects_after(so);
     clock_gettime(CLOCK_MONOTONIC, &now);
     wlr_scene_output_send_frame_done(so, &now);
+}
+
+static void buffer_frame_done(struct wlr_scene_buffer *b, int x, int y,
+                              void *now)
+{
+    /* one that shows on another monitor too hears it there */
+    if (!b->primary_output) wlr_scene_buffer_send_frame_done(b, now);
+}
+
+/*! Tells the clients on a monitor to draw their next frame. */
+static void frame_done(WlrOutput *o)
+{
+    struct wlr_scene_output *so =
+        wlr_scene_get_scene_output(lw_scene, o->output);
+    struct timespec now;
+
+    if (!so) return;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    /* to the scene nothing is on a monitor that is off */
+    if (o->asleep)
+        wlr_scene_output_for_each_buffer(so, buffer_frame_done, &now);
+    else wlr_scene_output_send_frame_done(so, &now);
+}
+
+void lw_outputs_go_on(gboolean draw)
+{
+    GList *it;
+
+    if (lw_session_away()) return;
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+
+        if (draw) wlr_output_schedule_frame(o->output);
+        else frame_done(o);
+    }
+}
+
+/* sleeping */
+
+static void wake(const struct wlr_output *only);
+
+/*! A client that waits for a frame to go on, as games and players do, must
+  not stop for as long as the monitor sleeps: X11's don't. */
+static int asleep_frame(void *data)
+{
+    GList *it;
+
+    if (!sleeping) return 0;
+    if (!lw_session_away())
+        for (it = outputs; it; it = g_list_next(it))
+            if (((WlrOutput*)it->data)->asleep) frame_done(it->data);
+    /* somebody came and one did not come on: who sees it black may just
+       wait */
+    if (wake_tries && g_get_monotonic_time() >= wake_after) {
+        --wake_tries;
+        wake(NULL);
+        if (!sleeping) return 0;
+    }
+    wl_event_source_timer_update(asleep_frames, ASLEEP_FRAME);
+    return 0;
+}
+
+/*! Turns on those of OUTPUTS that sleep, or ONLY that one. */
+static void wake(const struct wlr_output *only)
+{
+    GArray *want;
+    GList *it;
+    gint x, y;
+
+    /* lw_outputs_back() comes here again */
+    if (!sleeping || lw_session_away()) return;
+    if (g_get_monotonic_time() < wake_after) return;
+
+    want = g_array_new(FALSE, FALSE, sizeof(OutputState));
+    for (it = outputs; it; it = g_list_next(it)) {
+        WlrOutput *o = it->data;
+
+        if (!o->asleep || (only && o->output != only)) continue;
+        o->asleep = FALSE;
+        g_array_append_val(want, o->state);
+    }
+    if (!commit_monitors(want, FALSE)) {
+        /* not together: the ones that can */
+        for (it = outputs; it; it = g_list_next(it)) {
+            WlrOutput *o = it->data;
+
+            if (!o->state.enabled || o->asleep || o->output->enabled)
+                continue;
+            g_array_set_size(want, 0);
+            g_array_append_val(want, o->state);
+            if (commit_monitors(want, FALSE)) continue;
+            /* asleep_frame() and the next input try again */
+            g_message("Output %s did not wake", o->output->name);
+            o->asleep = TRUE;
+            wake_after = g_get_monotonic_time() + WAKE_AGAIN * 1000;
+        }
+    }
+    g_array_free(want, TRUE);
+
+    sleeping = FALSE;
+    for (it = outputs; it; it = g_list_next(it))
+        if (((WlrOutput*)it->data)->asleep) sleeping = TRUE;
+    if (sleeping) return;
+    wake_tries = 0;
+
+    if (postponed) {
+        if (unplugged && g_list_length(outputs) < slept_with) {
+            if (!settling)
+                settling = wl_event_loop_add_timer(
+                    wl_display_get_event_loop(lw_display), settled, NULL);
+            wl_event_source_timer_update(settling, SETTLE);
+        } else
+            update_later();
+    } else if (stale) {
+        lw_pointer_position(&x, &y);
+        layout_changed(x, y);
+    }
+    stale = FALSE;
+}
+
+static void wake_idle(void *data)
+{
+    waking = NULL;
+    if (sleeping) wake_tries = WAKE_TRIES;
+    wake(NULL);
+}
+
+void lw_outputs_wake(void)
+{
+    /* later, as input may come while wlroots commits */
+    if (sleeping && !waking)
+        waking = wl_event_loop_add_idle(wl_display_get_event_loop(lw_display),
+                                        wake_idle, NULL);
+}
+
+void lw_output_power(struct wlr_output *output, gboolean on)
+{
+    WlrOutput *o = find(output);
+    struct wlr_output_state s;
+
+    if (!o || !o->state.enabled) return;
+    if (on) {
+        wake(output);
+        return;
+    }
+    /* on another console it isn't Lumen's to turn off */
+    if (o->asleep || lw_session_away()) return;
+    wlr_output_state_init(&s);
+    wlr_output_state_set_enabled(&s, false);
+    if (wlr_output_commit_state(output, &s)) {
+        if (!sleeping) slept_with = g_list_length(outputs);
+        o->asleep = sleeping = TRUE;
+        wake_tries = 0;
+        wl_event_source_timer_update(asleep_frames, ASLEEP_FRAME);
+    } else
+        g_message("Output %s could not be turned off", output->name);
+    wlr_output_state_finish(&s);
 }
 
 void lw_outputs_back(void)
@@ -940,6 +1181,26 @@ static void output_destroy(struct wl_listener *l, void *data)
     update_later();
 }
 
+/*! Where a connector was among all there were; a new one is the last. */
+static guint connector_place(const gchar *name)
+{
+    guint i;
+
+    if (!connectors) connectors = g_ptr_array_new_with_free_func(g_free);
+    for (i = 0; i < connectors->len; ++i)
+        if (!strcmp(connectors->pdata[i], name)) return i;
+    g_ptr_array_add(connectors, g_strdup(name));
+    return i;
+}
+
+static gint by_connector(gconstpointer a, gconstpointer b)
+{
+    const guint pa = connector_place(((const WlrOutput*)a)->output->name);
+    const guint pb = connector_place(((const WlrOutput*)b)->output->name);
+
+    return pa < pb ? -1 : pa > pb;
+}
+
 static void output_new(struct wl_listener *l, void *data)
 {
     struct wlr_output *output = data;
@@ -968,7 +1229,8 @@ static void output_new(struct wl_listener *l, void *data)
     wl_signal_add(&output->events.request_state, &o->request_state);
     o->destroy.notify = output_destroy;
     wl_signal_add(&output->events.destroy, &o->destroy);
-    outputs = g_list_append(outputs, o);
+    connector_place(output->name);
+    outputs = g_list_insert_sorted(outputs, o, by_connector);
     update_later();
 }
 
@@ -1001,7 +1263,10 @@ static void manager_request(struct wlr_output_configuration_v1 *config,
         if ((ok = commit(want))) {
             /* all off is for now, not for the next start */
             if (any_on(want)) remember();
-            layout_changed(x, y);
+            /* a monitor that sleeps has its new size once it wakes, and one
+               that seems unplugged keeps its windows */
+            if (sleeping) stale = TRUE;
+            else layout_changed(x, y);
         }
     }
     g_array_free(want, TRUE);
@@ -1041,6 +1306,18 @@ void lw_output_area(guint output, Rect *area)
     *area = areas[output];
 }
 
+const gchar *lw_output_name(guint output)
+{
+    GList *it;
+
+    for (it = outputs; it; it = g_list_next(it)) {
+        const WlrOutput *o = it->data;
+
+        if (o->state.enabled && !output--) return o->output->name;
+    }
+    return NULL;
+}
+
 void lw_layout_size(gint *width, gint *height)
 {
     guint i, n = lw_output_count();
@@ -1070,6 +1347,9 @@ void lw_outputs_startup(struct wlr_backend *b, struct wlr_allocator *a,
     new_output.notify = output_new;
     wl_signal_add(&backend->events.new_output, &new_output);
 
+    asleep_frames = wl_event_loop_add_timer(
+        wl_display_get_event_loop(lw_display), asleep_frame, NULL);
+
     manager = wlr_output_manager_v1_create(lw_display);
     manager_apply.notify = handle_apply;
     wl_signal_add(&manager->events.apply, &manager_apply);
@@ -1080,11 +1360,16 @@ void lw_outputs_startup(struct wlr_backend *b, struct wlr_allocator *a,
 void lw_outputs_shutdown(void)
 {
     if (update) wl_event_source_remove(update);
-    update = NULL;
+    if (waking) wl_event_source_remove(waking);
+    if (settling) wl_event_source_remove(settling);
+    wl_event_source_remove(asleep_frames);
+    update = waking = settling = NULL;
     wl_list_remove(&new_output.link);
     wl_list_remove(&manager_apply.link);
     wl_list_remove(&manager_test.link);
     while (outputs) output_free(outputs->data);
+    if (connectors) g_ptr_array_free(connectors, TRUE);
+    connectors = NULL;
     g_free(areas);
     areas = NULL;
     n_areas = 0;

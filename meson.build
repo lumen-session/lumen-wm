@@ -77,6 +77,11 @@ if use_wayland
   wayland_server = dependency('wayland-server')
   wayland_protocols = dependency('wayland-protocols')
   pixman = dependency('pixman-1')
+  # the glass, silk and dust, drawn with wlroots' own OpenGL
+  gles2 = dependency('', required: false)
+  if wlroots.get_variable('have_gles2_renderer', default_value: 'false') == 'true'
+    gles2 = dependency('glesv2', required: false)
+  endif
   libdrm = dependency('libdrm').partial_dependency(compile_args: true)
   # X11 clients, when wlroots was built with Xwayland
   use_xwayland = not get_option('xwayland').disabled() and \
@@ -88,6 +93,12 @@ if use_wayland
   if use_xwayland
     xwayland_deps = [dependency('xcb'), dependency('xcb-icccm'),
                      dependency('xcb-ewmh').partial_dependency(compile_args: true)]
+    # to tell X11 clients which monitor is the main one
+    xcb_randr = dependency('xcb-randr', required: false)
+    if xcb_randr.found()
+      xwayland_deps += xcb_randr
+      add_project_arguments('-DUSE_XCB_RANDR', language: 'c')
+    endif
   endif
   wayland_scanner = find_program(
     dependency('wayland-scanner', native: true).get_variable('wayland_scanner'))
@@ -99,6 +110,7 @@ if use_wayland
       wl_protocol_dir / 'unstable/pointer-constraints/pointer-constraints-unstable-v1.xml',
       # not in wayland-protocols; vendored from wlr-protocols
       'protocols/wlr-layer-shell-unstable-v1.xml',
+      'protocols/wlr-output-power-management-unstable-v1.xml',
       # Lumen's own, for the contract tests
       'protocols/lumen-state-v1.xml',
     ]
@@ -129,10 +141,15 @@ if use_wayland
       'protocols/wlr-virtual-pointer-unstable-v1.xml',
       # vendored from wlr-protocols
       'protocols/wlr-output-management-unstable-v1.xml',
+      'protocols/wlr-output-power-management-unstable-v1.xml',
       wl_protocol_dir / 'unstable/xdg-output/xdg-output-unstable-v1.xml',
+      wl_protocol_dir / 'unstable/primary-selection/primary-selection-unstable-v1.xml',
       # and the screen lock and screenshots, for tests/wayland
       wl_protocol_dir / 'staging/ext-session-lock/ext-session-lock-v1.xml',
       'protocols/wlr-screencopy-unstable-v1.xml',
+      # and whether somebody is there
+      wl_protocol_dir / 'staging/ext-idle-notify/ext-idle-notify-v1.xml',
+      wl_protocol_dir / 'unstable/idle-inhibit/idle-inhibit-unstable-v1.xml',
     ]
     contract_protocols += custom_target(fs.stem(p) + '-client-protocol.h',
       input: p, output: '@BASENAME@-client-protocol.h',
@@ -342,9 +359,11 @@ executable('lumen-wm',
   'openbox/actions/showmenu.c',
   'openbox/actions/unfocus.c',
   'openbox/actions.c',
+  'openbox/appicon.c',
   'openbox/backend.c',
   'openbox/backend-events.c',
   'openbox/backend-x11.c',
+  'openbox/backend-x11-backdrop.c',
   'openbox/backend-x11-canvas.c',
   'openbox/backend-x11-devices.c',
   'openbox/backend-x11-event.c',
@@ -414,6 +433,9 @@ executable('lumen-wm',
     'openbox/backend-wlr.c',
     'openbox/backend-wlr-canvas.c',
     'openbox/backend-wlr-constraints.c',
+    'openbox/backend-wlr-cloth.c',
+    'openbox/backend-wlr-effects.c',
+    'openbox/backend-wlr-idle.c',
     'openbox/backend-wlr-input.c',
     'openbox/backend-wlr-layer.c',
     'openbox/backend-wlr-outputs.c',
@@ -425,11 +447,13 @@ executable('lumen-wm',
     protocol_headers,
   ] : [],
   c_args: paths + ['-DG_LOG_DOMAIN="Openbox"'] +
-    (use_wayland ? ['-DWLR_USE_UNSTABLE'] : []),
+    (use_wayland ? ['-DWLR_USE_UNSTABLE'] : []) +
+    (use_wayland and gles2.found() ? ['-DHAVE_GLES2'] : []),
   dependencies: [obrender, obt, cairo_xlib, x11, xext, xi, xrandr, xinerama,
                  glib, gio, xml, xkbcommon, libm, libsn, xcursor, sm, ice] +
     (use_audio ? pulse : []) +
-    (use_wayland ? [wlroots, wayland_server, pixman, libdrm, xwayland_deps] : []),
+    (use_wayland ? [wlroots, wayland_server, pixman, libdrm, gles2,
+                    xwayland_deps] : []),
   export_dynamic: true,
   install_rpath: rpath,
   install: true)
@@ -503,6 +527,12 @@ obt_unittests = executable('obt_unittests',
   dependencies: [obt, glib],
   export_dynamic: true)
 test('obt', obt_unittests)
+
+test('cloth', executable('cloth',
+  'tests/cloth/cloth.c', 'openbox/backend-wlr-cloth.c',
+  c_args: '-UG_DISABLE_ASSERT',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [glib, libm]))
 
 test('snap-geometry', executable('snap-geometry',
   'tests/snap/geometry.c', 'openbox/snap-geometry.c',
@@ -580,17 +610,72 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
+  executable('fades',
+    'tests/wayland/fades.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('shelf',
+    'tests/wayland/shelf.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('late',
+    'tests/wayland/late.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   executable('pointer',
     'tests/wayland/pointer.c',
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client, xkbcommon])
+  executable('repeat',
+    'tests/wayland/repeat.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('activated',
+    'tests/wayland/activated.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('icons',
+    'tests/wayland/icons.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
   if use_xwayland
+    executable('icons-x11',
+      'tests/wayland/icons-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
+    executable('primary',
+      'tests/wayland/primary.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
     executable('pointer-x11',
       'tests/wayland/pointer-x11.c',
       contract_protocols,
       c_args: ['-std=gnu99'],
       dependencies: [wayland_client, x11])
+    executable('menu-x11',
+      'tests/wayland/menu-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
+    executable('backdrop-x11',
+      'tests/wayland/backdrop-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11])
+    executable('asks-x11',
+      'tests/wayland/asks-x11.c',
+      contract_protocols,
+      c_args: ['-std=gnu99'],
+      dependencies: [wayland_client, x11, xkbcommon])
     executable('x11-death',
       'tests/wayland/x11-death.c',
       contract_protocols,
@@ -648,6 +733,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
                    cc.find_library('dl', required: false)])
   executable('lock',
     'tests/wayland/lock.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client, xkbcommon])
+  executable('idle',
+    'tests/wayland/idle.c',
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client, xkbcommon])

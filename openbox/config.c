@@ -91,6 +91,9 @@ gchar          *config_shelf_color_hover;
 gchar          *config_shelf_color_accent;
 gchar          *config_shelf_font;
 gint            config_shelf_opacity;
+gboolean        config_shelf_popup_effects;
+ObTextEffect    config_shelf_text_shadow;
+ObTextEffect    config_shelf_text_outline;
 gboolean        config_shelf_attention;
 gboolean        config_shelf_notifications;
 gboolean        config_shelf_previews;
@@ -115,6 +118,7 @@ gint            config_shelf_menu_padding;
 gchar          *config_shelf_battery_dir;
 ObShelfMedia   *config_shelf_media;
 ObShelfWeather *config_shelf_weather;
+ObShelfUsage   *config_shelf_usage;
 guint           config_dock_show_delay;
 guint           config_dock_app_move_button;
 guint           config_dock_app_move_modifiers;
@@ -122,6 +126,9 @@ guint           config_dock_app_move_modifiers;
 guint    config_keyboard_reset_keycode;
 guint    config_keyboard_reset_state;
 gboolean config_keyboard_rebind_on_mapping_notify;
+guint    config_keyboard_tap_keycode;
+guint    config_keyboard_tap_as_keycode;
+guint    config_keyboard_tap_as_state;
 
 gint     config_mouse_threshold;
 gint     config_mouse_dclicktime;
@@ -567,6 +574,21 @@ static void parse_keyboard(xmlNodePtr node, gpointer d)
             parse_key(n, NULL);
             n = obt_xml_find_node(n->next, "keybind");
         }
+
+    config_keyboard_tap_keycode = 0;
+    if ((n = obt_xml_find_node(node->children, "tap"))) {
+        gchar *as = obt_xml_node_string(n);
+        guint state, keycode;
+
+        if (obt_xml_attr_string(n, "key", &key)) {
+            if (translate_key(key, &state, &keycode) &&
+                translate_key(as, &config_keyboard_tap_as_state,
+                              &config_keyboard_tap_as_keycode))
+                config_keyboard_tap_keycode = keycode;
+            g_free(key);
+        }
+        g_free(as);
+    }
 
     if ((n = obt_xml_find_node(node->children, "rebindOnMappingNotify")))
         config_keyboard_rebind_on_mapping_notify = obt_xml_node_bool(n);
@@ -1098,6 +1120,14 @@ static void free_shelf_weather(void)
     config_shelf_weather = NULL;
 }
 
+static void free_shelf_usage(void)
+{
+    if (!config_shelf_usage) return;
+    g_free(config_shelf_usage->command);
+    g_slice_free(ObShelfUsage, config_shelf_usage);
+    config_shelf_usage = NULL;
+}
+
 static void parse_shelf_media(xmlNodePtr node)
 {
     xmlNodePtr n;
@@ -1134,6 +1164,31 @@ static void parse_shelf_weather(xmlNodePtr node)
     w->interval = 900;
     if ((n = obt_xml_find_node(node, "interval")))
         w->interval = MAX(obt_xml_node_int(n), 1);
+}
+
+/* what lumen-claude-usage keeps */
+#define SHELF_USAGE \
+    "cat \"${XDG_STATE_HOME:-$HOME/.local/state}/lumen/claude-usage\""
+
+static void parse_shelf_usage(xmlNodePtr node)
+{
+    xmlNodePtr n;
+    ObShelfUsage *u;
+
+    free_shelf_usage();
+    node = node->children;
+    if (!(n = obt_xml_find_node(node, "enabled")) || !obt_xml_node_bool(n))
+        return;
+    u = config_shelf_usage = g_slice_new0(ObShelfUsage);
+    if ((n = obt_xml_find_node(node, "command")))
+        u->command = obt_xml_node_string(n);
+    if (!u->command || !*u->command) {
+        g_free(u->command);
+        u->command = g_strdup(SHELF_USAGE);
+    }
+    u->interval = 10;
+    if ((n = obt_xml_find_node(node, "interval")))
+        u->interval = MAX(obt_xml_node_int(n), 1);
 }
 
 static gchar *shelf_string(xmlNodePtr node, const gchar *name)
@@ -1295,6 +1350,35 @@ static void load_shelf_pins_file(void)
     g_free(data);
 }
 
+/*! <NAME>, and <NAMEColor>, <NAMEDistance>, <NAMEStrength> and <NAMESIZE>. */
+static void parse_text_effect(xmlNodePtr node, const gchar *name,
+                              const gchar *size, gint max, ObTextEffect *e)
+{
+    xmlNodePtr n;
+    gchar *s;
+
+    if ((n = obt_xml_find_node(node, name)))
+        e->on = obt_xml_node_bool(n);
+    s = g_strconcat(name, "Color", NULL);
+    if ((n = obt_xml_find_node(node, s))) {
+        g_free(e->color);
+        e->color = obt_xml_node_string(n);
+    }
+    g_free(s);
+    s = g_strconcat(name, "Distance", NULL);
+    if ((n = obt_xml_find_node(node, s)))
+        e->distance = CLAMP(obt_xml_node_int(n), 0, 6);
+    g_free(s);
+    s = g_strconcat(name, size, NULL);
+    if ((n = obt_xml_find_node(node, s)))
+        e->size = CLAMP(obt_xml_node_int(n), 0, max);
+    g_free(s);
+    s = g_strconcat(name, "Strength", NULL);
+    if ((n = obt_xml_find_node(node, s)))
+        e->strength = CLAMP(obt_xml_node_int(n), 0, 100);
+    g_free(s);
+}
+
 static void parse_shelf(xmlNodePtr node, gpointer d)
 {
     xmlNodePtr n;
@@ -1315,6 +1399,12 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         config_shelf_previews = obt_xml_node_bool(n);
     if ((n = obt_xml_find_node(node, "opacity")))
         config_shelf_opacity = CLAMP(obt_xml_node_int(n), 0, 100);
+    if ((n = obt_xml_find_node(node, "popupEffects")))
+        config_shelf_popup_effects = obt_xml_node_bool(n);
+    parse_text_effect(node, "textShadow", "Blur", 10,
+                      &config_shelf_text_shadow);
+    parse_text_effect(node, "textOutline", "Width", 4,
+                      &config_shelf_text_outline);
     if ((n = obt_xml_find_node(node, "colors"))) {
         xmlNodePtr c = n->children, k;
         if ((k = obt_xml_find_node(c, "body"))) {
@@ -1377,6 +1467,8 @@ static void parse_shelf(xmlNodePtr node, gpointer d)
         parse_shelf_media(n);
     if ((n = obt_xml_find_node(node, "weather")))
         parse_shelf_weather(n);
+    if ((n = obt_xml_find_node(node, "usage")))
+        parse_shelf_usage(n);
 }
 
 static void parse_menu(xmlNodePtr node, gpointer d)
@@ -1600,6 +1692,13 @@ void config_startup(ObtXmlInst *i)
     g_free(config_shelf_material);
     config_shelf_material = g_strdup("theme");
     config_shelf_opacity = 100;
+    config_shelf_popup_effects = TRUE;
+    g_free(config_shelf_text_shadow.color);
+    g_free(config_shelf_text_outline.color);
+    config_shelf_text_shadow = (ObTextEffect){
+        FALSE, g_strdup("#000000"), 1, 3, 80 };
+    config_shelf_text_outline = (ObTextEffect){
+        FALSE, g_strdup("#000000"), 0, 1, 90 };
     config_shelf_attention = TRUE;
     config_shelf_notifications = TRUE;
     config_shelf_previews = TRUE;
@@ -1629,6 +1728,7 @@ void config_startup(ObtXmlInst *i)
     free_shelf_system();
     free_shelf_media();
     free_shelf_weather();
+    free_shelf_usage();
     config_dock_show_delay = 300;
     config_dock_app_move_button = 2; /* middle */
     config_dock_app_move_modifiers = 0;

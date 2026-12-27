@@ -9,6 +9,8 @@
                   layout Lumen runs with
    seat nested    without a session those keys are the client's
    seat held      leaves with a key down
+   seat repeat F  leaves with a key held whose binding (Super+F7) repeats,
+                  and adds a line to F each time
    seat refuse    the monitor takes nothing at first (FAKE_SEAT=refuse)
    seat lose X    has a window and then takes X away (see fake-seat.c); the
                   caller looks at how Lumen exits */
@@ -650,6 +652,35 @@ static void test_away(void)
     ok(switches(3), "the user can leave again");
 }
 
+static int lines(const char *file)
+{
+    FILE *f;
+    int n = 0, c;
+
+    /* the last one may still be starting */
+    usleep(200000);
+    if (!(f = fopen(file, "r"))) return 0;
+    while ((c = getc(f)) != EOF) n += c == '\n';
+    fclose(f);
+    unlink(file);
+    return n;
+}
+
+static void test_repeat(const char *file)
+{
+    key(KEY_LEFTMETA, true);
+    key(KEY_F7, true);
+    usleep(1000000);
+    ok(lines(file) > 1, "a key that is held repeats");
+    ask("active 0");
+    lines(file);
+    usleep(400000);
+    ok(!lines(file), "until the user goes to another console");
+    ask("active 1");
+    usleep(800000);
+    ok(!lines(file), "and not when they are back");
+}
+
 int main(int argc, char **argv)
 {
     const char *what = argc > 1 ? argv[1] : "us";
@@ -666,6 +697,8 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "held")) {
         key(KEY_A, true);
         ok(down[KEY_A], "a key is down as Lumen exits");
+    } else if (!strcmp(what, "repeat") && argc > 2) {
+        test_repeat(argv[2]);
     } else if (!strcmp(what, "lose") && argc > 2) {
         char text[32];
 

@@ -384,6 +384,11 @@ void ct_window_set_undecorated(ct_win *w)
                     32, PropModeReplace, (unsigned char *)hints, 5);
 }
 
+void ct_window_set_own_frame(ct_win *w)
+{
+    ct_window_set_undecorated(w);
+}
+
 void ct_window_set_app_id(ct_win *w, const char *app_id)
 {
     XClassHint hint = { .res_name = (char *)"contract",

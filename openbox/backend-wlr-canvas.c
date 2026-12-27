@@ -161,6 +161,9 @@ ObCanvasId lw_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
         c->owner = (WlrSurface*)owner;
     if (layer == OB_CANVAS_DIALOG)
         c->dialog = lw_surface_new_dialog(c);
+    /* what it is behind of may be there already */
+    if (layer == OB_CANVAS_BACKDROP)
+        wlr_scene_node_lower_to_bottom(&c->tree->node);
     return (ObCanvasId)c;
 }
 
@@ -179,6 +182,16 @@ gboolean lw_canvas_alive(guintptr c)
     return c && alive && g_hash_table_contains(alive, (gpointer)c);
 }
 
+void lw_canvas_each(void (*f)(WlrCanvas *c))
+{
+    GHashTableIter it;
+    gpointer c;
+
+    if (!alive) return;
+    g_hash_table_iter_init(&it, alive);
+    while (g_hash_table_iter_next(&it, &c, NULL)) f(c);
+}
+
 void lw_canvas_free(ObCanvasId id)
 {
     WlrCanvas *c;
@@ -188,6 +201,10 @@ void lw_canvas_free(ObCanvasId id)
     /* first, while the core can still ask about it */
     if (c->dialog) lw_surface_free_dialog(c->dialog);
     c->dialog = NULL;
+    /* a popup may go without being hidden first */
+    if (!c->owner) lw_fly_hiding(c);
+    lw_silk_stop(c);
+    lw_undress(c);
     g_hash_table_remove(alive, c);
 
     while (c->children)
@@ -219,6 +236,48 @@ static void color_of(guint32 argb, float color[4])
     color[1] = ((argb >> 8) & 0xff) / 255.0 * a;
     color[2] = (argb & 0xff) / 255.0 * a;
     color[3] = a;
+}
+
+/*! Leaves what fills in for a client only where the client isn't. */
+static void place_beside(WlrCanvas *c)
+{
+    WlrCanvas *f = c->parent;
+    WlrSurface *s;
+    struct wlr_box client = { 0, 0, 0, 0 };
+    gint w, h;
+
+    if (!c->beside[0]) return;
+    /* the frame, whose client it is */
+    while (f && f->parent) f = f->parent;
+    if (f && (s = f->owner) && s->frame == f) {
+        if (s->xw) {
+            /* it is told its size at once, and nobody says when it drew */
+            client.width = s->width;
+            client.height = s->height;
+        } else if (!lw_surface_visible_box(s, &client))
+            client.width = client.height = 0;
+    }
+    w = CLAMP(client.width, 0, c->width);
+    h = CLAMP(client.height, 0, c->height);
+    wlr_scene_rect_set_size(c->beside[0], c->width - w, c->height);
+    wlr_scene_node_set_position(&c->beside[0]->node, w, 0);
+    wlr_scene_node_set_enabled(&c->beside[0]->node, w < c->width);
+    wlr_scene_rect_set_size(c->beside[1], w, c->height - h);
+    wlr_scene_node_set_position(&c->beside[1]->node, 0, h);
+    wlr_scene_node_set_enabled(&c->beside[1]->node, w && h < c->height);
+}
+
+void lw_canvas_client_sized(WlrCanvas *frame)
+{
+    GSList *it;
+
+    for (it = frame->children; it; it = g_slist_next(it)) {
+        WlrCanvas *c = it->data;
+
+        if (!(c->flags & OB_CANVAS_UNDER_CLIENT)) continue;
+        place_beside(c);
+        lw_canvas_client_sized(c);
+    }
 }
 
 static void place_border(WlrCanvas *c)
@@ -265,8 +324,17 @@ void lw_canvas_place(ObCanvasId id, const Rect *outer, const Rect *inner)
     WlrCanvas *c = canvas(id);
 
     if (outer) {
+        const gint x = c->x, y = c->y;
+        const gboolean same = c->width == MAX(outer->width, 1) &&
+            c->height == MAX(outer->height, 1);
+
+        if (!same) lw_size_changing(c);
         lw_canvas_move(id, outer->x, outer->y);
         lw_canvas_resize(id, outer->width, outer->height);
+        if (!same)
+            lw_size_changed(c);
+        else if (x != c->x || y != c->y)
+            lw_silk_moved(c, x, y);
     }
     if (inner && c->owner && c->owner->frame == c) {
         c->owner->x = inner->x;
@@ -282,6 +350,8 @@ void lw_canvas_move(ObCanvasId id, gint x, gint y)
     c->x = x;
     c->y = y;
     wlr_scene_node_set_position(&c->tree->node, x, y);
+    /* its shadow stays on its monitor */
+    if (c->shadow) lw_dress(c);
     lw_pointer_refresh(0);
 }
 
@@ -289,11 +359,17 @@ void lw_canvas_resize(ObCanvasId id, gint width, gint height)
 {
     WlrCanvas *c = canvas(id);
 
+    /* the parts of a frame are resized before it is */
+    if (c->parent && c->shown &&
+        (c->width != MAX(width, 1) || c->height != MAX(height, 1)))
+        lw_size_changing(c);
     c->width = MAX(width, 1);
     c->height = MAX(height, 1);
     if (c->fill)
         wlr_scene_rect_set_size(c->fill, c->width, c->height);
+    place_beside(c);
     place_border(c);
+    lw_dress(c);
     lw_pointer_refresh(0);
 }
 
@@ -304,6 +380,9 @@ void lw_canvas_show(ObCanvasId id, gboolean show)
     /* a menu entry hides the icon it does not have */
     if (!id) return;
     c = canvas(id);
+    if (show && !c->shown) lw_dust_cut(c);
+    if (show) lw_fly_showing(c);
+    else lw_fly_hiding(c);
     c->shown = show;
     wlr_scene_node_set_enabled(&c->tree->node, show);
     lw_pointer_refresh(0);
@@ -349,6 +428,19 @@ void lw_canvas_fill(ObCanvasId id, guint32 argb)
     if (c->picture)
         wlr_scene_node_set_enabled(&c->picture->node, FALSE);
     color_of(argb, color);
+    if (c->flags & OB_CANVAS_UNDER_CLIENT) {
+        gint i;
+
+        for (i = 0; i < 2; ++i)
+            if (!c->beside[i]) {
+                c->beside[i] = wlr_scene_rect_create(content(c), 0, 0, color);
+                c->beside[i]->node.data = c;
+                wlr_scene_node_lower_to_bottom(&c->beside[i]->node);
+            } else
+                wlr_scene_rect_set_color(c->beside[i], color);
+        place_beside(c);
+        return;
+    }
     if (!c->fill) {
         c->fill = wlr_scene_rect_create(content(c), c->width, c->height,
                                         color);
@@ -366,6 +458,7 @@ void lw_canvas_set_border(ObCanvasId id, gint width, guint32 argb)
     c->border_width = MAX(width, 0);
     c->border_argb = argb;
     place_border(c);
+    lw_dress(c);
 }
 
 void lw_canvas_set_outline(ObCanvasId c, const ObImage *mask)

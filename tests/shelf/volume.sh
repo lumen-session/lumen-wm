@@ -21,7 +21,7 @@ done
 ldd "$LUMEN" | grep -q libpulse ||
     { echo "1..0 # SKIP built without libpulse"; exit 0; }
 export DISPLAY=${DISP:-:92}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/run" "$WORK/bin"
 chmod 700 "$WORK/run"

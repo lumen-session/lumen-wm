@@ -110,6 +110,7 @@ typedef struct {
     struct wl_buffer *buffer;
     uint32_t *data;
     int w, h, stride;
+    uint32_t format;            /* the renderer's choice */
     int frames;
     int foreign;                /* pixels of the session in the last one */
     uint32_t center;
@@ -493,13 +494,40 @@ static void refresh(void)
 
 static void watch_next(Watch *w);
 
+/*! A pixel of the last frame as 0xrrggbb, whatever the format is: OpenGL may
+  give red first, and three bytes for each. */
+static uint32_t pixel(const Watch *w, int x, int y)
+{
+    const uint8_t *row = (const uint8_t*)w->data + y * w->stride, *p;
+
+    switch (w->format) {
+    case WL_SHM_FORMAT_ARGB8888:
+    case WL_SHM_FORMAT_XRGB8888:
+        p = row + x * 4;
+        return p[2] << 16 | p[1] << 8 | p[0];
+    case WL_SHM_FORMAT_ABGR8888:
+    case WL_SHM_FORMAT_XBGR8888:
+        p = row + x * 4;
+        return p[0] << 16 | p[1] << 8 | p[2];
+    case WL_SHM_FORMAT_RGB888:
+        p = row + x * 3;
+        return p[2] << 16 | p[1] << 8 | p[0];
+    case WL_SHM_FORMAT_BGR888:
+        p = row + x * 3;
+        return p[0] << 16 | p[1] << 8 | p[2];
+    }
+    printf("Bail out! screenshots in the format %#x\n", w->format);
+    exit(2);
+}
+
 static void frame_buffer(void *d, struct zwlr_screencopy_frame_v1 *f,
                          uint32_t format, uint32_t width, uint32_t height,
                          uint32_t stride)
 {
     Watch *w = d;
 
-    if (w->buffer && (w->w != (int)width || w->h != (int)height)) {
+    if (w->buffer && (w->w != (int)width || w->h != (int)height ||
+                      w->stride != (int)stride || w->format != format)) {
         wl_buffer_destroy(w->buffer);
         munmap(w->data, w->stride * w->h);
         w->buffer = NULL;
@@ -508,6 +536,7 @@ static void frame_buffer(void *d, struct zwlr_screencopy_frame_v1 *f,
         w->w = width;
         w->h = height;
         w->stride = stride;
+        w->format = format;
         w->buffer = buffer_new(tool, width, height, stride, format, &w->data);
     }
     /* the next frame that differs from the last one seen */
@@ -522,26 +551,34 @@ static void frame_ready(void *d, struct zwlr_screencopy_frame_v1 *f,
 {
     Watch *w = d;
 
+    int at_x = 0, at_y = 0;     /* the last of them */
+    int left = 0;               /* the monitors are in a row */
+    uint32_t what = 0;
+
+    for (int o = 0; o < w->output; ++o)
+        if (tool->outputs[o].wl) left += watches[o].w;
+
     w->foreign = 0;
     for (int y = 0; y < w->h; ++y) {
-        const uint32_t *row = w->data + y * (w->stride / 4);
         for (int x = 0; x < w->w; ++x) {
-            uint32_t p = row[x] & 0xffffff;
+            uint32_t p = pixel(w, x, y);
             if (!p || p == (BLUE & 0xffffff)) continue;
             /* the compositor's own cursor may show; the session's not */
-            if (p != (YELLOW & 0xffffff) && w->output == 0 &&
-                abs(x - pointer_x) < 32 && abs(y - pointer_y) < 32)
+            if (p != (YELLOW & 0xffffff) &&
+                abs(left + x - pointer_x) < 32 && abs(y - pointer_y) < 32)
                 continue;
             ++w->foreign;
+            at_x = x, at_y = y, what = p;
         }
     }
-    w->center = w->data[w->h / 2 * (w->stride / 4) + w->w / 2] | 0xff000000;
+    w->center = pixel(w, w->w / 2, w->h / 2) | 0xff000000;
     w->when = (((uint64_t)hi << 32) | lo) * 1000000000ull + nsec;
     ++w->frames;
     if (secure && w->when >= secure && w->foreign) {
         if (!w->leaks++)
-            printf("# %d pixels of the session on output %d\n", w->foreign,
-                   w->output);
+            printf("# %d pixels of the session on output %d, one %06x at "
+                   "%d,%d with the pointer at %d,%d\n", w->foreign, w->output, what,
+                   at_x, at_y, pointer_x, pointer_y);
     }
     watch_next(w);
 }

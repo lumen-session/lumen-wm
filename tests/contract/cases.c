@@ -69,6 +69,17 @@ static void undecorated_request_honoured(void)
     ct_window_destroy(w);
 }
 
+/* One that asks to draw its own gets no second title bar. */
+static void own_frame_honoured(void)
+{
+    ct_win *w = ct_window_new(CT_WIN_NORMAL, "own frame", SMALL);
+    ct_window_set_own_frame(w);
+    ct_window_map(w);
+    CT_EVENTUALLY(ct_window_managed(w) && ct_window_viewable(w));
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_window_client(w)));
+    ct_window_destroy(w);
+}
+
 /* A destroyed window stops being managed. */
 static void destroy_unmanages(void)
 {
@@ -1092,6 +1103,7 @@ const ct_case ct_cases[] = {
     { "title_shown", title_shown },
     { "untitled_shows_app_id", untitled_shows_app_id },
     { "undecorated_request_honoured", undecorated_request_honoured },
+    { "own_frame_honoured", own_frame_honoured },
     { "destroy_unmanages", destroy_unmanages },
     { "withdraw_unmanages", withdraw_unmanages },
     { "new_window_focused", new_window_focused },

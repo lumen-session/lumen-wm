@@ -205,6 +205,13 @@ gboolean lw_layers_outputs_changed(void)
     return arrange_all();
 }
 
+/*! Launchers and notifications, but not bars nor backgrounds. */
+static gboolean passes(const struct wlr_layer_surface_v1 *w)
+{
+    return w->current.layer >= ZWLR_LAYER_SHELL_V1_LAYER_TOP &&
+        w->current.exclusive_zone <= 0;
+}
+
 /* the client's own requests */
 
 static void layer_commit(struct wl_listener *l, void *data)
@@ -246,6 +253,7 @@ static void layer_map(struct wl_listener *l, void *data)
     struct wlr_layer_surface_v1 *w = ls->wlr;
 
     arrange();
+    if (passes(w)) lw_fade_in(ls->scene->tree, ls, NULL);
     /* launchers and lock screens */
     if (w->current.keyboard_interactive ==
         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&
@@ -258,6 +266,7 @@ static void layer_unmap(struct wl_listener *l, void *data)
 {
     WlrLayerSurface *ls = wl_container_of(l, ls, unmap);
 
+    if (passes(ls->wlr)) lw_fade_out(ls->scene->tree, ls, NULL);
     if (keyboard == ls->wlr->surface) take_keyboard(NULL, FALSE);
     arrange();
     lw_pointer_refresh(0);

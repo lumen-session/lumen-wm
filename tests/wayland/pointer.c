@@ -134,9 +134,11 @@ static void p_motion(void *data, struct wl_pointer *p, uint32_t t,
     py = wl_fixed_to_double(y);
     ++motions;
 }
+static uint32_t press_serial;
 static void p_button(void *data, struct wl_pointer *p, uint32_t serial,
                      uint32_t t, uint32_t b, uint32_t st)
 {
+    if (st) press_serial = serial;
     if (st) ++presses;
     else ++releases;
 }
@@ -814,6 +816,87 @@ static void test_own(Win *a, Win *b)
     ok(b->states & LUMEN_STATE_V1_STATE_FOCUSED, "which works after it");
 }
 
+/* A client that draws its own title bar and borders asks to be dragged by
+   them: letting go of the button ends it, and the next drag is as good. */
+static void test_client_drag(Win *a)
+{
+    int i, x, y, w, h;
+
+    for (i = 0; i < 2; ++i) {
+        sync_all();
+        x = a->x; y = a->y;
+        move_in(a, 50, 20);
+        press(BTN_LEFT, true);
+        sync_all();
+        xdg_toplevel_move(a->top, seat, press_serial);
+        sync_all();
+        move_by(40, 30);
+        sync_all();
+        ok(a->x != x && a->y != y, "a client's title bar drags it");
+        press(BTN_LEFT, false);
+        sync_all();
+        x = a->x; y = a->y;
+        move_by(60, 50);
+        sync_all();
+        ok(a->x == x && a->y == y, "it stays where it was let go");
+    }
+    w = a->w; h = a->h;
+    move_in(a, w - 2, h - 2);
+    press(BTN_LEFT, true);
+    sync_all();
+    xdg_toplevel_resize(a->top, seat, press_serial,
+                        XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT);
+    sync_all();
+    move_by(40, 30);
+    press(BTN_LEFT, false);
+    sync_all();
+    x = a->x; y = a->y;
+    move_by(50, 50);
+    press(BTN_LEFT, true);
+    press(BTN_LEFT, false);
+    /* it has the pointer again */
+    i = motions;
+    move_in(a, 30, 30);
+    move_by(5, 5);
+    sync_all();
+    ok(motions > i, "and a border let go gives the pointer back");
+    /* asked when the button is up already */
+    x = a->x; y = a->y;
+    press(BTN_LEFT, true);
+    press(BTN_LEFT, false);
+    sync_all();
+    xdg_toplevel_move(a->top, seat, press_serial);
+    sync_all();
+    move_by(20, 20);
+    sync_all();
+    ok(a->x == x && a->y == y, "asked too late, it is not dragged");
+}
+
+/* A button down in a client keeps the pointer there until it is up, wherever
+   that is: or it would never hear of it, and miss the next click. */
+static void test_held(Win *a, Win *b)
+{
+    int l, m, p, r;
+
+    move_in(a, 50, 200);
+    sync_all();
+    l = leaves; p = presses; r = releases;
+    press(BTN_LEFT, true);
+    m = motions;
+    move_in(a, 50, a->h + 60);
+    sync_all();
+    ok(presses == p + 1 && over == a->surface && leaves == l && motions > m,
+       "a button held keeps the pointer in its client");
+    ok(px == 50 && py == a->h + 60, "which hears where it is, outside it");
+    move_in(b, 40, 200);
+    sync_all();
+    ok(over == a->surface && leaves == l, "over another client too");
+    press(BTN_LEFT, false);
+    sync_all();
+    ok(releases == r + 1, "it hears the button go up");
+    ok(over == b->surface && leaves == l + 1, "and then the other one has it");
+}
+
 int main(int argc, char **argv)
 {
     Win a, b;
@@ -841,6 +924,8 @@ int main(int argc, char **argv)
     test_core(&a, &b);
     test_deaths(&a, argv[0]);
     test_own(&a, &b);
+    test_client_drag(&a);
+    test_held(&a, &b);
     window_free(&a);
     window_free(&b);
     ok(wl_display_roundtrip(dpy) >= 0, "the compositor is still there");

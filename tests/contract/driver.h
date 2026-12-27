@@ -68,6 +68,9 @@ void ct_window_set_app_id(ct_win *w, const char *app_id);
 /* Ask for no decorations from the window manager (Motif hints on X11, no
    xdg-decoration on Wayland). */
 void ct_window_set_undecorated(ct_win *w);
+/* The same, but said outright where it can be: xdg-decoration's client-side
+   mode on Wayland, as browsers with their tabs in the title bar do. */
+void ct_window_set_own_frame(ct_win *w);
 /* Reserve this many pixels at the top of the screen (a dock). */
 void ct_window_set_strut(ct_win *w, int top);
 /* The same at the bottom, in place of the top. */

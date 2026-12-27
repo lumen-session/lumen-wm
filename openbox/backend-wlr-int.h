@@ -41,6 +41,10 @@ struct wlr_compositor;
 
 typedef struct _WlrCanvas WlrCanvas;
 typedef struct _WlrSurface WlrSurface;
+typedef struct _WlrGlass WlrGlass;
+typedef struct _WlrShadow WlrShadow;
+typedef struct _WlrCorners WlrCorners;
+typedef struct _WlrDim WlrDim;
 
 /*! The scene's layers, bottom first. */
 typedef enum {
@@ -77,12 +81,25 @@ struct _WlrCanvas {
     /* inside the border: what it shows, its children and a client */
     struct wlr_scene_tree *content;
     struct wlr_scene_rect *fill;        /* canvas_fill */
+    /* the same for OB_CANVAS_UNDER_CLIENT: only right of the client and
+       below it */
+    struct wlr_scene_rect *beside[2];
     struct wlr_scene_buffer *picture;   /* canvas_present */
     struct wlr_scene_rect *border[4];   /* canvas_set_border */
+    WlrGlass *glass;            /* blurs what is under it, or NULL */
+    WlrShadow *shadow;
+    WlrCorners *corners;
+    WlrDim *dim;                /* a window without the focus */
+    /* canvas_set_effects: where they go, if they were asked for */
+    gboolean dressed;
+    Rect body;
+    gint body_radius;
     gint border_width;
     guint32 border_argb;
     gint x, y, width, height;
     gboolean shown;
+    gboolean minimized;         /* it was hidden for that */
+    gboolean opened;            /* a frame that showed before */
     /* where it takes input, relative to it; NULL for all of it */
     GArray *input;
     ObCursor cursor;
@@ -107,6 +124,7 @@ struct _WlrSurface {
     WlrCanvas *dialog;
     struct wlr_scene_tree *tree;        /* the client's surfaces */
     WlrCanvas *frame;
+    WlrGlass *glass;                    /* blurs what is under it, or NULL */
     gboolean mapped, managed, shown;
     gboolean internal;                  /* the core takes its keys */
     /* the size the core configured, and where the client sits in its frame */
@@ -116,6 +134,7 @@ struct _WlrSurface {
     ObSurfaceStates initial_states;
     /* the size limits the core last heard of */
     gint min_width, min_height, max_width, max_height;
+    guint32 size_serial;    /* of the last size an XDG client was told */
 
     struct wl_listener map, unmap, commit, destroy;
     struct wl_listener request_move, request_resize, request_maximize;
@@ -131,6 +150,12 @@ struct _WlrSurface {
     struct wl_listener ping_timeout;
     guint32 ping_serial;
     guint kill_later;                   /* its client is to be killed */
+    guint icon_later;                   /* its icon is to be read again */
+    /* an X11 one's icons, as last read; whether they are being read, and
+       have changed since */
+    ObIcon *icons;
+    guint n_icons;
+    gboolean icons_reading, icons_changed;
 };
 
 /* backend-wlr.c */
@@ -158,8 +183,17 @@ void lw_outputs_shutdown(void);
 void lw_outputs_tell(gboolean tell);
 /*! The user is back from another console: the outputs go on. */
 void lw_outputs_back(void);
+/*! Draws all of them, or else only tells clients to go on. */
+void lw_outputs_go_on(gboolean draw);
+/*! Turns a monitor off to save power, or on again. It keeps its place in the
+  layout, and the windows theirs on it. */
+void lw_output_power(struct wlr_output *output, gboolean on);
+/*! Somebody is there: turns on all that lw_output_power() turned off. */
+void lw_outputs_wake(void);
 guint lw_output_count(void);
 void lw_output_area(guint output, Rect *area);
+/*! The connector of one, as "DP-1"; NULL if there is none. */
+const gchar *lw_output_name(guint output);
 void lw_layout_size(gint *width, gint *height);
 
 /* backend-wlr-canvas.c: what the core draws */
@@ -170,6 +204,7 @@ ObCanvasId lw_canvas_new_child(ObCanvasId parent, ObCanvasFlags flags);
 void lw_canvas_free(ObCanvasId c);
 /*! Whether c is a canvas not freed yet. */
 gboolean lw_canvas_alive(guintptr c);
+void lw_canvas_each(void (*f)(WlrCanvas *c));
 gboolean lw_canvas_has_alpha(ObCanvasId c);
 void lw_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner);
 void lw_canvas_move(ObCanvasId c, gint x, gint y);
@@ -194,6 +229,46 @@ gboolean lw_canvas_accepts(WlrCanvas *c, gint x, gint y);
 /*! The canvas's position in layout coordinates. */
 void lw_canvas_layout_pos(WlrCanvas *c, gint *x, gint *y);
 
+/* backend-wlr-effects.c: what picom does on X11; without the GLES2 renderer
+   these do nothing */
+void lw_effects_startup(struct wlr_renderer *renderer,
+                        struct wlr_allocator *allocator);
+void lw_effects_shutdown(void);
+/*! Right before and after an output is drawn. */
+void lw_effects_before(struct wlr_scene_output *output);
+void lw_effects_after(struct wlr_scene_output *output);
+/*! Frosted glass, a shadow and round corners for a canvas, or a client and
+  its frame, as large as it is now, if it is one that has them. */
+void lw_dress(WlrCanvas *c);
+void lw_dress_client(WlrSurface *s);
+void lw_undress(WlrCanvas *c);
+gboolean lw_canvas_set_effects(ObCanvasId c, const Rect *body, gint radius);
+/*! Glass for a popup that isn't the core's, at the bottom of its tree. */
+void lw_glass_popup(struct wlr_scene_tree *tree, WlrGlass **glass, gint width,
+                    gint height);
+/*! A window's frame went elsewhere, with the same size: it flows after. */
+void lw_silk_moved(WlrCanvas *c, gint from_x, gint from_y);
+void lw_silk_stop(WlrCanvas *c);
+/*! A client closed its window, whose frame still shows: it turns to dust, or
+  sinks if it is the start menu. */
+void lw_dust_closing(WlrSurface *s);
+/*! A window opens: no dust over it. */
+void lw_dust_cut(WlrCanvas *c);
+/*! A canvas is about to be hidden, or shown: a minimized window goes to the
+  taskbar, and comes back from it; others, and popups, fade. */
+void lw_fly_hiding(WlrCanvas *c);
+void lw_fly_showing(WlrCanvas *c);
+/*! The same for the tree of a popup that isn't the core's: it shows now, or is
+  about to go. WHO tells it from others, and APP is its class, or NULL. */
+void lw_fade_in(struct wlr_scene_tree *tree, gconstpointer who,
+                const gchar *app);
+void lw_fade_out(struct wlr_scene_tree *tree, gconstpointer who,
+                 const gchar *app);
+/*! A frame, or a part of one, is about to have another size; and it all has
+  it: it goes from one to the other. */
+void lw_size_changing(WlrCanvas *c);
+void lw_size_changed(WlrCanvas *c);
+
 /* backend-wlr-surface.c: xdg toplevels and the dialogs the core makes */
 void lw_surfaces_startup(void);
 void lw_surfaces_shutdown(void);
@@ -210,6 +285,9 @@ void lw_surface_free(WlrSurface *s);
 WlrSurface *lw_surface_lookup(ObSurfaceId id);
 ObSurfaceId lw_surface_id(WlrSurface *s);
 void lw_surface_changed(WlrSurface *s, ObSurfaceInfoFields fields);
+/*! The same of its icon, which the core hears of a moment later: reading one
+  takes a while, and a client may change it all the time. */
+void lw_surface_icon_changed(WlrSurface *s);
 void lw_surface_mapped(WlrSurface *s);
 void lw_surface_unmapped(WlrSurface *s);
 void lw_surface_request_move(WlrSurface *s);
@@ -220,6 +298,18 @@ void lw_surface_request_states(WlrSurface *s, ObSurfaceStates first,
 void lw_surface_send_geometry(ObSurfaceId s, const Rect *area, gint border);
 /*! The wlr_surface to give the keyboard and pointer to, or NULL. */
 struct wlr_surface *lw_surface_wl(WlrSurface *s);
+/*! The client in a frame shows another size: fit what is under it. */
+void lw_canvas_client_sized(WlrCanvas *frame);
+/*! Where in its wl_surface what the user sees as the window is, without the
+  shadows it may draw around it. FALSE if it shows nothing. */
+/*! It drew the last size it was told. */
+gboolean lw_surface_caught_up(WlrSurface *s);
+/*! Nothing new is to be shown: a window is about to draw its new size. */
+gboolean lw_sizing_holds(void);
+void lw_sizing_committed(WlrSurface *s);
+gboolean lw_sync_start(ObSurfaceId s, guint32 counter);
+void lw_sync_stop(void);
+gboolean lw_surface_visible_box(WlrSurface *s, struct wlr_box *box);
 /*! A client's title and app id; FALSE for a dialog of the core's own. */
 gboolean lw_surface_names(ObSurfaceId id, const gchar **title,
                           const gchar **app_id);
@@ -246,6 +336,9 @@ void lw_surface_set_states(ObSurfaceId s, ObSurfaceStates states);
 void lw_surface_ping(ObSurfaceId s, guint32 serial);
 void lw_surface_info(ObSurfaceId s, ObSurfaceInfoFields fields,
                       ObSurfaceInfo *info);
+/*! Adds a copy of a picture to the icons in info. */
+void lw_info_add_icon(ObSurfaceInfo *info, gint width, gint height,
+                      const guint32 *argb);
 void lw_restack(guintptr above, const guintptr *top_first, guint n);
 /*! The surface that has the keyboard, or NULL. */
 WlrSurface *lw_focused_surface(void);
@@ -267,6 +360,11 @@ void lw_input_away(void);
 gboolean lw_grab_pointer(gboolean grab, gboolean owner_events,
                           gboolean confine, ObCursor cursor, guint32 time);
 gboolean lw_grab_keyboard(gboolean grab, guint32 time);
+/*! X's number for a button of the kernel's (BTN_LEFT is 1), which is how the
+  core counts them; 0 for those it has no use for. */
+guint lw_x_button(guint32 code);
+/*! The picture of the ordinary pointer, or NULL. */
+struct wlr_xcursor_image *lw_default_cursor(void);
 guint lw_modkey_mask(ObModkey key);
 guint lw_only_modmasks(guint state);
 void lw_keymap_reload(void);
@@ -297,6 +395,15 @@ void lw_cursor_at(gdouble *x, gdouble *y);
 /*! Put the pointer somewhere, whatever holds it, and tell who is there. */
 void lw_cursor_place(gdouble x, gdouble y);
 
+/* backend-wlr-idle.c: whether somebody is there */
+struct wlr_input_device;
+void lw_idle_startup(struct wlr_backend *backend);
+void lw_idle_shutdown(void);
+/*! Somebody did something. */
+void lw_idle_activity(void);
+/*! What this device says is activity; the backend's own are watched already. */
+void lw_idle_watch(struct wlr_input_device *dev);
+
 /* backend-wlr-constraints.c: pointer capture */
 void lw_constraints_startup(void);
 void lw_constraints_shutdown(void);
@@ -311,6 +418,8 @@ gboolean lw_constrain_motion(gdouble x, gdouble y, gdouble *to_x,
                              gdouble *to_y);
 /*! Tell the client under the pointer how far the device moved, and how far
   before acceleration. */
+/*! Where a surface shows on the layout; FALSE if it doesn't. */
+gboolean lw_surface_place(struct wlr_surface *s, gint *x, gint *y);
 void lw_relative_motion(guint32 time, gdouble dx, gdouble dy, gdouble raw_dx,
                         gdouble raw_dy);
 /*! What the core gave the keyboard, whoever holds it now. */
@@ -359,9 +468,18 @@ void lw_xw_activate(WlrSurface *s, gboolean active);
 void lw_xw_close(WlrSurface *s);
 void lw_xw_kill(WlrSurface *s);
 void lw_xw_set_states(WlrSurface *s, ObSurfaceStates states);
+/*! Has its icons read, which lw_xw_info tells once they are; the core hears of
+  it then. */
+void lw_xw_read_icons(WlrSurface *s);
 void lw_xw_info(WlrSurface *s, ObSurfaceInfoFields fields,
                 ObSurfaceInfo *info);
+gboolean lw_xw_menu_click(const struct wlr_surface *under,
+                          guint32 button, guint32 time,
+                          gdouble x, gdouble y, gboolean *only);
 void lw_xw_workareas(const Rect *areas, guint n);
+/*! Tells X11 clients which monitor is the main one; AGAIN if the monitors
+  changed, and it may have been lost. */
+void lw_xw_main_monitor(gboolean again);
 
 /* backend-wlr-state.c: lumen_state_v1, for the contract tests */
 void lw_state_startup(void);

@@ -14,7 +14,7 @@ PREFIX=${1:-/usr/local}
 LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export DISPLAY=${DISP:-:94}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config

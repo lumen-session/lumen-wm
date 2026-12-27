@@ -169,6 +169,15 @@
         <xsd:all>
             <xsd:element minOccurs="0" name="enabled" type="ob:bool"/>
             <xsd:element minOccurs="0" name="material" type="xsd:string"/>
+            <xsd:element minOccurs="0" name="textShadow" type="ob:bool"/>
+            <xsd:element minOccurs="0" name="textShadowColor" type="xsd:string"/>
+            <xsd:element minOccurs="0" name="textShadowDistance" type="xsd:integer"/>
+            <xsd:element minOccurs="0" name="textShadowBlur" type="xsd:integer"/>
+            <xsd:element minOccurs="0" name="textShadowStrength" type="xsd:integer"/>
+            <xsd:element minOccurs="0" name="textOutline" type="ob:bool"/>
+            <xsd:element minOccurs="0" name="textOutlineColor" type="xsd:string"/>
+            <xsd:element minOccurs="0" name="textOutlineWidth" type="xsd:integer"/>
+            <xsd:element minOccurs="0" name="textOutlineStrength" type="xsd:integer"/>
             <xsd:element minOccurs="0" name="font" type="xsd:string"/>
         </xsd:all>
     </xsd:complexType>
@@ -214,6 +223,15 @@
     <xsd:complexType name="keyboard">
         <xsd:sequence>
             <xsd:element minOccurs="0" name="chainQuitKey" type="ob:keyname"/>
+            <xsd:element minOccurs="0" name="tap">
+                <xsd:complexType>
+                    <xsd:simpleContent>
+                        <xsd:extension base="ob:keyname">
+                            <xsd:attribute name="key" type="ob:keyname" use="required"/>
+                        </xsd:extension>
+                    </xsd:simpleContent>
+                </xsd:complexType>
+            </xsd:element>
             <xsd:element maxOccurs="unbounded" name="keybind" type="ob:keybind"/>
         </xsd:sequence>
     </xsd:complexType>

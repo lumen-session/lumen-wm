@@ -139,8 +139,8 @@ ObFrame *frame_new(ObClient *client)
                                                   client->window, 0);
 
     /* create the visible decor windows */
-    self->backback = createWindow(self->window, 0);
-    self->backfront = createWindow(self->backback, 0);
+    self->backback = createWindow(self->window, OB_CANVAS_UNDER_CLIENT);
+    self->backfront = createWindow(self->backback, OB_CANVAS_UNDER_CLIENT);
 
     flags = OB_CANVAS_INPUT_POINTER;
     self->innerleft = createWindow(self->window, flags);

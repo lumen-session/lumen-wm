@@ -18,7 +18,7 @@ PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 ITEM=${ITEM:-$ROOT/build/tray-item}
 export DISPLAY=${DISP:-:95}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 [ -x "$ITEM" ] || { echo "Bail out! no $ITEM"; exit 2; }
 

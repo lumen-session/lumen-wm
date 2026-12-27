@@ -68,6 +68,7 @@ Rules:
 | `surface_ping` | `_NET_WM_PING` | `xdg_wm_base.ping` |
 | `restack` | XRestackWindows | `wlr_scene_node_place_below`, one node after the other |
 | `canvas_*` | an override-redirect or frame window, image put with XPutImage or cairo-xlib, Shape for input | a `wlr_scene_buffer`; panels and popups as layer-shell-like internal nodes |
+| `canvas_set_effects` | a `lumen-backdrop` window (instance `lumen-popup`) with the body's outline right below the popup, for the compositor to blur and shadow (`backend-x11-backdrop.c`) | blur and shadow nodes in the canvas's own tree |
 | `canvas_set_strut` | `_NET_WM_STRUT_PARTIAL` on the shelf window | the exclusive zone, which shrinks the usable area |
 | `bind_key` | XGrabKey on the root | nothing: the compositor sees every key first |
 | `grab_pointer` / `grab_keyboard` | XGrabPointer / XGrabKeyboard | route seat events to the core only |
@@ -88,17 +89,26 @@ Rules:
 - **Decorations**: server side on both. On Wayland, `xdg-decoration` asks clients not to draw their own, and the
   ones that insist go undecorated (`OB_BACKEND_CAP_DECOR_HINTS`).
 - **Sandboxed clients** (X11 has no counterpart): those a sandbox connects through `wp_security_context_v1` don't
-  see screencopy, virtual keyboard and pointer, layer-shell, foreign-toplevel, output management or the screen lock
-  (`privileged_globals` in `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't separated
-  from each other.
+  see screencopy, virtual keyboard and pointer, layer-shell, foreign-toplevel, output management, output power or the
+  screen lock (`privileged_globals` in `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't
+  separated from each other.
 - **Monitors** are X11's to set up (xrandr). On Wayland the backend does it, asked by tools such as wlr-randr and
   kanshi through `zwlr_output_manager_v1`, and remembers the layout of each set of monitors in
-  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`). Output power and gamma control aren't there yet, and
-  Lumen Settings' Displays page still calls xrandr.
+  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`). Gamma control isn't there yet, and Lumen
+  Settings' Displays page still calls xrandr.
 - **The screen lock** (Wayland only): swaylock and similar work through ext-session-lock (`backend-wlr-lock.c`).
   An opaque cover sits above the whole scene and only lock surfaces get input until the lock's client unlocks. If
-  that client dies the session stays locked, and another one can take over. Nothing locks an idle session yet: that
-  needs ext-idle-notify.
+  that client dies the session stays locked, and another one can take over. lumen-power
+  starts swaylock when the screen goes black and when logind asks, and again if it dies.
+- **Nobody there**: X counts the idleness, blanks the screen and turns the monitors off itself (MIT-SCREEN-SAVER,
+  DPMS), told by lumen-power with `xset`. On Wayland the compositor only tells (`backend-wlr-idle.c`): a client asks
+  for the times with ext-idle-notify, and turns the monitors off with wlr-output-power-management; lumen-power has a
+  program for that, lumen-idle, and swayidle works too. Everything the input devices say counts, also on the locked
+  screen. A window with an idle inhibitor holds it back while some of it can be seen.
+- **Monitors that sleep** (`backend-wlr-outputs.c`) keep their place in the layout, and the windows theirs. Any input
+  turns all of them on, without the client that turned them off, and so does coming back from another console; a
+  client can turn on one. Nothing else does. Monitors plugged or unplugged meanwhile are looked at after that, as some seem unplugged while they are
+  off. What draws there still gets a frame callback each second, so that it doesn't hang.
 - **Pointer capture** is a pointer grab on X11. On Wayland games ask for relative motion and for the pointer to be
   locked or confined (`backend-wlr-constraints.c`). It holds only while the client has the pointer and the keyboard:
   a key binding, a menu or the screen lock ends it, and it comes back after.

@@ -11,7 +11,7 @@ set -u
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 if [ -z "${DESKTOP_TEST_BUS:-}" ]; then
     # a bus that starts nothing by itself: no portals, no notifications
-    conf=$(mktemp)
+    conf=$(mktemp) || exit 1
     cat >"$conf" <<'END'
 <busconfig>
   <type>session</type>
@@ -31,7 +31,7 @@ END
 fi
 PREFIX=${1:-/usr/local}
 export DISPLAY=${DISP:-:92} LC_ALL=C.UTF-8 LANGUAGE=es
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 export HOME=$WORK/home PATH=$WORK/bin:$PREFIX/bin:$PATH
 export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share \

@@ -17,7 +17,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 command -v dbus-daemon >/dev/null && python3 -c 'from gi.repository import Gio' 2>/dev/null ||
     { echo "1..0 # SKIP no dbus-daemon or python3-gi"; exit 0; }
 export DISPLAY=${DISP:-:92}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'exec 5>&-; kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config

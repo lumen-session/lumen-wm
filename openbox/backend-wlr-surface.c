@@ -20,6 +20,11 @@
    scene tree goes into its decoration canvas once the core frames it. */
 
 #include "backend-wlr-int.h"
+#include "appicon.h"
+#include "openbox.h"
+#include "stacking.h"
+#include "window.h"
+#include "obrender/render.h"
 
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
@@ -97,6 +102,24 @@ void lw_surface_changed(WlrSurface *s, ObSurfaceInfoFields fields)
     emit_changed(s, fields);
 }
 
+#define ICON_WAIT 100           /* ms */
+
+static gboolean icon_changed(gpointer data)
+{
+    WlrSurface *s = data;
+
+    s->icon_later = 0;
+    if (s->xw) lw_xw_read_icons(s);
+    else emit_changed(s, OB_SURFACE_INFO_ICON);
+    return G_SOURCE_REMOVE;
+}
+
+void lw_surface_icon_changed(WlrSurface *s)
+{
+    if (!s->icon_later)
+        s->icon_later = g_timeout_add(ICON_WAIT, icon_changed, s);
+}
+
 struct wlr_surface *lw_surface_wl(WlrSurface *s)
 {
     if (s && s->toplevel) return s->toplevel->base->surface;
@@ -149,6 +172,141 @@ WlrSurface *lw_surface_of(struct wlr_surface *ws)
     return NULL;
 }
 
+static enum wlr_xdg_toplevel_decoration_v1_mode decoration_mode(
+    const struct wlr_xdg_toplevel_decoration_v1 *d)
+{
+    return d->requested_mode ==
+        WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE ?
+        WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
+        WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+}
+
+/* resizing: the frame of a window has its new size at once, and its client
+   draws it some time later. Until it did, or SIZING_WAIT ms went by, what the
+   outputs show stays as it was, or its border and shadow would be apart from
+   it for a moment at each step; and the core goes on to the next size then */
+
+#define SIZING_WAIT 60
+#define SIZING_TICK 4
+/* Xwayland may show an X11 window at its new size before its client painted
+   it, which is then in its next commit: so many ms are left for that */
+#define SIZING_PAINT 10
+
+static WlrSurface *sizing;              /* the one the core resizes */
+static gboolean sizing_ends;            /* only its last size is to come */
+static WlrSurface *sizing_waits;        /* it didn't draw its size yet */
+static gint64 sizing_until;
+static gboolean sizing_paints;          /* it has the size */
+static guint sizing_tick_id;
+static struct wl_event_source *sizing_report;
+
+gboolean lw_surface_caught_up(WlrSurface *s)
+{
+    struct wlr_box b;
+
+    if (s->toplevel)
+        return (gint32)(s->toplevel->base->current.configure_serial -
+                        s->size_serial) >= 0;
+    return !s->xw || (lw_surface_visible_box(s, &b) && b.width == s->width &&
+                      b.height == s->height);
+}
+
+gboolean lw_sizing_holds(void)
+{
+    return sizing_waits && !lw_locked() &&
+        g_get_monotonic_time() < sizing_until;
+}
+
+static void report_synced(void *data)
+{
+    sizing_report = NULL;
+    if (!sizing) return;
+    lw_begin(0);
+    lw_events->surface_synced(id_of(sizing));
+    lw_end();
+}
+
+static void sizing_done(void)
+{
+    sizing_waits = NULL;
+    sizing_paints = FALSE;
+    if (sizing_tick_id) g_source_remove(sizing_tick_id);
+    sizing_tick_id = 0;
+    lw_outputs_go_on(TRUE);
+}
+
+static void sizing_drawn(void)
+{
+    sizing_done();
+    if (sizing && !sizing_report)
+        sizing_report = wl_event_loop_add_idle(
+            wl_display_get_event_loop(lw_display), report_synced, NULL);
+}
+
+/*! Clients draw when they hear a frame was shown, also while none is. */
+static gboolean sizing_tick(gpointer data)
+{
+    if (lw_sizing_holds()) {
+        lw_outputs_go_on(FALSE);
+        return TRUE;
+    }
+    sizing_tick_id = 0;
+    if (sizing_paints) {
+        sizing_drawn();
+        return FALSE;
+    }
+    /* else the core still waits for it, with a time of its own */
+    lw_outputs_go_on(TRUE);
+    return FALSE;
+}
+
+/*! s was told a size, or not a new one. */
+static void sizing_told(WlrSurface *s, gboolean changed)
+{
+    if (s != sizing) return;
+    if (sizing_ends) sizing = NULL;
+    if (changed && s->shown) {
+        sizing_waits = s;
+        sizing_paints = FALSE;
+        sizing_until = g_get_monotonic_time() + SIZING_WAIT * 1000;
+        if (!sizing_tick_id)
+            sizing_tick_id = g_timeout_add(SIZING_TICK, sizing_tick, NULL);
+    }
+}
+
+static void sizing_gone(WlrSurface *s)
+{
+    if (sizing == s) sizing = NULL;
+    if (sizing_waits == s) sizing_done();
+}
+
+void lw_sizing_committed(WlrSurface *s)
+{
+    if (s != sizing_waits || !lw_surface_caught_up(s)) return;
+    if (s->xw && !sizing_paints) {
+        sizing_paints = TRUE;
+        sizing_until = MIN(sizing_until, g_get_monotonic_time() +
+                           SIZING_PAINT * 1000);
+        if (!sizing_tick_id)
+            sizing_tick_id = g_timeout_add(SIZING_TICK, sizing_tick, NULL);
+        return;
+    }
+    sizing_drawn();
+}
+
+gboolean lw_sync_start(ObSurfaceId id, guint32 counter)
+{
+    sizing = surface(id);
+    sizing_ends = FALSE;
+    return sizing != NULL;
+}
+
+void lw_sync_stop(void)
+{
+    /* where it was let go comes after this */
+    sizing_ends = TRUE;
+}
+
 /* the client's own requests */
 
 static void surface_commit(struct wl_listener *l, void *data)
@@ -170,10 +328,13 @@ static void surface_commit(struct wl_listener *l, void *data)
             s->initial_states |= OB_SURFACE_STATE_ICONIC;
         if (s->decoration)
             wlr_xdg_toplevel_decoration_v1_set_mode(s->decoration,
-                WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+                decoration_mode(s->decoration));
         return;
     }
     if (!s->managed || !x->surface->mapped) return;
+    lw_dress_client(s);
+    lw_sizing_committed(s);
+    if (s->frame) lw_canvas_client_sized(s->frame);
 
     /* new size limits, which the size may have to follow */
     if (s->toplevel->current.min_width != s->min_width ||
@@ -188,14 +349,14 @@ static void surface_commit(struct wl_listener *l, void *data)
         emit_changed(s, OB_SURFACE_INFO_SIZE);
     }
 
-    /* a size it picked itself, not the one it was told (the whole surface,
-       for a client that never sets its geometry) */
+    /* a size it picked itself, not one from before it answered the last that
+       it was told: taken for its wish, that would be told it in turn, and a
+       client that draws all the time would go from one to the other for ever
+       (the whole surface, for one that never sets its geometry) */
     wlr_xdg_surface_get_geometry(x, &g);
     if (g.width != s->width || g.height != s->height)
     {
-        if (x->current.configure_serial == x->scheduled_serial ||
-            !x->configure_idle)
-        {
+        if ((gint32)(x->current.configure_serial - s->size_serial) >= 0) {
             ObConfigureRequest req;
 
             memset(&req, 0, sizeof(req));
@@ -234,6 +395,7 @@ static void surface_map(struct wl_listener *l, void *data)
 
 void lw_surface_unmapped(WlrSurface *s)
 {
+    if (s->managed) lw_dust_closing(s);
     s->mapped = FALSE;
     mapped = g_list_remove(mapped, s);
     if (s->managed) {
@@ -262,6 +424,7 @@ WlrSurface *lw_surface_new(void)
 
 void lw_surface_free(WlrSurface *s)
 {
+    sizing_gone(s);
     if (s->managed) {
         lw_begin(0);
         lw_events->surface_gone(id_of(s));
@@ -277,6 +440,9 @@ void lw_surface_free(WlrSurface *s)
     mapped = g_list_remove(mapped, s);
     if (s->ping_check) wl_event_source_remove(s->ping_check);
     if (s->kill_later) g_source_remove(s->kill_later);
+    if (s->icon_later) g_source_remove(s->icon_later);
+    while (s->n_icons) g_free(s->icons[--s->n_icons].argb);
+    g_free(s->icons);
     g_hash_table_remove(alive, s);
     s->node.kind = 0;
     g_free(s);
@@ -305,6 +471,21 @@ static void surface_destroy(struct wl_listener *l, void *data)
     lw_surface_free(s);
 }
 
+gboolean lw_surface_visible_box(WlrSurface *s, struct wlr_box *box)
+{
+    struct wlr_surface *w = lw_surface_wl(s);
+
+    if (!s->mapped || !w || !wlr_surface_has_buffer(w)) return FALSE;
+    if (s->toplevel)
+        wlr_xdg_surface_get_geometry(s->toplevel->base, box);
+    else {
+        box->x = box->y = 0;
+        box->width = w->current.width;
+        box->height = w->current.height;
+    }
+    return box->width > 0 && box->height > 0;
+}
+
 void lw_surface_request_move(WlrSurface *s)
 {
     gint x, y;
@@ -316,7 +497,7 @@ void lw_surface_request_move(WlrSurface *s)
     lw_pointer_position(&x, &y);
     lw_begin(0);
     lw_events->request_move_resize(id_of(s), OB_MOVERESIZE_MOVE, x, y,
-                                    lw_seat->pointer_state.grab_button);
+                                    lw_x_button(lw_seat->pointer_state.grab_button));
     lw_end();
 }
 
@@ -351,7 +532,7 @@ void lw_surface_request_resize(WlrSurface *s, guint32 edges)
     lw_pointer_position(&x, &y);
     lw_begin(0);
     lw_events->request_move_resize(id_of(s), edge, x, y,
-                                    lw_seat->pointer_state.grab_button);
+                                    lw_x_button(lw_seat->pointer_state.grab_button));
     lw_end();
 }
 
@@ -424,6 +605,7 @@ static void set_app_id(struct wl_listener *l, void *data)
     WlrSurface *s = wl_container_of(l, s, set_app_id);
 
     emit_changed(s, OB_SURFACE_INFO_CLASS);
+    lw_surface_icon_changed(s);
     lw_toplevel_app_id(id_of(s), s->toplevel->app_id);
 }
 
@@ -440,6 +622,8 @@ static void ping_timeout(struct wl_listener *l, void *data)
 {
     WlrSurface *s = wl_container_of(l, s, ping_timeout);
 
+    /* the check may be due at once, and still comes: this is no answer */
+    s->ping_serial = 0;
     if (s->ping_check) wl_event_source_timer_update(s->ping_check, 0);
 }
 
@@ -499,9 +683,33 @@ static void new_toplevel(struct wlr_xdg_toplevel *t)
 
 typedef struct {
     struct wlr_xdg_popup *popup;
-    struct wlr_box box;         /* where it may go, from its parent */
-    struct wl_listener commit, destroy, tree_destroy;
+    struct wlr_box box;         /* where a layer surface's may go, from it */
+    struct wl_listener commit, reposition, map, unmap, destroy;
+    struct wl_listener tree_destroy;
 } Popup;
+
+/*! Keeps it on the output of its window, or on any if that is on none. */
+static void popup_constrain(Popup *p)
+{
+    struct wlr_box box = p->box;
+    WlrSurface *s = lw_surface_of(p->popup->parent);
+
+    /* where the window is now, which it may not have been when it opened */
+    if (s && s->toplevel && s->tree) {
+        const struct wlr_box *g = &s->toplevel->base->current.geometry;
+        int x, y;
+
+        wlr_scene_node_coords(&s->tree->node, &x, &y);
+        wlr_output_layout_get_box(lw_layout, lw_surface_output(id_of(s)),
+                                  &box);
+        /* from its surface's corner, that of the shadow it may draw, and not
+           from the window's, which is what the scene places */
+        box.x -= x - g->x;
+        box.y -= y - g->y;
+    }
+    if (!wlr_box_empty(&box))
+        wlr_xdg_popup_unconstrain_from_box(p->popup, &box);
+}
 
 static void popup_commit(struct wl_listener *l, void *data)
 {
@@ -509,9 +717,30 @@ static void popup_commit(struct wl_listener *l, void *data)
 
     /* the first configure, before it shows; none can go out sooner */
     if (!p->popup->base->initial_commit) return;
-    if (!wlr_box_empty(&p->box))
-        wlr_xdg_popup_unconstrain_from_box(p->popup, &p->box);
+    popup_constrain(p);
     wlr_xdg_surface_schedule_configure(p->popup->base);
+}
+
+/*! It asks for another place, which wlroots is about to tell it. */
+static void popup_reposition(struct wl_listener *l, void *data)
+{
+    Popup *p = wl_container_of(l, p, reposition);
+
+    popup_constrain(p);
+}
+
+static void popup_map(struct wl_listener *l, void *data)
+{
+    Popup *p = wl_container_of(l, p, map);
+
+    if (p->popup->base->data) lw_fade_in(p->popup->base->data, p, NULL);
+}
+
+static void popup_unmap(struct wl_listener *l, void *data)
+{
+    Popup *p = wl_container_of(l, p, unmap);
+
+    if (p->popup->base->data) lw_fade_out(p->popup->base->data, p, NULL);
 }
 
 /* the tree goes with its parent's, which may be before the popup */
@@ -530,7 +759,10 @@ static void popup_destroy(struct wl_listener *l, void *data)
 
     p->popup->base->data = NULL;
     wl_list_remove(&p->tree_destroy.link);
+    wl_list_remove(&p->map.link);
+    wl_list_remove(&p->unmap.link);
     wl_list_remove(&p->commit.link);
+    wl_list_remove(&p->reposition.link);
     wl_list_remove(&p->destroy.link);
     g_free(p);
 }
@@ -551,6 +783,12 @@ void lw_popup_new(struct wlr_xdg_popup *popup, struct wlr_scene_tree *parent,
     if (box) p->box = *box;
     p->commit.notify = popup_commit;
     wl_signal_add(&popup->base->surface->events.commit, &p->commit);
+    p->reposition.notify = popup_reposition;
+    wl_signal_add(&popup->events.reposition, &p->reposition);
+    p->map.notify = popup_map;
+    wl_signal_add(&popup->base->surface->events.map, &p->map);
+    p->unmap.notify = popup_unmap;
+    wl_signal_add(&popup->base->surface->events.unmap, &p->unmap);
     p->destroy.notify = popup_destroy;
     wl_signal_add(&popup->events.destroy, &p->destroy);
 }
@@ -560,8 +798,6 @@ static void xdg_new_popup(struct wl_listener *l, void *data)
     struct wlr_xdg_popup *p = data;
     struct wlr_xdg_surface *parent;
     struct wlr_scene_tree *parent_tree;
-    WlrSurface *owner;
-    struct wlr_box box;
 
     /* none yet: a layer surface takes it later (layer_new_popup) */
     if (!p->parent ||
@@ -572,17 +808,7 @@ static void xdg_new_popup(struct wl_listener *l, void *data)
         ((WlrSurface*)parent->data)->tree : parent->data;
     if (!parent_tree) return;
 
-    /* keep it on its output */
-    memset(&box, 0, sizeof(box));
-    if ((owner = lw_surface_of(p->parent)) && owner->tree) {
-        int px, py;
-
-        wlr_scene_node_coords(&parent_tree->node, &px, &py);
-        ob_backend->layout_size(&box.width, &box.height);
-        box.x = -px;
-        box.y = -py;
-    }
-    lw_popup_new(p, parent_tree, &box);
+    lw_popup_new(p, parent_tree, NULL);
 }
 
 static void xdg_new_toplevel(struct wl_listener *l, void *data)
@@ -626,6 +852,11 @@ void lw_surfaces_shutdown(void)
     wl_list_remove(&new_xdg_popup.link);
     wl_list_remove(&new_decoration.link);
     wl_list_remove(&request_activate.link);
+    sizing = sizing_waits = NULL;
+    if (sizing_tick_id) g_source_remove(sizing_tick_id);
+    sizing_tick_id = 0;
+    if (sizing_report) wl_event_source_remove(sizing_report);
+    sizing_report = NULL;
     if (focus_report) wl_event_source_remove(focus_report);
     focus_report = NULL;
     if (revert_report) wl_event_source_remove(revert_report);
@@ -636,8 +867,8 @@ void lw_surfaces_shutdown(void)
     alive = NULL;
 }
 
-/* xdg-decoration: Lumen draws the decorations, so it always asks for
-   them server side */
+/* xdg-decoration: Lumen draws the decorations, but for the clients that say
+   they would rather draw their own, which may do so whatever they are told */
 
 typedef struct {
     struct wlr_xdg_toplevel_decoration_v1 *d;
@@ -648,9 +879,11 @@ static void decoration_request_mode(struct wl_listener *l, void *data)
 {
     Decoration *d = wl_container_of(l, d, request_mode);
 
+    WlrSurface *s = d->d->toplevel->base->data;
+
     if (d->d->toplevel->base->initialized)
-        wlr_xdg_toplevel_decoration_v1_set_mode(d->d,
-            WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
+        wlr_xdg_toplevel_decoration_v1_set_mode(d->d, decoration_mode(d->d));
+    if (s && s->decoration == d->d) emit_changed(s, OB_SURFACE_INFO_DECOR);
 }
 
 static void decoration_destroy(struct wl_listener *l, void *data)
@@ -674,10 +907,7 @@ static void decoration_new(struct wl_listener *l, void *data)
     WlrSurface *s = wd->toplevel->base->data;
 
     d->d = wd;
-    if (s) {
-        s->decoration = wd;
-        emit_changed(s, OB_SURFACE_INFO_DECOR);
-    }
+    if (s) s->decoration = wd;
     d->request_mode.notify = decoration_request_mode;
     wl_signal_add(&wd->events.request_mode, &d->request_mode);
     d->destroy.notify = decoration_destroy;
@@ -765,6 +995,8 @@ void lw_surface_frame(ObSurfaceId id, ObCanvasId frame)
     /* above the decoration's own parts */
     wlr_scene_node_raise_to_top(&t->node);
     wlr_scene_node_set_position(&t->node, 0, 0);
+    lw_canvas_client_sized(f);
+    lw_dress_client(s);
 }
 
 void lw_surface_unframe(ObSurfaceId id, const Rect *area)
@@ -773,11 +1005,21 @@ void lw_surface_unframe(ObSurfaceId id, const Rect *area)
     struct wlr_scene_tree *t;
 
     if (!s) return;
+    if (s->frame) lw_undress(s->frame);
     s->frame = NULL;
     if (!(t = tree_of(s))) return;
     wlr_scene_node_reparent(&t->node, lw_layers[WLR_LAYER_WINDOWS]);
     wlr_scene_node_set_position(&t->node, area->x, area->y);
     wlr_scene_node_set_enabled(&t->node, FALSE);
+}
+
+/*! Tells a window whether it is the active one, if it isn't what it knows. */
+static void tell_active(WlrSurface *s, gboolean active)
+{
+    struct wlr_xdg_toplevel *t = s->toplevel;
+
+    if (t && t->base->initialized && t->scheduled.activated != active)
+        wlr_xdg_toplevel_set_activated(t, active);
 }
 
 void lw_surface_release(ObSurfaceId id, gboolean exiting)
@@ -786,8 +1028,7 @@ void lw_surface_release(ObSurfaceId id, gboolean exiting)
 
     if (!s) return;
     s->managed = FALSE;
-    if (s->toplevel && s->toplevel->base->initialized)
-        wlr_xdg_toplevel_set_activated(s->toplevel, FALSE);
+    tell_active(s, FALSE);
     if (s->xw) lw_xw_activate(s, FALSE);
 }
 
@@ -803,8 +1044,10 @@ void lw_surface_configure(ObSurfaceId id, const Rect *area)
 {
     WlrSurface *s = surface(id);
     struct wlr_scene_tree *t;
+    gboolean sized;
 
     if (!s) return;
+    sized = area && (area->width != s->width || area->height != s->height);
     if (area) {
         s->x = area->x;
         s->y = area->y;
@@ -814,8 +1057,9 @@ void lw_surface_configure(ObSurfaceId id, const Rect *area)
         } else if (s->toplevel && s->toplevel->base->initialized &&
                    (area->width != s->width || area->height != s->height))
         {
-            wlr_xdg_toplevel_set_size(s->toplevel, area->width,
-                                      area->height);
+            s->size_serial = wlr_xdg_toplevel_set_size(s->toplevel,
+                                                       area->width,
+                                                       area->height);
         }
         s->width = area->width;
         s->height = area->height;
@@ -826,6 +1070,9 @@ void lw_surface_configure(ObSurfaceId id, const Rect *area)
         wlr_scene_node_set_position(&t->node, s->x, s->y);
     /* X11 clients hear where they are too */
     if (s->xw) lw_xw_configure(s);
+    if (area) sizing_told(s, sized);
+    if (s->frame) lw_canvas_client_sized(s->frame);
+    lw_dress_client(s);
     lw_pointer_refresh(0);
 }
 
@@ -891,6 +1138,7 @@ static void focus_reverted(WlrSurface *s)
 {
     if (focused != s) return;
     focused = NULL;
+    tell_active(s, FALSE);
     if (!revert_report && lw_display)
         revert_report = wl_event_loop_add_idle(
             wl_display_get_event_loop(lw_display), report_revert, NULL);
@@ -899,13 +1147,19 @@ static void focus_reverted(WlrSurface *s)
 gboolean lw_surface_focus(ObSurfaceId id, guint32 time, gboolean input,
                           gboolean take_focus)
 {
-    WlrSurface *s = surface(id);
+    WlrSurface *s = surface(id), *was = focused;
 
     if (id && !s) return FALSE;
-    if (focused && focused != s && focused->xw)
-        lw_xw_activate(focused, FALSE);
+    if (focused && focused != s) {
+        tell_active(focused, FALSE);
+        if (focused->xw) lw_xw_activate(focused, FALSE);
+    }
+    if (s) tell_active(s, TRUE);
     if (s && s->xw) lw_xw_activate(s, TRUE);
     focused = s;
+    /* the one without it is darker */
+    if (was && was != s) lw_dress_client(was);
+    if (s && was != s) lw_dress_client(s);
     /* the core's own dialogs take their keys through the core. An X11 client
        that sets its input focus itself still gets its keys through Xwayland,
        which has to have the keyboard for that */
@@ -960,6 +1214,8 @@ void lw_surface_set_states(ObSurfaceId id, ObSurfaceStates states)
 
     if (!s) return;
     s->states = states;
+    /* whether it is active isn't among them: lw_surface_focus tells it */
+    lw_dress_client(s);
     lw_toplevel_states(id, states);
     if (s->xw) lw_xw_set_states(s, states);
     if (!(t = s->toplevel) || !t->base->initialized) return;
@@ -967,7 +1223,6 @@ void lw_surface_set_states(ObSurfaceId id, ObSurfaceStates states)
         (states & OB_SURFACE_STATE_MAXIMIZED_HORZ) &&
         (states & OB_SURFACE_STATE_MAXIMIZED_VERT));
     wlr_xdg_toplevel_set_fullscreen(t, !!(states & OB_SURFACE_STATE_FULLSCREEN));
-    wlr_xdg_toplevel_set_activated(t, !!(states & OB_SURFACE_STATE_FOCUSED));
 }
 
 /* pings: wlroots answers pongs itself and only reports a timeout, so look
@@ -977,7 +1232,7 @@ static int ping_check(void *data)
 {
     WlrSurface *s = data;
 
-    if (!s->toplevel) return 0;
+    if (!s->toplevel || !s->ping_serial) return 0;
     if (s->toplevel->base->client->ping_serial == 0) {
         wl_event_source_remove(s->ping_check);
         s->ping_check = NULL;
@@ -1055,6 +1310,36 @@ static void info_dialog(WlrSurface *s, ObSurfaceInfoFields fields,
     }
 }
 
+void lw_info_add_icon(ObSurfaceInfo *info, gint width, gint height,
+                      const guint32 *argb)
+{
+    const gsize n = (gsize)width * height;
+    guint32 *copy = g_new(guint32, n);
+
+    memcpy(copy, argb, n * sizeof(*copy));
+    info->icons = g_renew(ObIcon, info->icons, info->n_icons + 1);
+    info->icons[info->n_icons].width = width;
+    info->icons[info->n_icons].height = height;
+    info->icons[info->n_icons].argb = copy;
+    ++info->n_icons;
+}
+
+/*! A toplevel can't say what its icon is: it is its desktop file's. */
+static void info_icon(const gchar *app_id, ObSurfaceInfo *info)
+{
+    gchar *file = app_icon_of(app_id);
+    RrImage *im = file ? RrImageNewFromName(ob_rr_icons, file) : NULL;
+
+    if (im && im->set->n_original > 0) {
+        /* which has the pixels as ObIcon does */
+        const RrImagePic *p = im->set->original[0];
+
+        lw_info_add_icon(info, p->width, p->height, p->data);
+    }
+    if (im) RrImageUnref(im);
+    g_free(file);
+}
+
 void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
                       ObSurfaceInfo *info)
 {
@@ -1072,7 +1357,7 @@ void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
         info->takes_focus = FALSE;
         info->can_close = TRUE;
         info->can_ping = TRUE;
-        info->sync_resize = FALSE;
+        info->sync_resize = s && (s->toplevel || s->xw);
         info->pid = 0;
     }
     if (fields & OB_SURFACE_INFO_SIZE) {
@@ -1099,10 +1384,16 @@ void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
     }
     if (fields & OB_SURFACE_INFO_DESKTOP) info->has_desktop = FALSE;
     if (fields & OB_SURFACE_INFO_USER_TIME) info->has_user_time = FALSE;
-    if (fields & OB_SURFACE_INFO_SYNC) info->sync_counter = 0;
+    if (fields & OB_SURFACE_INFO_SYNC)
+        info->sync_counter = s && (s->toplevel || s->xw);
     if (fields & OB_SURFACE_INFO_OPACITY) info->has_opacity = FALSE;
     if (fields & OB_SURFACE_INFO_SHAPE)
         info->shaped = info->shaped_input = FALSE;
+    if (fields & OB_SURFACE_INFO_ICON) {
+        while (info->n_icons) g_free(info->icons[--info->n_icons].argb);
+        g_free(info->icons);
+        info->icons = NULL;
+    }
     if (fields & OB_SURFACE_INFO_ICON_AREA)
         RECT_SET(info->icon_area, 0, 0, 0, 0);
     if (fields & OB_SURFACE_INFO_STATES) info->states = 0;
@@ -1127,6 +1418,7 @@ void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
         g_free(info->app_id);
         info->app_id = g_strdup(t->app_id);
     }
+    if (fields & OB_SURFACE_INFO_ICON) info_icon(t->app_id, info);
     if (fields & OB_SURFACE_INFO_TYPE) {
         info->has_type = TRUE;
         info->type = t->parent ? OB_SURFACE_TYPE_DIALOG :
@@ -1157,9 +1449,12 @@ void lw_surface_info(ObSurfaceId id, ObSurfaceInfoFields fields,
                                   &pid, NULL, NULL);
         info->pid = pid;
     }
-    if ((fields & OB_SURFACE_INFO_DECOR) && !s->decoration) {
-        /* without xdg-decoration it draws its own, like a client with
-           Motif hints for no decorations */
+    if ((fields & OB_SURFACE_INFO_DECOR) &&
+        (!s->decoration || decoration_mode(s->decoration) ==
+         WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE))
+    {
+        /* without xdg-decoration, or if it asks to, it draws its own, like a
+           client with Motif hints for no decorations */
         info->decor_hints.flags = OB_MWM_FLAG_DECORATIONS;
         info->decor_hints.decorations = 0;
     }
@@ -1202,6 +1497,20 @@ void lw_restack(guintptr above, const guintptr *top_first, guint n)
 {
     struct wlr_scene_node *prev = stack_node(above);
     guint i;
+
+    /* what goes above may not be among the windows, as the shelf isn't: then
+       the lowest one over it that is */
+    if (above && !prev) {
+        GList *it;
+
+        for (it = stacking_list; it; it = g_list_next(it))
+            if (window_bottom(it->data) == above ||
+                window_top(it->data) == above)
+                break;
+        for (it = it ? g_list_previous(it) : NULL; it && !prev;
+             it = g_list_previous(it))
+            prev = stack_node(window_bottom(it->data));
+    }
 
     for (i = 0; i < n; ++i) {
         struct wlr_scene_node *node = stack_node(top_first[i]);

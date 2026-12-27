@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CONTRACT=${CONTRACT:-$ROOT/build/contract-x11}
 DISP=${DISP:-:96}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 xvfb=
 wm=
 # dash's jobs -p is empty inside a trap, so kill by pid

@@ -6,7 +6,7 @@
 #   BUILD=build tests/shelf/outputs-client.sh
 set -u
 CLIENT=${BUILD:-build}/eq-client
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'exec 3>&-; kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 # without it all this would be done to the sound server in use
 . "$(dirname "$0")/pipewire.sh" || exit 1

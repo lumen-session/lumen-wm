@@ -453,9 +453,11 @@ void x11_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner)
 {
     Window w = (Window)c;
 
-    if (outer)
+    if (outer) {
         XMoveResizeWindow(obt_display, w, outer->x, outer->y,
                           outer->width, outer->height);
+        x11_backdrop_move(w, outer->x, outer->y);
+    }
     if (inner) {
         Decor *d = decor_frames ? g_hash_table_lookup(decor_frames, &w) : NULL;
         if (d)
@@ -465,6 +467,7 @@ void x11_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner)
 
 void x11_canvas_show(ObCanvasId c, gboolean show)
 {
+    x11_backdrop_show((Window)c, show);
     if (show)
         XMapWindow(obt_display, (Window)c);
     else

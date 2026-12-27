@@ -36,11 +36,16 @@
 #if WLR_HAS_SESSION
 #include <wlr/backend/session.h>
 #endif
+#include <drm_fourcc.h>
 #include <wlr/render/allocator.h>
+#include <wlr/render/pass.h>
+#include <wlr/render/wlr_texture.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_data_control_v1.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_output_layout.h>
+#include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_screencopy_v1.h>
 #include <wlr/types/wlr_security_context_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -91,11 +96,13 @@ void lw_end(void)
 static const char *const privileged_globals[] = {
     "wp_security_context_manager_v1",
     "zwlr_screencopy_manager_v1",
+    "zwlr_data_control_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_layer_shell_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "zwlr_output_manager_v1",
+    "zwlr_output_power_manager_v1",
     "ext_session_lock_manager_v1",
     "lumen_state_v1",
     NULL
@@ -142,8 +149,12 @@ gboolean lw_change_vt(guint vt)
 static void handle_session_active(struct wl_listener *l, void *data)
 {
     /* wlroots' own backends heard of it first: the outputs are back */
-    if (lw_session_away()) lw_input_away();
-    else lw_outputs_back();
+    if (lw_session_away()) {
+        lw_input_away();
+        return;
+    }
+    lw_idle_activity();
+    lw_outputs_back();
 }
 
 /*! It can't go on; source_dispatch() tells the core, once wlroots is done. */
@@ -312,6 +323,10 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_compositor = wlr_compositor_create(lw_display, 5, renderer);
     wlr_subcompositor_create(lw_display);
     wlr_data_device_manager_create(lw_display);
+    /* what is selected, for the middle button */
+    wlr_primary_selection_v1_device_manager_create(lw_display);
+    /* tools that copy without a window, like wl-copy */
+    wlr_data_control_manager_v1_create(lw_display);
 
     lw_layout = wlr_output_layout_create(lw_display);
     wlr_xdg_output_manager_v1_create(lw_display, lw_layout);
@@ -320,6 +335,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     wl_display_set_global_filter(lw_display, global_filter, NULL);
 
     lw_scene = wlr_scene_create();
+    lw_effects_startup(renderer, allocator);
     lw_outputs_startup(backend, allocator, renderer);
     root = &lw_scene->tree;
     for (i = 0; i < WLR_NUM_LAYERS; ++i)
@@ -331,6 +347,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_xwayland_startup();
     lw_state_startup();
     lw_input_startup(backend);
+    lw_idle_startup(backend);
     lw_constraints_startup();
     /* last, so its tree is above all the others */
     lw_lock_startup(backend);
@@ -366,6 +383,7 @@ static void lw_shutdown(void)
 {
     if (!lw_display) return;
     unwatch_backend();
+    lw_effects_shutdown();
     if (running_pid_file) {
         unlink(running_pid_file);
         g_free(running_pid_file);
@@ -378,6 +396,7 @@ static void lw_shutdown(void)
     lw_xwayland_shutdown();
     lw_constraints_shutdown();
     lw_lock_shutdown();
+    lw_idle_shutdown();
     lw_input_shutdown();
     lw_state_shutdown();
     lw_toplevels_shutdown();
@@ -412,6 +431,11 @@ typedef struct {
 
 static gboolean source_prepare(GSource *s, gint *timeout)
 {
+    /* a timer of the core's may have left wlroots something to do once idle,
+       such as to draw a frame, and its descriptor says nothing of that. Not
+       in a loop within another, where wlroots may be halfway */
+    if (!lost && !g_main_depth())
+        wl_event_loop_dispatch_idle(wl_display_get_event_loop(lw_display));
     wl_display_flush_clients(lw_display);
     *timeout = -1;
     return lost;
@@ -501,6 +525,138 @@ static gboolean lw_screen_read(const Rect *area, ObImage *img)
     return FALSE;
 }
 
+/* a window's picture: the graphics card draws it small into a buffer that is
+   read back */
+
+typedef struct {
+    struct wlr_render_pass *pass;
+    struct wlr_box from;        /* the part of the surface to draw... */
+    gdouble k;                  /* ...and by how much smaller */
+} Shot;
+
+static void shot_surface(struct wlr_surface *s, int x, int y, void *data)
+{
+    const Shot *shot = data;
+    struct wlr_texture *t = wlr_surface_get_texture(s);
+    struct wlr_render_texture_options o = {
+        .texture = t,
+        .transform = s->current.transform
+    };
+    const gdouble k = shot->k;
+    gint right, bottom;
+
+    if (!t) return;
+    wlr_surface_get_buffer_source_box(s, &o.src_box);
+    x -= shot->from.x;
+    y -= shot->from.y;
+    /* the edges, not the size, so that neighbours leave no gap */
+    right = (x + s->current.width) * k + 0.5;
+    bottom = (y + s->current.height) * k + 0.5;
+    o.dst_box.x = floor(x * k + 0.5);
+    o.dst_box.y = floor(y * k + 0.5);
+    o.dst_box.width = right - o.dst_box.x;
+    o.dst_box.height = bottom - o.dst_box.y;
+    if (o.dst_box.width > 0 && o.dst_box.height > 0)
+        wlr_render_pass_add_texture(shot->pass, &o);
+}
+
+/*! Draws s in w x h pixels, into a cairo surface; NULL if that fails. */
+static cairo_surface_t *shot_draw(struct wlr_surface *s,
+                                  const struct wlr_box *from, gdouble k,
+                                  gint w, gint h)
+{
+    const struct wlr_drm_format_set *formats =
+        wlr_renderer_get_texture_formats(renderer, allocator->buffer_caps);
+    const struct wlr_drm_format *format = formats ?
+        wlr_drm_format_set_get(formats, DRM_FORMAT_ARGB8888) : NULL;
+    struct wlr_buffer *buffer;
+    struct wlr_texture *t = NULL;
+    cairo_surface_t *out = NULL;
+    Shot shot = { .from = *from, .k = k };
+
+    if (!format ||
+        !(buffer = wlr_allocator_create_buffer(allocator, w, h, format)))
+        return NULL;
+    shot.pass = wlr_renderer_begin_buffer_pass(renderer, buffer, NULL);
+    if (shot.pass) {
+        wlr_render_pass_add_rect(shot.pass, &(struct wlr_render_rect_options){
+            .box = { .width = w, .height = h },
+            .blend_mode = WLR_RENDER_BLEND_MODE_NONE
+        });
+        wlr_surface_for_each_surface(s, shot_surface, &shot);
+        if (wlr_render_pass_submit(shot.pass))
+            t = wlr_texture_from_buffer(renderer, buffer);
+    }
+    if (t) {
+        out = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+        cairo_surface_flush(out);
+        if (cairo_surface_status(out) != CAIRO_STATUS_SUCCESS ||
+            !wlr_texture_read_pixels(t,
+                &(struct wlr_texture_read_pixels_options){
+                    .data = cairo_image_surface_get_data(out),
+                    .format = DRM_FORMAT_ARGB8888,
+                    .stride = cairo_image_surface_get_stride(out)
+                }))
+        {
+            cairo_surface_destroy(out);
+            out = NULL;
+        } else
+            cairo_surface_mark_dirty(out);
+        wlr_texture_destroy(t);
+    }
+    wlr_buffer_drop(buffer);
+    return out;
+}
+
+static gboolean lw_surface_thumbnail(ObSurfaceId id, gint max_w, gint max_h,
+                                     ObImage *img)
+{
+    /* so many times larger first: a card's filter looks at four pixels
+       only, and text would come out as noise */
+    const gint finer = 4;
+    WlrSurface *s = (WlrSurface*)id;
+    struct wlr_box from;
+    cairo_surface_t *big, *small;
+    cairo_t *cr;
+    gdouble k, up;
+    gint w, h, bw, bh;
+
+    if (!lw_surface_alive(id, 0) || !lw_surface_visible_box(s, &from))
+        return FALSE;
+    k = MIN(1.0, MIN((gdouble)max_w / from.width,
+                     (gdouble)max_h / from.height));
+    w = MAX(1, (gint)(from.width * k + 0.5));
+    h = MAX(1, (gint)(from.height * k + 0.5));
+    up = MIN((gdouble)finer, 1 / k);
+    bw = MAX(1, (gint)(from.width * k * up + 0.5));
+    bh = MAX(1, (gint)(from.height * k * up + 0.5));
+    if (!(big = shot_draw(lw_surface_wl(s), &from, k * up, bw, bh)))
+        return FALSE;
+
+    small = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    cr = cairo_create(small);
+    cairo_scale(cr, (gdouble)w / bw, (gdouble)h / bh);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+    cairo_set_source_surface(cr, big, 0, 0);
+    cairo_pattern_set_filter(cairo_get_source(cr), CAIRO_FILTER_GOOD);
+    cairo_pattern_set_extend(cairo_get_source(cr), CAIRO_EXTEND_PAD);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    cairo_surface_flush(small);
+    cairo_surface_destroy(big);
+    if (cairo_surface_status(small) != CAIRO_STATUS_SUCCESS) {
+        cairo_surface_destroy(small);
+        return FALSE;
+    }
+    img->width = w;
+    img->height = h;
+    img->stride = cairo_image_surface_get_stride(small);
+    img->data = g_memdup2(cairo_image_surface_get_data(small),
+                          (gsize)img->stride * h);
+    cairo_surface_destroy(small);
+    return TRUE;
+}
+
 static void lw_flush(gboolean wait)
 {
     /* source_prepare() does it, once the core is done: flushing destroys the
@@ -570,12 +726,7 @@ static void nothing_dockapp_adopt(ObSurfaceId i, ObSurfaceId n, ObCanvasId d,
                                   gint x, gint y) {}
 static void nothing_dockapp_release(ObSurfaceId i, ObSurfaceId n,
                                     gboolean r) {}
-static gboolean no_sync_start(ObSurfaceId s, guint32 c) { return FALSE; }
-/* not done yet: the shelf's previews show the icon instead */
-static gboolean no_surface_thumbnail(ObSurfaceId s, gint w, gint h,
-                                     ObImage *img) { return FALSE; }
 static void nothing_sync_request(ObSurfaceId s, guint32 t) {}
-static void nothing(void) {}
 
 const ObBackend ob_backend_wlr = {
     .name = "wlroots",
@@ -616,9 +767,9 @@ const ObBackend ob_backend_wlr = {
     .surface_kill = lw_surface_kill,
     .surface_set_states = lw_surface_set_states,
     .surface_ping = lw_surface_ping,
-    .sync_start = no_sync_start,
+    .sync_start = lw_sync_start,
     .sync_request = nothing_sync_request,
-    .sync_stop = nothing,
+    .sync_stop = lw_sync_stop,
     .surface_info = lw_surface_info,
 
     .restack = lw_restack,
@@ -636,13 +787,14 @@ const ObBackend ob_backend_wlr = {
     .canvas_set_border = lw_canvas_set_border,
     .canvas_set_outline = lw_canvas_set_outline,
     .canvas_set_input = lw_canvas_set_input,
+    .canvas_set_effects = lw_canvas_set_effects,
     .canvas_set_strut = lw_canvas_set_strut,
     .reserved_edges = lw_reserved_edges,
     .canvas_set_shape = lw_canvas_set_shape,
     .canvas_set_opacity = lw_canvas_set_opacity,
     .font_settings = lw_font_settings,
     .screen_read = lw_screen_read,
-    .surface_thumbnail = no_surface_thumbnail,
+    .surface_thumbnail = lw_surface_thumbnail,
 
     .dialog_set_title = lw_dialog_set_title,
     .dialog_set_size = lw_dialog_set_size,

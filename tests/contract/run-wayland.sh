@@ -16,7 +16,7 @@ PREFIX=${1:-/usr/local}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CONTRACT=${CONTRACT:-$ROOT/build/contract-wayland}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 wm=
 # dash's jobs -p is empty inside a trap, so kill by pid
 trap 'kill $wm 2>/dev/null; rm -rf "$WORK"' EXIT

@@ -110,19 +110,25 @@ static gulong event_mask(ObCanvasFlags flags)
     return mask;
 }
 
+Window x11_compositor(void)
+{
+    gchar *cm = g_strdup_printf("_NET_WM_CM_S%d", ob_screen);
+    Window w = XGetSelectionOwner(obt_display,
+                                  XInternAtom(obt_display, cm, False));
+
+    g_free(cm);
+    return w;
+}
+
 /* a 32-bit visual, when a compositor will blend it */
 static gboolean alpha_visual(Visual **visual, Colormap *cmap)
 {
     static Colormap alpha_cmap;
     XVisualInfo vi;
-    gchar *cm = g_strdup_printf("_NET_WM_CM_S%d", ob_screen);
-    gboolean ok = XGetSelectionOwner(obt_display,
-                                     XInternAtom(obt_display, cm, False))
-        != None &&
-        XMatchVisualInfo(obt_display, ob_screen, 32, TrueColor, &vi);
 
-    g_free(cm);
-    if (!ok) return FALSE;
+    if (!x11_compositor() ||
+        !XMatchVisualInfo(obt_display, ob_screen, 32, TrueColor, &vi))
+        return FALSE;
     if (!alpha_cmap)
         alpha_cmap = XCreateColormap(obt_display, obt_root(ob_screen),
                                      vi.visual, AllocNone);
@@ -270,6 +276,7 @@ void x11_canvas_free(ObCanvasId c)
     GSList *gone = NULL, *l;
 
     XDestroyWindow(obt_display, (Window)c);
+    x11_backdrop_free((Window)c);
     x11_decor_free((Window)c);
     if (!cv) return;
 
@@ -412,6 +419,7 @@ void x11_canvas_set_outline(ObCanvasId c, const ObImage *mask)
 void x11_canvas_move(ObCanvasId c, gint x, gint y)
 {
     XMoveWindow(obt_display, (Window)c, x, y);
+    x11_backdrop_move((Window)c, x, y);
 }
 
 void x11_canvas_resize(ObCanvasId c, gint width, gint height)

@@ -21,11 +21,13 @@
 static const char *const privileged[] = {
     "wp_security_context_manager_v1",
     "zwlr_screencopy_manager_v1",
+    "zwlr_data_control_manager_v1",
     "zwp_virtual_keyboard_manager_v1",
     "zwlr_virtual_pointer_manager_v1",
     "zwlr_layer_shell_v1",
     "zwlr_foreign_toplevel_manager_v1",
     "zwlr_output_manager_v1",
+    "zwlr_output_power_manager_v1",
     "ext_session_lock_manager_v1",
     "lumen_state_v1",
     NULL
@@ -35,11 +37,15 @@ static const char *const privileged[] = {
    it is put here or with the privileged ones */
 static const char *const ordinary[] = {
     "wl_compositor", "wl_subcompositor", "wl_shm", "wl_drm",
-    "zwp_linux_dmabuf_v1", "wl_data_device_manager", "wl_seat", "wl_output",
+    "zwp_linux_dmabuf_v1", "wl_data_device_manager",
+    /* as with the clipboard, only the client with the keyboard has it */
+    "zwp_primary_selection_device_manager_v1", "wl_seat", "wl_output",
     "zxdg_output_manager_v1", "xdg_wm_base", "zxdg_decoration_manager_v1",
     "xdg_activation_v1", "xwayland_shell_v1",
     /* games run in sandboxes too */
     "zwp_relative_pointer_manager_v1", "zwp_pointer_constraints_v1",
+    /* and so do players and browsers */
+    "ext_idle_notifier_v1", "zwp_idle_inhibit_manager_v1",
     NULL
 };
 

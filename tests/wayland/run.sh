@@ -15,7 +15,7 @@ if [ ! -x "$BUILD/security-context" ]; then
     exit 0
 fi
 
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 wm=
 trap 'kill $wm 2>/dev/null; wait $wm 2>/dev/null; rm -rf "$WORK"' EXIT
 
@@ -109,14 +109,148 @@ bad=0
 start_wm 1
 run_test security-context
 run_test popups
+run_test late
 run_test pointer
 if [ -x "$BUILD/pointer-x11" ] && [ -n "$X11" ]; then
     export DISPLAY="$X11"
+    run_test backdrop-x11
     run_test pointer-x11
+    run_test menu-x11
     unset DISPLAY
 fi
 # last, as it leaves other monitors than there were
 run_test lock
+stop_wm
+
+start_wm 2
+run_test popups monitor
+stop_wm
+start_wm 1
+run_test activated
+stop_wm
+
+# keys that are held
+CONFIG=$WORK/repeat.xml
+sed 's|^ *<keyboard>|&\
+        <keybind key="W-F7" repeat="yes"><action name="Execute"><command>sh -c "echo \&gt;\&gt;'"$WORK"'/again"</command></action></keybind>\
+        <keybind key="W-F8"><action name="Execute"><command>sh -c "echo \&gt;\&gt;'"$WORK"'/once"</command></action></keybind>|' \
+    "$ROOT/data/rc.xml" >"$CONFIG"
+start_wm 1
+run_test repeat "$WORK/again" "$WORK/once"
+stop_wm
+start_wm 1 LD_PRELOAD="$BUILD/fake-seat.so" \
+    ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+run_test seat repeat "$WORK/again"
+stop_wm
+CONFIG=$ROOT/data/rc.xml
+
+if [ -x "$BUILD/primary" ]; then
+    start_wm 1
+    if [ -n "$X11" ]; then
+        export DISPLAY="$X11"
+        run_test primary
+        unset DISPLAY
+    fi
+    stop_wm
+fi
+
+# an Xwayland that says which process it is
+real=${WLR_XWAYLAND:-$(command -v Xwayland)}
+printf '#!/bin/sh\necho $$ >"%s"\nexec "%s" "$@"\n' \
+    "$WORK/xwayland.pid" "$real" >"$WORK/Xwayland"
+chmod 755 "$WORK/Xwayland"
+
+# icons of one colour, found by their name and by their path
+share=$WORK/share
+mkdir -p "$share/applications" "$share/icons/hicolor/scalable/apps"
+icon() {
+    printf '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">
+<rect width="64" height="64" fill="%s"/></svg>\n' "$1"
+}
+icon '#ff00ff' >"$share/icons/hicolor/scalable/apps/lumen-test.svg"
+icon '#00ff00' >"$share/other.svg"
+echo rubbish >"$share/broken.png"
+mkdir "$share/pixmaps"
+icon '#00ff00' >"$share/pixmaps/lumen-old.svg"
+for entry in test=lumen-test "other=$share/other.svg" \
+             "broken=$share/broken.png" pixmap=lumen-old named=lumen-test; do
+    printf '[Desktop Entry]\nType=Application\nName=x\nExec=x\nIcon=%s\n' \
+        "${entry#*=}" >"$share/applications/lumen-${entry%%=*}.desktop"
+done
+echo 'StartupWMClass=lumen main window' >>"$share/applications/lumen-named.desktop"
+CONFIG=$WORK/icons.xml
+sed '/<shelf>/,/<\/shelf>/s|<enabled>no<|<enabled>yes<|' \
+    "$ROOT/data/rc.xml" >"$CONFIG"
+for kind in icons icons-x11; do
+    [ -x "$BUILD/$kind" ] || continue
+    start_wm 1 XDG_DATA_HOME="$share" \
+        DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent \
+        ${real:+WLR_XWAYLAND="$WORK/Xwayland"}
+    [ $kind = icons-x11 ] && export DISPLAY="$X11"
+    run_test $kind "$WORK/xwayland.pid"
+    unset DISPLAY
+    stop_wm
+done
+CONFIG=$ROOT/data/rc.xml
+
+# windows and popups that come and go; only with OpenGL, and as the last rule
+# for them says; in any encoding, and with the settings of a rule in any order
+mkdir -p "$WORK/home/.config/picom"
+printf '# atenuaci\363n\n' >"$WORK/home/.config/picom/picom.conf"
+cat >>"$WORK/home/.config/picom/picom.conf" <<'EOF'
+rules = (
+  { match = "!focused && !override_redirect && (window_type = 'normal' || window_type = 'dialog') && !(class_g ^= 'vr')"; dim = 1e-1; },
+  { match = "!override_redirect && (window_type = 'normal' || window_type = 'dialog') && !(class_g ^= 'vr')";
+    animations = (
+      { triggers = [ "open" ]; opacity = { duration = 0.2; start = 0; end = 1; }; },
+      { triggers = [ "close" ]; dust = { duration = 1.6; start = 0; end = 1; }; }
+    ); },
+  { match = "window_type = 'popup_menu' || window_type = 'utility' || (override_redirect && window_type = 'normal')";
+    animations = ( { triggers = [ "open", "show" ]; opacity = 0; },
+                   { triggers = [ "close", "hide" ]; opacity = 0; } ); },
+  { match = "class_g = 'Lumen-start'";
+    animations = ( { triggers = [ "open", "show" ]; opacity = 0; },
+                   { triggers = [ "close", "hide" ]; opacity = 0; } ); },
+  { dim = 0.9; match = "class_g = \"mpv\" /* } */"; }
+);
+other = { dim = 0.9; };
+EOF
+start_wm 1
+if [ "${WLR_RENDERER:-pixman}" = gles2 ]; then
+    run_test fades
+    stop_wm
+    # rules of others, or none
+    sed -i "s/window_type = 'normal'/window_type = 'splash'/g
+            s/window_type = 'popup_menu'/fullscreen/; s/Lumen-start/other/
+            s/^  { match = \"!focused/  # &/" "$WORK/home/.config/picom/picom.conf"
+    start_wm 1
+    run_test fades other
+else
+    run_test fades still
+fi
+stop_wm
+rm "$WORK/home/.config/picom/picom.conf"
+
+# the shelf hears the pointer, solid and translucent
+for opacity in 100 65; do
+    CONFIG=$WORK/shelf.xml
+    sed "/<shelf>/,/<\/shelf>/{
+             s|<enabled>no<|<enabled>yes<|
+             s|<opacity>[0-9]*<|<opacity>$opacity<|
+         }" "$ROOT/data/rc.xml" >"$CONFIG"
+    start_wm 1 DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent \
+        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
+    run_test shelf
+    stop_wm
+done
+CONFIG=$ROOT/data/rc.xml
+
+# whether somebody is there, and monitors that sleep; not as those of the lock
+# test, which are remembered
+rm -f "$STATE/lumen/outputs"
+start_wm 2
+run_test idle
 stop_wm
 
 # clients that go away
@@ -195,10 +329,6 @@ max_free_fill_size=65536:free_fill_byte=221"
         fi
         stop_wm
     done
-    real=${WLR_XWAYLAND:-$(command -v Xwayland)}
-    printf '#!/bin/sh\necho $$ >"%s"\nexec "%s" "$@"\n' \
-        "$WORK/xwayland.pid" "$real" >"$WORK/Xwayland"
-    chmod 755 "$WORK/Xwayland"
     start_wm 1 WLR_XWAYLAND="$WORK/Xwayland" LD_PRELOAD="$BUILD/closes.so" \
         ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
     if [ -n "$real" ] && [ -n "$X11" ]; then
@@ -234,6 +364,20 @@ if [ -x "$BUILD/x11-death" ]; then
             fi
         done
         run_test x11-death dialog
+        unset DISPLAY
+    fi
+    stop_wm
+
+    # what X11 windows ask for, a popup that types with nothing focused, and
+    # a key tapped alone
+    sed 's|^ *<keyboard>|&<tap key="Super_L">C-A-F9</tap>\
+        <keybind key="C-A-F9"><action name="Execute"><command>touch '"$WORK"'/tapped</command></action></keybind>\
+        <keybind key="W-F9"><action name="Execute"><command>touch '"$WORK"'/chord</command></action></keybind>|' \
+        "$ROOT/data/rc.xml" >"$CONFIG"
+    start_wm 1
+    if [ -n "$X11" ]; then
+        export DISPLAY="$X11"
+        run_test asks-x11 "$WORK/tapped" "$WORK/chord"
         unset DISPLAY
     fi
     stop_wm
@@ -335,6 +479,9 @@ run_test seat nested
 stop_wm
 fake_seat 1
 run_test seat held
+stop_wm
+fake_seat 2
+run_test idle seat
 stop_wm
 
 # must_fail WHAT WHY: Lumen exits by itself, soon, with an error of its own,

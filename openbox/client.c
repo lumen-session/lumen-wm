@@ -2133,9 +2133,10 @@ void client_update_icons(ObClient *self)
                 (((icon[i] >> RrDefaultBlueOffset) & 0xff) << 0);
         ob_backend->publish_surface_icon(self->window, &def);
         g_free(def.argb);
-    } else if (self->frame)
-        /* don't draw the icon empty if we're just setting one now anyways,
-           we'll get the property change any second */
+    }
+    /* the default one too: it may have had another, and only on X11 does it
+       hear of the one set right now as a change */
+    if (self->frame)
         frame_adjust_icon(self->frame);
 
     grab_server(FALSE);

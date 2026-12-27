@@ -1692,14 +1692,19 @@ static void x11_request_serial_bump(void)
 
 static void x11_restack(guintptr above, const guintptr *top_first, guint n)
 {
-    Window *win = g_new(Window, n + 1);
-    guint i;
+    Window *win = g_new(Window, 2 * n + 1), back;
+    guint i, m = 1;
 
-    for (i = 0; i < n; ++i) win[i + 1] = top_first[i];
+    /* a popup's backdrop stays right below it */
+    for (i = 0; i < n; ++i) {
+        win[m++] = top_first[i];
+        if ((back = x11_backdrop_of(top_first[i]))) win[m++] = back;
+    }
     /* the top is just below the support window, which stays above every
        managed window */
     win[0] = above ? (Window)above : screen_support_win;
-    XRestackWindows(obt_display, win, n + 1);
+    if ((back = x11_backdrop_of(win[0]))) win[0] = back;
+    XRestackWindows(obt_display, win, m);
     g_free(win);
 }
 
@@ -2135,6 +2140,7 @@ const ObBackend ob_backend_x11 = {
     .canvas_set_border = x11_canvas_set_border,
     .canvas_set_outline = x11_canvas_set_outline,
     .canvas_set_input = x11_canvas_set_input,
+    .canvas_set_effects = x11_canvas_set_effects,
 
     .grab_pointer = x11_grab_pointer,
     .grab_keyboard = x11_grab_keyboard,

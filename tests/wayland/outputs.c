@@ -860,6 +860,32 @@ static void repaired(void)
     ok(layout_is(w, 3), "as if it were new");
 }
 
+/*! Where a new window opens, which is on the main monitor: the first one, as
+  the configuration says. */
+static int opens_at(void)
+{
+    Win win = { 0 };
+    struct xdg_surface *xs;
+    struct xdg_toplevel *top;
+
+    frame = (Box){ 0 };
+    win.surface = watched = wl_compositor_create_surface(compositor);
+    xs = xdg_wm_base_get_xdg_surface(wm, win.surface);
+    xdg_surface_add_listener(xs, &xdg_listener, &win);
+    top = xdg_surface_get_toplevel(xs);
+    xdg_toplevel_add_listener(top, &top_listener, &win);
+    wl_surface_commit(win.surface);
+    WAIT_FOR(win.configured);
+    WAIT_FOR((sync_state(), frame.w > 0));
+    xdg_toplevel_destroy(top);
+    xdg_surface_destroy(xs);
+    wl_surface_destroy(win.surface);
+    watched = NULL;
+    sync_state();
+    note("a new window", frame);
+    return frame.w ? frame.x + frame.w / 2 : -1;
+}
+
 static void hotplug(void)
 {
     static const Want start[] = {
@@ -918,6 +944,8 @@ static void hotplug(void)
     ok(layout_is(w, 2), "a twin is unplugged");
     kill(pid, SIGRTMIN + 4);
     ok(layout_is(layout, 3), "and finds its place again");
+    i = opens_at();
+    ok(i >= 0 && i < 900, "it is the main monitor still, though it came last");
 
     kill(pid, SIGRTMIN + 3);
     ok(WAIT_FOR(n_heads == 2), "unplugged");

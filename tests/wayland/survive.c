@@ -222,7 +222,12 @@ static void test_hung(void)
     asked = now_ms();
     ok(WAIT(c, others(c) == 2, 9000),
        "a dialog shows as it does not close or answer");
-    /* wlroots gives up on a ping after ten seconds */
+    /* wlroots gives up on a ping after ten seconds, which isn't an answer
+       either when Lumen is late and has more to do at once */
+    WAIT(c, others(c) != 2 || now_ms() > asked + 9970, 15000);
+    kill(atoi(getenv("LUMEN_PID")), SIGSTOP);
+    usleep(400000);
+    kill(atoi(getenv("LUMEN_PID")), SIGCONT);
     WAIT(c, others(c) != 2 || now_ms() > asked + 14000, 15000);
     ok(others(c) == 2, "and stays while it does not answer");
     zwp_virtual_keyboard_v1_key(k, 1, KEY_ESC, 1);
