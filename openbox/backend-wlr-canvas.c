@@ -64,7 +64,7 @@ static const struct wlr_buffer_impl image_impl = {
     .end_data_ptr_access = image_end_access,
 };
 
-static struct wlr_buffer *image_buffer(const ObImage *img)
+struct wlr_buffer *lw_image_buffer(const ObImage *img)
 {
     ImageBuffer *ib = g_new0(ImageBuffer, 1);
     gint y;
@@ -396,7 +396,7 @@ void lw_canvas_present(ObCanvasId id, const ObImage *img, const Rect *damage)
     if (c->flags & OB_CANVAS_INVISIBLE) return;
     if (c->fill)
         wlr_scene_node_set_enabled(&c->fill->node, FALSE);
-    b = image_buffer(img);
+    b = lw_image_buffer(img);
     if (!c->picture) {
         c->picture = wlr_scene_buffer_create(content(c), b);
         c->picture->node.data = c;

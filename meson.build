@@ -444,6 +444,7 @@ executable('lumen-wm',
     'openbox/backend-wlr-toplevels.c',
     'openbox/backend-wlr-xwayland.c',
     'openbox/backend-wlr-state.c',
+    'openbox/backend-wlr-welcome.c',
     protocol_headers,
   ] : [],
   c_args: paths + ['-DG_LOG_DOMAIN="Openbox"'] +
@@ -612,6 +613,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     dependencies: [wayland_client])
   executable('fades',
     'tests/wayland/fades.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client])
+  executable('welcome',
+    'tests/wayland/welcome.c',
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])

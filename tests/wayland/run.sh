@@ -421,6 +421,31 @@ if command -v wlr-randr >/dev/null; then
 fi
 stop_wm
 
+# the login screen's picture stays until every monitor has its wallpaper, each
+# with the one of its shape; the monitors are those of "outputs setup"
+printf %s 'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkCAIAAAC2bqvFAAAAN0lEQVR42u3PMQkAAAwDsPo33WnoOQjEQNL0tQgICAgICAgICAgICAgICAgICAgICAgICAgIbA4Zpu8AphfKLgAAAABJRU5ErkJggg==' |
+    base64 -d >"$WORK/wide.png"
+printf %s 'iVBORw0KGgoAAAANSUhEUgAAACQAAABACAIAAAD9B0KDAAAAM0lEQVR42u3NMQ0AAAjAsPk3DS4IR5P+remOTCaTyWQymUwmk8lkMplMJpPJZDKZTPY7W6PU93mxBQeqAAAAAElFTkSuQmCC' |
+    base64 -d >"$WORK/tall.png"
+login=$WORK/wide.png:$WORK/none.png:$WORK/tall.png
+start_wm 3 LUMEN_LOGIN_PICTURE="$login"
+run_test welcome wallpaper
+stop_wm
+start_wm 3 LUMEN_LOGIN_PICTURE="$login"
+run_test welcome alone
+stop_wm
+start_wm 3 LUMEN_LOGIN_PICTURE="$login"
+run_test welcome lock
+stop_wm
+# it ends while the picture shows
+start_wm 3 LUMEN_LOGIN_PICTURE="$login"
+# the socket is there a moment before it listens to signals
+sleep 1.5
+stop_wm
+start_wm 3 LUMEN_LOGIN_PICTURE="$WORK/none.png:$ROOT/meson.build:"
+run_test welcome none
+stop_wm
+
 # what it cannot use: rubbish, every monitor off, values out of this world
 for change in rubbish 's/enabled=true/enabled=false/' \
               's/scale=.*/scale=nan/' 's/scale=.*/scale=0/' \

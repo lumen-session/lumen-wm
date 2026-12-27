@@ -199,7 +199,23 @@ void lw_output_area(guint output, Rect *area);
 const gchar *lw_output_name(guint output);
 void lw_layout_size(gint *width, gint *height);
 
+/* backend-wlr-welcome.c: the login screen's picture, until there is a
+   wallpaper; all of these do nothing when there is no such picture, or no
+   longer */
+void lw_welcome_startup(void);
+void lw_welcome_shutdown(void);
+/*! An output is about to show this part of the layout, or never will again. */
+void lw_welcome_place(const struct wlr_output *output, const Rect *area);
+void lw_welcome_forget(const struct wlr_output *output);
+/*! An output is about to be drawn. */
+void lw_welcome_frame(void);
+/*! There is a wallpaper more. */
+void lw_welcome_wallpaper(void);
+
 /* backend-wlr-canvas.c: what the core draws */
+/*! A copy of a picture, for the scene. */
+struct wlr_buffer;
+struct wlr_buffer *lw_image_buffer(const ObImage *img);
 WlrLayer lw_canvas_layer(ObCanvasLayer layer);
 ObCanvasId lw_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
                           ObCanvasFlags flags);
@@ -441,6 +457,8 @@ struct wlr_surface *lw_layer_keyboard(gboolean *exclusive);
 /*! A press on s, a layer surface, or elsewhere for NULL. */
 void lw_layer_clicked(struct wlr_surface *s);
 guint lw_reserved_edges(const StrutPartial **edges);
+/*! Whether all the monitors that are on have a wallpaper. */
+gboolean lw_layers_wallpapers(void);
 /*! The monitors changed: close what was on the ones that are off, and place
   the rest again. Returns whether the reserved edges changed; the caller
   tells the core. */

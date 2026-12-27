@@ -349,6 +349,8 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
     lw_input_startup(backend);
     lw_idle_startup(backend);
     lw_constraints_startup();
+    /* over all but the lock */
+    lw_welcome_startup();
     /* last, so its tree is above all the others */
     lw_lock_startup(backend);
     watch_backend();
@@ -383,6 +385,7 @@ static void lw_shutdown(void)
 {
     if (!lw_display) return;
     unwatch_backend();
+    lw_welcome_shutdown();
     lw_effects_shutdown();
     if (running_pid_file) {
         unlink(running_pid_file);

@@ -385,6 +385,17 @@ static gboolean commit(GArray *want)
         if (o->fresh || !same_picture(&o->state, STATE(want, i)))
             moved_only = FALSE;
     }
+    /* before the first picture of a monitor that comes on */
+    for (i = 0; i < want->len; ++i) {
+        const OutputState *s = STATE(want, i);
+        Rect area = { s->x, s->y, 0, 0 };
+
+        if (s->enabled) {
+            state_size(s, &area.width, &area.height);
+            lw_welcome_place(s->output, &area);
+        } else
+            lw_welcome_forget(s->output);
+    }
     if (!moved_only && !commit_monitors(want, FALSE)) return FALSE;
 
     for (it = outputs, i = 0; it; it = g_list_next(it), ++i) {
@@ -962,6 +973,7 @@ static void output_frame(struct wl_listener *l, void *data)
     /* while another console shows no commit works, and clients told to go on
        would draw as fast as they can: lw_outputs_back() goes on */
     if (!so || o->asleep || lw_session_away() || lw_sizing_holds()) return;
+    lw_welcome_frame();
     lw_effects_before(so);
     wlr_scene_output_commit(so, NULL);
     lw_effects_after(so);
@@ -1168,6 +1180,7 @@ static void output_free(WlrOutput *o)
     wl_list_remove(&o->frame.link);
     wl_list_remove(&o->request_state.link);
     wl_list_remove(&o->destroy.link);
+    lw_welcome_forget(o->output);
     outputs = g_list_remove(outputs, o);
     g_free(o);
 }

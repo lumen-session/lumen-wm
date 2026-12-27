@@ -205,6 +205,25 @@ gboolean lw_layers_outputs_changed(void)
     return arrange_all();
 }
 
+gboolean lw_layers_wallpapers(void)
+{
+    struct wlr_output_layout_output *lo;
+    GList *it;
+
+    wl_list_for_each(lo, &lw_layout->outputs, link) {
+        for (it = layers; it; it = g_list_next(it)) {
+            const struct wlr_layer_surface_v1 *w =
+                ((WlrLayerSurface*)it->data)->wlr;
+
+            if (w->output == lo->output && w->surface->mapped &&
+                w->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)
+                break;
+        }
+        if (!it) return FALSE;
+    }
+    return TRUE;
+}
+
 /*! Launchers and notifications, but not bars nor backgrounds. */
 static gboolean passes(const struct wlr_layer_surface_v1 *w)
 {
@@ -254,6 +273,8 @@ static void layer_map(struct wl_listener *l, void *data)
 
     arrange();
     if (passes(w)) lw_fade_in(ls->scene->tree, ls, NULL);
+    if (w->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)
+        lw_welcome_wallpaper();
     /* launchers and lock screens */
     if (w->current.keyboard_interactive ==
         ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE &&

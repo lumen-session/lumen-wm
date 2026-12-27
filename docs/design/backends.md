@@ -105,6 +105,12 @@ Rules:
   for the times with ext-idle-notify, and turns the monitors off with wlr-output-power-management; lumen-power has a
   program for that, lumen-idle, and swayidle works too. Everything the input devices say counts, also on the locked
   screen. A window with an idle inhibitor holds it back while some of it can be seen.
+- **From the login screen** (Wayland only): `LUMEN_LOGIN_PICTURE` is the login screen's picture, a PNG, or several with
+  colons between them, of which each monitor gets the one whose shape is the most like its own. The monitors come on
+  with it, in the mode they are remembered in, and it fades away once all have a wallpaper (a layer-shell background),
+  or after four seconds (`backend-wlr-welcome.c`). It is over all but the screen lock and takes no input. Set it where
+  the session starts; what Lumen starts doesn't see it. The display manager handing over the screen may still blank it
+  for a moment before that.
 - **Monitors that sleep** (`backend-wlr-outputs.c`) keep their place in the layout, and the windows theirs. Any input
   turns all of them on, without the client that turned them off, and so does coming back from another console; a
   client can turn on one. Nothing else does. Monitors plugged or unplugged meanwhile are looked at after that, as some seem unplugged while they are
