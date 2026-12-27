@@ -112,5 +112,8 @@ printf '#!/bin/sh\n[ "${1:-}" = --pictures ] && echo DP-1=/p.png\n' >"$WORK/bin/
 LUMEN_LOCKER=$WORK/bin/locker timeout 20 "$PREFIX/bin/lumen-login" sh -c \
     'echo "$LUMEN_BACKEND $LUMEN_START_LOCKED $LUMEN_LOGIN_PICTURE $1"' x y >"$WORK/out"
 [ "$(cat "$WORK/out")" = "wayland $WORK/bin/locker DP-1=/p.png y" ]; ok $? "a session starts locked, with its picture"
+printf '#!/bin/sh\necho "through $LUMEN_START_LOCKED $1"\n' >"$WORK/bin/xsession"; chmod 755 "$WORK/bin/xsession"
+LUMEN_LOCKER=$WORK/bin/locker LUMEN_XSESSION=$WORK/bin/xsession timeout 20 "$PREFIX/bin/lumen-login" /session >"$WORK/out"
+[ "$(cat "$WORK/out")" = "through $WORK/bin/locker /session" ]; ok $? "through Xsession, where there is one"
 echo "1..$n"
 exit $bad

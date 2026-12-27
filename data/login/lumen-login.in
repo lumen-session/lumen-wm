@@ -15,4 +15,8 @@ export LUMEN_BACKEND=wayland LUMEN_START_LOCKED="$LOCKER"
 # the screen lock's own pictures, so that nothing changes as it comes
 LUMEN_LOGIN_PICTURE=$("$LOCKER" --pictures) || LUMEN_LOGIN_PICTURE=
 export LUMEN_LOGIN_PICTURE
+
+# as Debian's display managers do: the SSH agent, Flatpak's programs...
+X=${LUMEN_XSESSION:-/etc/X11/Xsession}
+[ $# = 1 ] && [ -x "$X" ] && set -- "$X" "$@"
 exec "$@"
