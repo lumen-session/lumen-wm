@@ -1169,6 +1169,8 @@ static void parse_shelf_weather(xmlNodePtr node)
 /* what lumen-claude-usage keeps */
 #define SHELF_USAGE \
     "cat \"${XDG_STATE_HOME:-$HOME/.local/state}/lumen/claude-usage\""
+/* makes it Claude Code's status line, for a user who has none */
+#define SHELF_USAGE_SETUP "lumen-claude-usage --setup"
 
 static void parse_shelf_usage(xmlNodePtr node)
 {
@@ -1185,6 +1187,8 @@ static void parse_shelf_usage(xmlNodePtr node)
     if (!u->command || !*u->command) {
         g_free(u->command);
         u->command = g_strdup(SHELF_USAGE);
+        /* without the program in PATH there is nothing to set up */
+        g_spawn_command_line_async(SHELF_USAGE_SETUP, NULL);
     }
     u->interval = 10;
     if ((n = obt_xml_find_node(node, "interval")))

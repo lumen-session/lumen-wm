@@ -195,12 +195,11 @@ only one run of each is in flight at a time.
 ### Usage island
 
 `<usage><enabled>yes</enabled></usage>` adds an island with a ring for each limit of the Claude plan (5 hours and 7
-days), which closes as it is used, and the time until it starts again. The numbers are Claude Code's own: make
-`lumen-claude-usage` its status line, in `~/.claude/settings.json`, with the file the island reads:
-
-```json
-"statusLine": { "type": "command", "command": "lumen-claude-usage /home/USER/.local/state/lumen/claude-usage" }
-```
+days), which closes as it is used, and the time until it starts again. The numbers are Claude Code's own, told by
+`lumen-claude-usage` as its status line. With the island on, the shelf runs `lumen-claude-usage --setup` when it reads
+its configuration, so each user's Claude Code is connected without doing anything: only if they have it
+(`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and have no status line of their own, and nothing else in its `settings.json`
+changes. A `claude` run as root inside a user's desktop is root's, not the user's.
 
 They only change while Claude Code runs (their card says how old they are), and are there with a Pro, Max or Ultra plan. A
 `<command>` of your own, run every `<interval>` seconds (10), replaces the file: it prints when it was told, in seconds
