@@ -136,6 +136,9 @@ Rules:
   manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
   dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`). The
   log of the Lumen before is `openbox.log.old`.
+- **A busy graphics card**: NVIDIA's driver waits for it in a loop that takes most of a processor core. Lumen starts its
+  renderer with `__GL_YIELD=USLEEP`, so it sleeps instead, and takes the variable back before it starts any program. A
+  `__GL_YIELD` set outside stays as it is, for Lumen and for what it starts.
 - **The keyboard layout** is the X server's on X11. On Wayland it comes from the `XKB_DEFAULT_*` environment
   variables or, without `XKB_DEFAULT_LAYOUT`, from `/etc/default/keyboard`.
 - **User services** (portals and what else D-Bus or systemd start) are told `WAYLAND_DISPLAY` by

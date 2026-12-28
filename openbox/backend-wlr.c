@@ -293,6 +293,21 @@ static gchar *pid_file(const gchar *socket)
 
 static void lw_shutdown(void);
 
+/*! NVIDIA's driver waits for a busy graphics card in a loop that takes most of
+  a processor core; told so, it sleeps instead. It reads this once, as the
+  renderer starts, and it is taken back so that no program started from here
+  inherits it. One that was set outside stays as it is. */
+static struct wlr_renderer *create_renderer(struct wlr_backend *b)
+{
+    const gboolean ours = g_getenv("__GL_YIELD") == NULL;
+    struct wlr_renderer *r;
+
+    if (ours) g_setenv("__GL_YIELD", "USLEEP", TRUE);
+    r = wlr_renderer_autocreate(b);
+    if (ours) g_unsetenv("__GL_YIELD");
+    return r;
+}
+
 static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
                             const ObBackendEvents *events)
 {
@@ -313,7 +328,7 @@ static gboolean lw_startup(const gchar *display, ObStartupFlags flags,
         g_message("wlroots could not open a backend");
         return FALSE;
     }
-    renderer = wlr_renderer_autocreate(backend);
+    renderer = create_renderer(backend);
     if (!renderer) {
         g_message("wlroots could not create a renderer");
         return FALSE;
