@@ -265,8 +265,8 @@
   <!--
   <kitty><enabled>yes</enabled></kitty>
   -->
-  <!-- how much of the Claude plan is used, once lumen-claude-usage is Claude
-       Code's status line (see doc/shelf.md) -->
+  <!-- how much of the Claude plan is used, told by Claude Code through
+       lumen-claude-usage, which the island sets up itself (see doc/shelf.md) -->
   <!--
   <usage><enabled>yes</enabled></usage>
   -->

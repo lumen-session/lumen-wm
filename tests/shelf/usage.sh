@@ -47,12 +47,19 @@ shot() { import -window root "$WORK/$1.png"; [ -n "${SHOT:-}" ] && mkdir -p "$SH
 colour() { convert "$WORK/$1.png" -fill black -fuzz 12% +opaque "$2" -fill white -opaque "$2" -format '%[fx:int(mean*w*h+.5)]' info:; }
 differ() { compare -metric AE -fuzz 4% "$WORK/$1.png" "$WORK/$2.png" null: 2>&1 | awk '{print int($1)}'; }
 
+# a lumen-claude-usage of the test's own, which only notes how it was run
+mkdir "$WORK/bin"
+printf '#!/bin/sh\necho "$*" >>"%s/setup"\n' "$WORK" >"$WORK/bin/lumen-claude-usage"
+chmod +x "$WORK/bin/lumen-claude-usage"
+export PATH=$WORK/bin:$PATH
+
 Xvfb "$DISPLAY" -screen 0 1000x200x24 -nolisten tcp >/dev/null 2>&1 &
 sleep 1
 "$LUMEN" --sm-disable --config-file "$WORK/rc.xml" >/dev/null 2>&1 &
 sleep 3
 GREEN='#00ff00' ORANGE='rgb(245,148,41)' RED='rgb(237,69,69)'
 shot none
+grep -qx -- --setup "$WORK/setup" 2>/dev/null; ok $? "the island being on sets Claude Code up"
 say 0 20 9000 40 200000; shot some
 [ "$(differ none some)" -gt 1000 ]; ok $? "the island comes with the first numbers"
 a=$(colour some "$GREEN")
