@@ -26,6 +26,12 @@ window translucent lets those effects be seen on every ordinary window.
 2. Rejected: only picom.conf rules; the file would be rewritten on every change
    of theme or opacity.
 
+## Found while planning
+- On Wayland no picom runs: Lumen draws the glass behind marked windows itself,
+  and no picom.conf rule is involved there.
+- Native Wayland windows cannot ask for an opacity of their own.
+- Settings and themes live in other repositories of lumen-session.
+
 ## Left to the builder
 Names of the themerc key and the mark, colours of the theme, how Settings edits
 picom.conf.
