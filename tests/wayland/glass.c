@@ -2,13 +2,14 @@
 
    A glass theme's window stays see-through: after it draws again, in its
    subsurfaces and its title bar, after fullscreen and a new theme; its popups
-   stay opaque. Its decoration is one translucent layer, and what it covers is
+   stay opaque. Its decoration, and a dialog of Lumen's, is one translucent layer, and what it covers is
    not told it left the screen as it draws. With the theme and the picom.conf that run.sh writes: an
    opaque red window, the whole screen, and blue ones over it. "glass idle LOG"
    is for an opaque theme with round corners: a window nobody draws has to
    leave the opacities alone, which LOG says (opacities.c). Prints TAP. */
 
 #define _GNU_SOURCE
+#include <linux/input-event-codes.h>
 #include <signal.h>
 #include "client.h"
 
@@ -158,6 +159,28 @@ static bool one_layer(void)
     return one > 1000 && !two;
 }
 
+/*! Whether a dialog of Lumen's, the only thing over the red, is one
+  translucent layer: nothing is filled in under what it shows. At 70%, its
+  blue lets a red of 76 through; over the white that fills in for a client,
+  that white shows in it too. */
+static bool dialog_one_layer(void)
+{
+    int x, y, under = 0, one = 0;
+
+    run_for(600);
+    look();
+    for (y = 0; y < (int)shot.h; ++y)
+        for (x = 0; x < (int)shot.w; ++x) {
+            const uint32_t c = at(x, y);
+
+            if (R(c) <= 60 || R(c) >= 100) continue;
+            if (G(c) < 10 && B(c) > 100) ++one;
+            else if (G(c) > 30 && B(c) > 200) ++under;
+        }
+    printf("# %d pixels of one layer, %d over a fill\n", one, under);
+    return one > 1000 && !under;
+}
+
 /* how often a surface was told that it left the screen, or came back */
 static int left, entered;
 static void s_enter(void *d, struct wl_surface *s, struct wl_output *o)
@@ -260,6 +283,7 @@ int main(int argc, char **argv)
     struct xdg_surface *px;
     struct xdg_popup *popup;
     struct wl_buffer *sb;
+    struct zwp_virtual_keyboard_v1 *k;
     uint32_t *p, c;
     FILE *f;
     int i, x, y, before;
@@ -277,6 +301,18 @@ int main(int argc, char **argv)
     win_open(&red, "red", RED);
     xdg_toplevel_set_fullscreen(red.top, NULL);
     run_for(600);
+
+    /* run.sh has W-F12 show a menu there is none of: Lumen says so */
+    k = keyboard_new();
+    mods(k, 1 << 6);
+    key(k, KEY_F12, true);
+    key(k, KEY_F12, false);
+    mods(k, 0);
+    ok(dialog_one_layer(), "a dialog of Lumen's is one translucent layer");
+    key(k, KEY_ESC, true);
+    key(k, KEY_ESC, false);
+    run_for(600);
+
     blue_open(&a, 100, 100);
 
     /* right of the middle, clear of what is added below */

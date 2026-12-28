@@ -164,8 +164,9 @@ ObCanvasId lw_canvas_new(ObCanvasLayer layer, ObSurfaceId owner,
     if (layer == OB_CANVAS_DECOR) flags |= OB_CANVAS_INPUT_CROSSING;
     c = canvas_make(lw_layers[lw_canvas_layer(layer)], layer, flags);
 
+    /* a dialog's id is its canvas, not its surface */
     if (owner)
-        c->owner = (WlrSurface*)owner;
+        c->owner = lw_surface_lookup(owner);
     if (layer == OB_CANVAS_DIALOG)
         c->dialog = lw_surface_new_dialog(c);
     /* what it is behind of may be there already */
@@ -619,6 +620,10 @@ static void place_beside(WlrCanvas *c)
             /* it is told its size at once, and nobody says when it drew */
             client.width = s->width;
             client.height = s->height;
+        } else if (s->dialog) {
+            /* Lumen draws it itself, all of it */
+            client.width = s->dialog->width;
+            client.height = s->dialog->height;
         } else if (!lw_surface_visible_box(s, &client))
             client.width = client.height = 0;
     }

@@ -274,14 +274,16 @@ CONFIG=$ROOT/data/rc.xml
 rm -r "$WORK/home/.config/picom/picom.conf" "$WORK/home/.themes"
 
 # a glass theme's windows stay see-through, whatever draws them again; its
-# title bar is blue, to tell that the red behind shows through it
+# title bar and dialogs are blue, to tell that the red behind shows through them
 cp -R "$ROOT/tests/contract/themes" "$WORK/home/.themes"
-printf 'window.*.title.bg: flat solid\nwindow.*.title.bg.color: #0000ff\nwindow.*.label.bg: parentrelative\nwindow.handle.width: 6\nwindow.*.handle.bg: flat solid\nwindow.*.handle.bg.color: #0000ff\nwindow.*.grip.bg: flat solid\nwindow.*.grip.bg.color: #0000ff\n' \
+printf 'window.*.title.bg: flat solid\nwindow.*.title.bg.color: #0000ff\nwindow.*.label.bg: parentrelative\nwindow.handle.width: 6\nwindow.*.handle.bg: flat solid\nwindow.*.handle.bg.color: #0000ff\nwindow.*.grip.bg: flat solid\nwindow.*.grip.bg.color: #0000ff\nosd.bg: flat solid\nosd.bg.color: #0000ff\n' \
     >>"$WORK/home/.themes/ContractGlass/openbox-3/themerc"
 mkdir -p "$WORK/home/.config/picom"
 printf 'blur-method = "none";\n' >"$WORK/home/.config/picom/picom.conf"
 CONFIG=$WORK/glass.xml
-sed -f "$ROOT/tests/contract/configs/glass.sed" "$ROOT/data/rc.xml" >"$CONFIG"
+sed -f "$ROOT/tests/contract/configs/glass.sed" "$ROOT/data/rc.xml" |
+    sed 's|^ *<keyboard>|&<keybind key="W-F12"><action name="ShowMenu">\
+        <menu>none-such</menu></action></keybind>|' >"$CONFIG"
 start_wm 1
 run_test glass "$WORK/home/.themes/ContractGlass/openbox-3/themerc"
 stop_wm
