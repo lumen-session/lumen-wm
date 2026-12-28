@@ -839,7 +839,11 @@ static void xw_request_activate(struct wl_listener *l, void *data)
 {
     WlrSurface *s = wl_container_of(l, s, request_activate);
 
-    if (!s->managed) return;
+    if (!s->managed) {
+        /* GTK asks as it maps the window, and may be heard first */
+        s->asked_activation = TRUE;
+        return;
+    }
     lw_begin(0);
     lw_events->request_activate(lw_surface_id(s),
                                 OB_REQUEST_FROM_APPLICATION, 0);

@@ -1023,6 +1023,20 @@ ObSurfaceKind lw_surface_kind(ObSurfaceId id, ObSurfaceId *icon)
     return OB_SURFACE_KIND_CLIENT;
 }
 
+/*! What a window asked for too early, now that the core is done taking it */
+static gboolean activate_adopted(gpointer id)
+{
+    WlrSurface *s = surface((ObSurfaceId)GPOINTER_TO_SIZE(id));
+
+    if (s && s->managed) {
+        lw_begin(0);
+        lw_events->request_activate(lw_surface_id(s),
+                                    OB_REQUEST_FROM_APPLICATION, 0);
+        lw_end();
+    }
+    return FALSE;
+}
+
 void lw_surface_adopt(ObSurfaceId id, gboolean internal)
 {
     WlrSurface *s = surface(id);
@@ -1030,6 +1044,10 @@ void lw_surface_adopt(ObSurfaceId id, gboolean internal)
     if (!s) return;
     s->managed = TRUE;
     s->internal = internal;
+    if (s->asked_activation) {
+        s->asked_activation = FALSE;
+        g_idle_add(activate_adopted, GSIZE_TO_POINTER((gsize)id));
+    }
     if (s->toplevel && wl_resource_get_version(s->toplevel->resource) >=
         XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION)
     {
