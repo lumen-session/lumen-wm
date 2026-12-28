@@ -183,6 +183,11 @@ void prompt_unref(ObPrompt *self)
     }
 }
 
+gboolean prompt_alive(const ObPrompt *self)
+{
+    return self && g_list_find(prompt_list, self);
+}
+
 static void prompt_layout(ObPrompt *self)
 {
     gint l, r, t, b;

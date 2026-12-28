@@ -900,7 +900,7 @@ void event_input(const ObInputEvent *e)
         {
             used = event_handle_user_input(client, e);
 
-            if (prompt && !used)
+            if (!used && prompt_alive(prompt))
                 used = event_handle_prompt(prompt, e);
 
             if (e->type == OB_INPUT_BUTTON_PRESS)
@@ -919,7 +919,7 @@ void event_input(const ObInputEvent *e)
 
         used = event_handle_user_input(client, e);
 
-        if (prompt && !used)
+        if (!used && prompt_alive(prompt))
             used = event_handle_prompt(prompt, e);
     }
 }

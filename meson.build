@@ -378,6 +378,7 @@ executable('lumen-wm',
   'openbox/dock.c',
   'openbox/shelf.c',
   'openbox/shelf_kitty.c',
+  'openbox/appstart.c',
   'openbox/volume-panel.c',
   'openbox/mpris.c',
   'openbox/weather-details.c',
@@ -588,6 +589,11 @@ test('network-panel', executable('network-panel',
   include_directories: include_directories('.', 'openbox'),
   dependencies: [glib]))
 
+test('appstart', executable('appstart',
+  'tests/shelf/appstart.c', 'openbox/appstart.c', 'openbox/appicon.c',
+  include_directories: include_directories('.', 'openbox'),
+  dependencies: [obrender, obt, gio]))
+
 contract_x11 = executable('contract-x11',
   'tests/contract/contract.c',
   'tests/contract/cases.c',
@@ -673,6 +679,11 @@ if use_wayland and wayland_client.found() and xkbcommon.found()
     contract_protocols,
     c_args: ['-std=gnu99'],
     dependencies: [wayland_client])
+  executable('starting',
+    'tests/wayland/starting.c',
+    contract_protocols,
+    c_args: ['-std=gnu99'],
+    dependencies: [wayland_client, gio])
   if use_xwayland
     executable('icons-x11',
       'tests/wayland/icons-x11.c',

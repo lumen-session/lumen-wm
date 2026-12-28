@@ -78,6 +78,13 @@ struct _ObClient;
   the last chance to see what it shows */
 void shelf_client_hiding(struct _ObClient *c);
 
+/*! There is another window, perhaps of an application that was starting */
+void shelf_client_shown(struct _ObClient *c);
+
+/*! The user ran a command, by a key or from a menu: when it is an application's
+  its tile hops until it has a window */
+void shelf_started(const gchar *command, GPid pid);
+
 /*! A child of the window manager ended, perhaps one the shelf started */
 void shelf_child_exited(GPid pid, gint status);
 

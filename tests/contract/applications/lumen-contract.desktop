@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Contract
+Exec=sleep 60 %U
+StartupWMClass=lumen-contract-app
