@@ -33,6 +33,7 @@ typedef struct {
     int w, h;                   /* as it was told, or else its own */
     bool activated, maximized;  /* the last configure said so */
     int configures;
+    bool mute;                  /* it answers no configure */
 } Win;
 
 static struct wl_display *dpy;
@@ -174,6 +175,7 @@ static void c_xdg_configure(void *d, struct xdg_surface *x, uint32_t s)
     Win *w = d;
 
     ++w->configures;
+    if (w->mute) return;
     xdg_surface_ack_configure(x, s);
     win_paint(w);
 }

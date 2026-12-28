@@ -9,7 +9,8 @@
    leave the opacities alone, which LOG says (opacities.c). "glass blur" is
    for the same theme with blur: one-pixel stripes behind are blurred by the
    glass of the windows over them, title bar and all, but not by the margins
-   of one that draws its own shadow, which run.sh leaves undecorated; the blur
+   of one that draws its own shadow, which run.sh leaves undecorated, not even
+   as it grows; the blur
    stays as one turns to dust. Prints
    TAP. */
 
@@ -341,6 +342,17 @@ static int blur(void)
        "one that draws its own shadow is glass too");
     ok(sharp(client.x + client.w + 5, y, 20) == 20,
        "but not the margin of its shadow");
+    /* made taller, and not drawn again yet */
+    own.mute = true;
+    n = own.configures;
+    lumen_state_v1_move_resize(state, own.surface, 450, 300, WIDE, HIGH + 60);
+    run_for(600);
+    look();
+    printf("# %d configures, %d sharp below it\n", own.configures - n,
+           sharp(x, client.y + HIGH + 10, 100));
+    ok(own.configures > n && !sharp(x, y, 100) &&
+       sharp(x, client.y + HIGH + 10, 100) == 100,
+       "nor below it as it grows, before it draws");
 
     /* it turns to dust from the left, so its right side is still whole */
     locate(&a);

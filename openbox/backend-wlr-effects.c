@@ -1569,15 +1569,12 @@ static gboolean draws_own(WlrSurface *s);
 /*! Whether the glass of a glass theme's window has to take its shape from what
   the client draws: it has no title bar, and draws a shadow or a body of its
   own inside of its surface. */
-static gboolean shapes_itself(const WlrCanvas *c, WlrSurface *s)
+static gboolean shapes_itself(WlrSurface *s)
 {
-    struct wlr_box b;
-
-    if (!s->tree || !lw_surface_visible_box(s, &b) ||
-        /* a title bar makes the frame taller by more than it is wider */
-        c->height + 2 * c->border_width - b.height >
-        c->width + 2 * c->border_width - b.width)
-        return FALSE;
+    /* a title bar puts the client further from the top of its frame than from
+       its left; what the client last drew does not say, as it lags behind a
+       frame that is being resized */
+    if (!s->tree || s->y > s->x) return FALSE;
 #ifdef USE_XWAYLAND
     if (s->xw &&
         (s->xw->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE))
@@ -1602,7 +1599,7 @@ static void glass_client(WlrSurface *s)
     if (has_glass() && !(s->states & OB_SURFACE_STATE_FULLSCREEN)) {
         if (s->frame && s->frame->glass_window)
             /* or else the frame has it, all of it */
-            on = shapes_itself(s->frame, s);
+            on = shapes_itself(s);
         else if (lw_surface_names(lw_surface_id(s), &title, &app) && app)
             for (i = 0; i < G_N_ELEMENTS(apps) && !on; ++i)
                 on = !g_ascii_strcasecmp(app, apps[i]);
@@ -2321,7 +2318,7 @@ void lw_dress(WlrCanvas *c)
         glass_put(c->tree, &c->glass,
                   c->glass_window &&
                   !(s->states & OB_SURFACE_STATE_FULLSCREEN) &&
-                  !shapes_itself(c, s) ? &all : NULL,
+                  !shapes_itself(s) ? &all : NULL,
                   c->corners ? c->corners->radius : 0);
         glass_client(s);
     } else {
