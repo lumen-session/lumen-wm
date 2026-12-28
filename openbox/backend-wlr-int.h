@@ -147,6 +147,8 @@ struct _WlrSurface {
     ObSurfaceStates states;
     /* states it asked for before it first showed */
     ObSurfaceStates initial_states;
+    /*! It asked for the focus before the core had taken it */
+    gboolean asked_activation;
     /* the size limits the core last heard of */
     gint min_width, min_height, max_width, max_height;
     /* how much of an X11 one, on its left, right, top and bottom, isn't its

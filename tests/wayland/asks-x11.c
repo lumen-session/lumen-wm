@@ -181,6 +181,38 @@ static void ask(Window w, long action, const char *state)
     usleep(300000);
 }
 
+/*! Asks to be activated right behind the XMapWindow, as GTK's present does:
+  a window left out of the taskbar gets the keyboard only if it is heard. */
+static bool focused_when_asking_as_it_shows(void)
+{
+    const Window w = window(0x00ff00, false);
+    const Atom type = XInternAtom(x, "_NET_WM_WINDOW_TYPE_UTILITY", False);
+    const Atom skip = XInternAtom(x, "_NET_WM_STATE_SKIP_TASKBAR", False);
+    XEvent e = { .xclient = {
+        .type = ClientMessage, .window = w, .format = 32,
+        .message_type = XInternAtom(x, "_NET_ACTIVE_WINDOW", False),
+        .data.l = { 1 }
+    } };
+    Window focus = None;
+    int revert;
+    bool got;
+
+    XChangeProperty(x, w, XInternAtom(x, "_NET_WM_WINDOW_TYPE", False),
+                    XA_ATOM, 32, PropModeReplace, (unsigned char*)&type, 1);
+    XChangeProperty(x, w, XInternAtom(x, "_NET_WM_STATE", False), XA_ATOM, 32,
+                    PropModeReplace, (unsigned char*)&skip, 1);
+    XMapWindow(x, w);
+    XSendEvent(x, DefaultRootWindow(x), False,
+               SubstructureRedirectMask | SubstructureNotifyMask, &e);
+    XSync(x, False);
+    usleep(600000);
+    XGetInputFocus(x, &focus, &revert);
+    got = focus == w;
+    XDestroyWindow(x, w);
+    XSync(x, False);
+    return got;
+}
+
 static bool made(const char *file)
 {
     int i;
@@ -269,6 +301,12 @@ int main(int argc, char **argv)
     b = window(0xff0000, false);
     show(b);
     ok(shows(200, 220) == 'g', "or right as it shows");
+    XDestroyWindow(x, a);
+    XDestroyWindow(x, b);
+    XSync(x, False);
+    usleep(300000);
+    ok(focused_when_asking_as_it_shows(),
+       "one that asks for the focus as it shows gets it");
 
     unlink(argv[1]);
     key(KEY_LEFTMETA, true);

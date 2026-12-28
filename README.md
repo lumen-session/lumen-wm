@@ -4,6 +4,12 @@ The window manager: a fork of Openbox for X11 and Wayland, with the shelf, snap 
 
 Part of [Lumen](https://github.com/lumen-session/lumen-session). Split out of `madkoding/lumen-wm`, with its history.
 
+## Translucent themes
+
+A theme with `window.opacity: 85` in its themerc (percent; Lumen-Glass) makes ordinary windows and dialogs
+translucent, content included, with the compositor's effects behind them. Fullscreen windows stay opaque, and a
+window that sets its own opacity keeps it. Settings has a slider for it.
+
 ## Build
 
 ```sh
