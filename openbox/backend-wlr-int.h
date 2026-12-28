@@ -88,6 +88,13 @@ struct _WlrCanvas {
        below it */
     struct wlr_scene_rect *beside[2];
     struct wlr_scene_buffer *picture;   /* canvas_present */
+    /* what was presented, whole, and what of it is cut out of the picture
+       while the frame is see-through, under what is drawn over it. drawn
+       counts, in the outermost canvas, what was drawn in it; cut_at is what
+       that was when it was cut */
+    struct wlr_buffer *image;
+    pixman_region32_t cut;
+    guint drawn, cut_at;
     struct wlr_scene_rect *border[4];   /* canvas_set_border */
     guint32 fill_argb;          /* of fill or beside, without the opacity */
     WlrGlass *glass;            /* blurs what is under it, or NULL */
@@ -123,6 +130,7 @@ struct _WlrCanvas {
 
 struct _WlrSurface {
     WlrNodeData node;
+    GSList *watches;            /* lw_commits_watch */
     /* one of these: an xdg toplevel, an X11 client through Xwayland, or a
        dialog of the core's own */
     struct wlr_xdg_toplevel *toplevel;
@@ -257,6 +265,11 @@ void lw_canvas_set_glass(ObCanvasId frame, gboolean glass);
   and to its decoration: wlroots takes it from a surface on every commit, and
   what is painted later starts opaque. */
 void lw_frame_apply_opacity(WlrCanvas *frame);
+/*! Keeps a client's surface, and its subsurfaces, from hiding what is under it
+  as they commit while the frame is see-through. To be called once the scene
+  tree that shows them is there, and undone when it goes. */
+void lw_commits_watch(WlrSurface *s, struct wlr_surface *surface);
+void lw_commits_unwatch(WlrSurface *s);
 void lw_dialog_set_title(ObCanvasId c, const gchar *title);
 void lw_dialog_set_size(ObCanvasId c, gint width, gint height,
                          gboolean managed);

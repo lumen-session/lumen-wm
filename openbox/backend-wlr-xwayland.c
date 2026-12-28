@@ -694,6 +694,7 @@ static void xw_tree_destroyed(struct wl_listener *l, void *data)
     WlrSurface *s = wl_container_of(l, s, tree_destroy);
 
     wl_list_remove(&s->tree_destroy.link);
+    lw_commits_unwatch(s);
     s->tree = NULL;
 }
 
@@ -702,8 +703,6 @@ static void xw_commit(struct wl_listener *l, void *data)
     WlrSurface *s = wl_container_of(l, s, commit);
 
     lw_dress_client(s);
-    /* the scene made it opaque again */
-    if (s->frame) lw_frame_apply_opacity(s->frame);
     lw_sizing_committed(s);
 }
 
@@ -715,6 +714,7 @@ static void xw_map(struct wl_listener *l, void *data)
     s->tree = wlr_scene_subsurface_tree_create(lw_layers[WLR_LAYER_WINDOWS],
                                                s->xw->surface);
     s->tree->node.data = s;
+    lw_commits_watch(s, s->xw->surface);
     s->commit.notify = xw_commit;
     wl_signal_add(&s->xw->surface->events.commit, &s->commit);
     wlr_scene_node_set_enabled(&s->tree->node, FALSE);

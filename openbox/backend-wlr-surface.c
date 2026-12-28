@@ -337,8 +337,6 @@ static void surface_commit(struct wl_listener *l, void *data)
     }
     if (!s->managed || !x->surface->mapped) return;
     lw_dress_client(s);
-    /* the scene made it opaque again */
-    if (s->frame) lw_frame_apply_opacity(s->frame);
     lw_sizing_committed(s);
     if (s->frame) lw_canvas_client_sized(s->frame);
 
@@ -638,6 +636,7 @@ static void tree_destroyed(struct wl_listener *l, void *data)
     WlrSurface *s = wl_container_of(l, s, tree_destroy);
 
     wl_list_remove(&s->tree_destroy.link);
+    lw_commits_unwatch(s);
     s->tree = NULL;
 }
 
@@ -657,6 +656,7 @@ static void new_toplevel(struct wlr_xdg_toplevel *t)
     s->tree_destroy.notify = tree_destroyed;
     wl_signal_add(&s->tree->node.events.destroy, &s->tree_destroy);
 
+    lw_commits_watch(s, ws);
     s->map.notify = surface_map;
     wl_signal_add(&ws->events.map, &s->map);
     s->unmap.notify = surface_unmap;

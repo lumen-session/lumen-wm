@@ -276,7 +276,7 @@ rm -r "$WORK/home/.config/picom/picom.conf" "$WORK/home/.themes"
 # a glass theme's windows stay see-through, whatever draws them again; its
 # title bar is blue, to tell that the red behind shows through it
 cp -R "$ROOT/tests/contract/themes" "$WORK/home/.themes"
-printf 'window.*.title.bg: flat solid\nwindow.*.title.bg.color: #0000ff\nwindow.*.label.bg: parentrelative\n' \
+printf 'window.*.title.bg: flat solid\nwindow.*.title.bg.color: #0000ff\nwindow.*.label.bg: parentrelative\nwindow.handle.width: 6\nwindow.*.handle.bg: flat solid\nwindow.*.handle.bg.color: #0000ff\nwindow.*.grip.bg: flat solid\nwindow.*.grip.bg.color: #0000ff\n' \
     >>"$WORK/home/.themes/ContractGlass/openbox-3/themerc"
 mkdir -p "$WORK/home/.config/picom"
 printf 'blur-method = "none";\n' >"$WORK/home/.config/picom/picom.conf"

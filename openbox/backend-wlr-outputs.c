@@ -977,7 +977,8 @@ static void update_later(void)
             wl_display_get_event_loop(lw_display), update_idle, NULL);
 }
 
-/*! Nobody says when a subsurface commits, which makes it opaque again. */
+/*! Parts of a decoration are shown, hidden and drawn without their frame
+  hearing of it. */
 static void keep_opacity(WlrCanvas *c)
 {
     if (c->opacity_set) lw_frame_apply_opacity(c);

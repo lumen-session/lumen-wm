@@ -2,7 +2,8 @@
 
    A glass theme's window stays see-through: after it draws again, in its
    subsurfaces and its title bar, after fullscreen and a new theme; its popups
-   stay opaque. With the theme and the picom.conf that run.sh writes: an
+   stay opaque. Its decoration is one translucent layer, and what it covers is
+   not told it left the screen as it draws. With the theme and the picom.conf that run.sh writes: an
    opaque red window, the whole screen, and blue ones over it. "glass idle LOG"
    is for an opaque theme with round corners: a window nobody draws has to
    leave the opacities alone, which LOG says (opacities.c). Prints TAP. */
@@ -134,6 +135,42 @@ static bool title_seen_through(void)
         }
     return false;
 }
+
+/*! Whether no part of the decoration has one translucent layer over another:
+  at 70%, the blue of one lets a red of 76 through, two of 23. */
+static bool one_layer(void)
+{
+    int x, y, two = 0, one = 0;
+
+    run_for(300);
+    look();
+    for (y = frame.y; y < frame.y + frame.h; ++y) {
+        if (y >= client.y && y < client.y + client.h) continue;
+        for (x = frame.x; x < frame.x + frame.w; ++x) {
+            const uint32_t c = at(x, y);
+
+            if (G(c) >= 40 || B(c) <= 100) continue;
+            if (R(c) > 10 && R(c) < 40) ++two;
+            else if (R(c) > 60) ++one;
+        }
+    }
+    printf("# %d pixels of one layer, %d of two\n", one, two);
+    return one > 1000 && !two;
+}
+
+/* how often a surface was told that it left the screen, or came back */
+static int left, entered;
+static void s_enter(void *d, struct wl_surface *s, struct wl_output *o)
+{
+    ++entered;
+}
+static void s_leave(void *d, struct wl_surface *s, struct wl_output *o)
+{
+    ++left;
+}
+static const struct wl_surface_listener watch = {
+    .enter = s_enter, .leave = s_leave
+};
 
 static void blue_open(Win *w, int x, int y)
 {
@@ -314,10 +351,68 @@ int main(int argc, char **argv)
     xdg_surface_destroy(px);
     wl_surface_destroy(popup_surface);
 
+    /* a window wholly under a see-through one is still on the screen, however
+       often that one, or a subsurface of it, draws */
+    {
+        Win under;
+        struct wl_surface *top;
+        struct wl_subsurface *s;
+        uint32_t *q;
+        struct wl_buffer *tb;
+
+        win_open(&under, "under", RED);
+        lumen_state_v1_move_resize(state, under.surface, 500, 400, 100, 80);
+        run_for(400);
+        wl_surface_add_listener(under.surface, &watch, NULL);
+        xdg_toplevel_set_maximized(a.top);
+        lumen_state_v1_activate(state, a.surface);
+        run_for(600);
+        left = entered = 0;
+        for (i = 0; i < 10; ++i) {
+            win_paint(&a);
+            run_for(50);
+        }
+        printf("# left %d, entered %d\n", left, entered);
+        ok(!left && !entered, "what a see-through window covers does not leave "
+           "the screen as it draws");
+
+        top = wl_compositor_create_surface(compositor);
+        s = wl_subcompositor_get_subsurface(subcompositor, top, a.surface);
+        wl_subsurface_set_position(s, 0, 0);
+        wl_subsurface_set_desync(s);
+        tb = shm_buffer(a.w, a.h, a.w * 4, WL_SHM_FORMAT_XRGB8888, &q);
+        for (i = 0; i < a.w * a.h; ++i) q[i] = BLUE;
+        wl_surface_attach(top, tb, 0, 0);
+        wl_surface_commit(top);
+        wl_surface_commit(a.surface);
+        run_for(400);
+        left = entered = 0;
+        for (i = 0; i < 10; ++i) {
+            wl_surface_attach(top, tb, 0, 0);
+            wl_surface_damage(top, 0, 0, a.w, a.h);
+            wl_surface_commit(top);
+            run_for(50);
+        }
+        printf("# left %d, entered %d\n", left, entered);
+        ok(!left && !entered, "nor as a subsurface of it draws");
+        wl_subsurface_destroy(s);
+        wl_surface_destroy(top);
+        wl_buffer_destroy(tb);
+        /* out of the way of what follows */
+        wl_surface_attach(under.surface, NULL, 0, 0);
+        wl_surface_commit(under.surface);
+        xdg_toplevel_unset_maximized(a.top);
+        run_for(600);
+        locate(&a);
+        x = client.x + client.w / 2;
+        y = client.y + client.h / 2;
+    }
+
     /* one that draws only as it shows */
     blue_open(&b, 450, 300);
     ok(title_seen_through(), "the title bar of one that never draws again is "
        "seen through");
+    ok(one_layer(), "its title bar and handle are one translucent layer");
 
     before = R(pixel(x, y));
     if (!(f = fopen(argv[1], "r+"))) return 2;

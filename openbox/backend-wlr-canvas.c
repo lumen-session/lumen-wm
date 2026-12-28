@@ -25,6 +25,7 @@
 #include <drm_fourcc.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #ifdef USE_XWAYLAND
 #include <wlr/xwayland.h>
@@ -140,6 +141,7 @@ static WlrCanvas *canvas_make(struct wlr_scene_tree *parent,
     c->content = wlr_scene_tree_create(c->tree);
     c->content->node.data = c;
     c->width = c->height = 1;
+    pixman_region32_init(&c->cut);
     c->cursor = OB_CURSOR_NONE;
     if (layer == OB_CANVAS_GRIP) {
         /* the scene finds what is under the pointer by what it shows */
@@ -220,6 +222,8 @@ void lw_canvas_free(ObCanvasId id)
     /* a client still inside a decoration being freed is moved out first by
        surface_unframe(); destroying the tree destroys what is left */
     wlr_scene_node_destroy(&c->tree->node);
+    if (c->image) wlr_buffer_drop(c->image);
+    pixman_region32_fini(&c->cut);
     if (c->input) g_array_free(c->input, TRUE);
     g_free(c->title);
     c->node.kind = 0;
@@ -278,6 +282,164 @@ static void rect_color(const WlrCanvas *c, struct wlr_scene_rect *r,
     wlr_scene_rect_set_color(r, color);
 }
 
+/*! Clears, in a picture, a box of it. */
+static void cut_box(ImageBuffer *ib, gint x, gint y, gint w, gint h)
+{
+    const gint right = MIN(x + w, ib->base.width);
+    const gint bottom = MIN(y + h, ib->base.height);
+
+    x = MAX(x, 0);
+    if (x >= right) return;
+    for (y = MAX(y, 0); y < bottom; ++y)
+        memset(ib->data + y * ib->stride + x * 4, 0, (right - x) * 4);
+}
+
+/* a canvas drawn over another, and where its outside corner is in what that
+   one shows */
+typedef struct {
+    const WlrCanvas *k;
+    gint x, y;
+} Cover;
+
+static void cover_add(GArray *covers, const WlrCanvas *k, gint dx, gint dy)
+{
+    const Cover v = { k, k->x - dx, k->y - dy };
+
+    if (k->shown && ((k->picture && k->picture->node.enabled) ||
+                     (k->fill && k->fill->node.enabled)))
+        g_array_append_val(covers, v);
+}
+
+/*! What is drawn over a canvas's picture: its children, and what is stacked
+  above it, or above a canvas it is in. */
+static GArray *covers_of(const WlrCanvas *c)
+{
+    GArray *covers = g_array_new(FALSE, FALSE, sizeof(Cover));
+    const WlrCanvas *a;
+    GSList *it;
+    /* where what it shows begins, in the parent reached */
+    gint dx = 0, dy = 0;
+
+    for (it = c->children; it; it = g_slist_next(it))
+        cover_add(covers, it->data, 0, 0);
+    for (a = c; a->parent; a = a->parent) {
+        const struct wl_list *end = &a->tree->node.parent->children;
+        struct wl_list *l;
+
+        dx += a->x + a->border_width;
+        dy += a->y + a->border_width;
+        for (l = a->tree->node.link.next; l != end; l = l->next) {
+            struct wlr_scene_node *n = wl_container_of(l, n, link);
+            const WlrCanvas *k = n->data;
+
+            /* not a client, nor what a canvas is made of */
+            if (k && k->node.kind == WLR_NODE_CANVAS && &k->tree->node == n)
+                cover_add(covers, k, dx, dy);
+        }
+    }
+    return covers;
+}
+
+/*! Clears, in a picture, what a canvas over it covers with what is opaque. */
+static void cut_cover(ImageBuffer *ib, const Cover *v)
+{
+    const WlrCanvas *k = v->k;
+    const gint b = k->border_width;
+    const gint w = k->width + 2 * b, h = k->height + 2 * b;
+    const gint left = v->x + b, top = v->y + b;
+
+    if (b && k->border_argb >> 24 == 0xff) {
+        cut_box(ib, v->x, v->y, w, b);
+        cut_box(ib, v->x, v->y + h - b, w, b);
+        cut_box(ib, v->x, top, b, k->height);
+        cut_box(ib, v->x + w - b, top, b, k->height);
+    }
+    if (k->fill && k->fill->node.enabled && k->fill_argb >> 24 == 0xff)
+        cut_box(ib, left, top, k->width, k->height);
+    if (k->picture && k->picture->node.enabled && k->image) {
+        const ImageBuffer *over = wl_container_of(k->image, over, base);
+        gint x, y;
+
+        for (y = MAX(-top, 0);
+             y < MIN(over->base.height, ib->base.height - top); ++y)
+            for (x = MAX(-left, 0);
+                 x < MIN(over->base.width, ib->base.width - left); ++x)
+                if (((const guint32*)(over->data + y * over->stride))[x] >> 24
+                    == 0xff)
+                    memset(ib->data + (top + y) * ib->stride + (left + x) * 4,
+                           0, 4);
+    }
+}
+
+static WlrCanvas *outermost(WlrCanvas *c)
+{
+    while (c->parent) c = c->parent;
+    return c;
+}
+
+/*! A see-through frame's decoration is one translucent layer: its parts are
+  drawn over one another, so each picture is cut out under those above it. */
+static void canvas_cut(WlrCanvas *c, gboolean through)
+{
+    const guint drawn = outermost(c)->drawn;
+    const ImageBuffer *whole;
+    ImageBuffer *ib;
+    pixman_region32_t cut;
+    GArray *covers;
+    guint i;
+
+    if (!c->picture || !c->image) return;
+    covers = through ? covers_of(c) : NULL;
+    pixman_region32_init(&cut);
+    for (i = 0; covers && i < covers->len; ++i) {
+        const Cover *v = &g_array_index(covers, Cover, i);
+        const gint b = v->k->border_width;
+
+        pixman_region32_union_rect(&cut, &cut, v->x, v->y,
+                                   v->k->width + 2 * b,
+                                   v->k->height + 2 * b);
+    }
+    pixman_region32_intersect_rect(&cut, &cut, 0, 0, c->image->width,
+                                   c->image->height);
+    if (pixman_region32_equal(&cut, &c->cut) &&
+        (c->cut_at == drawn || !pixman_region32_not_empty(&cut)))
+        goto out;
+    pixman_region32_copy(&c->cut, &cut);
+    c->cut_at = drawn;
+    if (!pixman_region32_not_empty(&cut)) {
+        wlr_scene_buffer_set_buffer(c->picture, c->image);
+        goto out;
+    }
+
+    whole = wl_container_of(c->image, whole, base);
+    ib = g_new0(ImageBuffer, 1);
+    wlr_buffer_init(&ib->base, &image_impl, c->image->width,
+                    c->image->height);
+    ib->stride = whole->stride;
+    ib->data = g_malloc(ib->stride * ib->base.height);
+    memcpy(ib->data, whole->data, ib->stride * ib->base.height);
+    for (i = 0; i < covers->len; ++i)
+        cut_cover(ib, &g_array_index(covers, Cover, i));
+    wlr_scene_buffer_set_buffer(c->picture, &ib->base);
+    wlr_buffer_drop(&ib->base);
+out:
+    pixman_region32_fini(&cut);
+    if (covers) g_array_free(covers, TRUE);
+}
+
+/*! Whether what a canvas fills in for a client, a child of it does too. */
+static gboolean filled_over(const WlrCanvas *c)
+{
+    GSList *it;
+
+    for (it = c->children; it; it = g_slist_next(it)) {
+        const WlrCanvas *k = it->data;
+
+        if (k->shown && k->beside[0]) return TRUE;
+    }
+    return FALSE;
+}
+
 /*! The pictures and fills of a canvas and of those in it. */
 static void canvas_opacity(WlrCanvas *c)
 {
@@ -286,10 +448,14 @@ static void canvas_opacity(WlrCanvas *c)
 
     if (c->picture) buffer_opacity(c->picture, opacity_of(c));
     rect_color(c, c->fill, c->fill_argb);
-    for (i = 0; i < 2; ++i) rect_color(c, c->beside[i], c->fill_argb);
+    /* one layer of these too */
+    for (i = 0; i < 2; ++i)
+        rect_color(c, c->beside[i], opacity_of(c) < 1 && filled_over(c) ?
+                   0 : c->fill_argb);
     for (i = 0; i < 4; ++i) rect_color(c, c->border[i], c->border_argb);
     for (it = c->children; it; it = g_slist_next(it))
         canvas_opacity(it->data);
+    canvas_cut(c, opacity_of(c) < 1);
 }
 
 /*! The buffers of a client's surface and of its subsurfaces; a popup, and
@@ -309,6 +475,112 @@ static void surface_opacity(struct wlr_scene_node *n,
         if (s && wlr_surface_get_root_surface(s->surface) == main)
             buffer_opacity(b, opacity);
     }
+}
+
+/* Each commit, wlroots' scene makes a surface's buffer opaque again, and
+   hides what is under it before anything of ours can say otherwise: those
+   clients would be told they left the screen, and then that they are back. */
+
+typedef struct {
+    WlrSurface *s;
+    struct wlr_surface *surface;
+    struct wl_listener before, after, sub, destroy;
+} Watch;
+
+static struct wlr_scene_buffer *buffer_of(struct wlr_scene_node *n,
+                                          const struct wlr_surface *surface)
+{
+    if (n->type == WLR_SCENE_NODE_TREE) {
+        struct wlr_scene_node *child;
+
+        wl_list_for_each(child, &wlr_scene_tree_from_node(n)->children, link) {
+            struct wlr_scene_buffer *b = buffer_of(child, surface);
+
+            if (b) return b;
+        }
+    } else if (n->type == WLR_SCENE_NODE_BUFFER) {
+        struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(n);
+        struct wlr_scene_surface *s = wlr_scene_surface_try_from_buffer(b);
+
+        if (s && s->surface == surface) return b;
+    }
+    return NULL;
+}
+
+/*! Before the scene hears of a commit: as far as it can tell, nothing of a
+  see-through surface is opaque. It finds out again what the new buffer is. */
+static void watch_before(struct wl_listener *l, void *data)
+{
+    Watch *w = wl_container_of(l, w, before);
+    struct wlr_scene_buffer *b;
+
+    if (!w->s->tree || !w->s->frame || opacity_of(w->s->frame) >= 1) return;
+    pixman_region32_clear(&w->surface->opaque_region);
+    if ((b = buffer_of(&w->s->tree->node, w->surface)))
+        b->buffer_is_opaque = false;
+}
+
+/*! After it has: see-through again, at once. */
+static void watch_after(struct wl_listener *l, void *data)
+{
+    Watch *w = wl_container_of(l, w, after);
+
+    if (w->s->frame) lw_frame_apply_opacity(w->s->frame);
+}
+
+static void watch_free(Watch *w)
+{
+    wl_list_remove(&w->before.link);
+    wl_list_remove(&w->after.link);
+    wl_list_remove(&w->sub.link);
+    wl_list_remove(&w->destroy.link);
+    w->s->watches = g_slist_remove(w->s->watches, w);
+    g_free(w);
+}
+
+static void watch_destroyed(struct wl_listener *l, void *data)
+{
+    Watch *w = wl_container_of(l, w, destroy);
+
+    watch_free(w);
+}
+
+static void watch_sub(struct wl_listener *l, void *data)
+{
+    Watch *w = wl_container_of(l, w, sub);
+    struct wlr_subsurface *sub = data;
+
+    lw_commits_watch(w->s, sub->surface);
+}
+
+void lw_commits_watch(WlrSurface *s, struct wlr_surface *surface)
+{
+    Watch *w = g_new0(Watch, 1);
+    struct wlr_subsurface *sub;
+
+    w->s = s;
+    w->surface = surface;
+    s->watches = g_slist_prepend(s->watches, w);
+    /* first of all, so before the scene's */
+    w->before.notify = watch_before;
+    wl_list_insert(&surface->events.commit.listener_list, &w->before.link);
+    /* last, so after it */
+    w->after.notify = watch_after;
+    wl_signal_add(&surface->events.commit, &w->after);
+    w->sub.notify = watch_sub;
+    wl_signal_add(&surface->events.new_subsurface, &w->sub);
+    w->destroy.notify = watch_destroyed;
+    wl_signal_add(&surface->events.destroy, &w->destroy);
+
+    wl_list_for_each(sub, &surface->current.subsurfaces_below, current.link)
+        lw_commits_watch(s, sub->surface);
+    wl_list_for_each(sub, &surface->current.subsurfaces_above, current.link)
+        lw_commits_watch(s, sub->surface);
+}
+
+void lw_commits_unwatch(WlrSurface *s)
+{
+    while (s->watches) watch_free(s->watches->data);
 }
 
 void lw_frame_apply_opacity(WlrCanvas *frame)
@@ -509,7 +781,11 @@ void lw_canvas_present(ObCanvasId id, const ObImage *img, const Rect *damage)
     } else
         wlr_scene_buffer_set_buffer(c->picture, b);
     wlr_scene_node_set_enabled(&c->picture->node, TRUE);
-    wlr_buffer_drop(b);
+    /* kept, to be cut */
+    if (c->image) wlr_buffer_drop(c->image);
+    c->image = b;
+    pixman_region32_clear(&c->cut);
+    ++outermost(c)->drawn;
 }
 
 void lw_canvas_fill(ObCanvasId id, guint32 argb)
@@ -522,6 +798,7 @@ void lw_canvas_fill(ObCanvasId id, guint32 argb)
         wlr_scene_node_set_enabled(&c->picture->node, FALSE);
     color_of(argb, color);
     c->fill_argb = argb;
+    ++outermost(c)->drawn;
     if (c->flags & OB_CANVAS_UNDER_CLIENT) {
         gint i;
 
