@@ -85,4 +85,9 @@ void shelf_child_exited(GPid pid, gint status);
   outline that the configuration gives the shelf's texts */
 void shelf_show_text(cairo_t *cr, PangoLayout *l);
 
+/*! The same around a picture given alone on clear; an RrAppearance's behind */
+struct _RrColor;
+void shelf_show_picture(cairo_t *cr, cairo_surface_t *alone,
+                        const struct _RrColor *ink);
+
 #endif

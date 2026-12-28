@@ -19,6 +19,7 @@
 
 #include "debug.h"
 #include "openbox.h"
+#include "gtkstyle.h"
 #include "backend.h"
 #include "session.h"
 #include "dock.h"
@@ -268,6 +269,7 @@ gint main(gint argc, gchar **argv)
                     ob_exit_with_error(_("Unable to load a theme."));
 
                 ob_backend->publish_theme(ob_rr_theme->name);
+                gtkstyle_apply(ob_rr_theme->window_opacity < 100);
             }
 
             if (reconfigure) {
@@ -397,6 +399,8 @@ gint main(gint argc, gchar **argv)
 
     ob_backend->flush(TRUE);
 
+    /* a session without Lumen must not keep what was for its glass */
+    gtkstyle_apply(FALSE);
     RrThemeFree(ob_rr_theme);
     RrImageCacheUnref(ob_rr_icons);
     RrInstanceFree(ob_rr_inst);

@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -839,6 +840,38 @@ static void glass_theme_reload(void)
     ct_window_destroy(w);
 }
 
+/* What a glass theme writes for GTK programs, imported by the user's gtk.css. */
+static void glass_gtk_style(void)
+{
+    const char *themes = getenv("CT_THEMES");
+    const char *const gtk[] = { "gtk-3.0", "gtk-4.0" };
+    int i;
+
+    if (!themes) return;
+    for (i = 0; i < 2; ++i) {
+        char path[1024], text[8192] = "";
+        FILE *f;
+
+        snprintf(path, sizeof(path), "%s/../.config/%s/lumen-glass.css",
+                 themes, gtk[i]);
+        if ((f = fopen(path, "r"))) {
+            text[fread(text, 1, sizeof(text) - 1, f)] = '\0';
+            fclose(f);
+        }
+        CT_CHECK(strstr(text, "text-shadow: -1px -1px 0px") != NULL);
+        CT_CHECK(strstr(text, "-gtk-icon-shadow:") != NULL);
+
+        snprintf(path, sizeof(path), "%s/../.config/%s/gtk.css",
+                 themes, gtk[i]);
+        text[0] = '\0';
+        if ((f = fopen(path, "r"))) {
+            text[fread(text, 1, sizeof(text) - 1, f)] = '\0';
+            fclose(f);
+        }
+        CT_CHECK(strstr(text, "@import url(\"lumen-glass.css\");") == text);
+    }
+}
+
 /* A keyboard move goes a step for each arrow key, and Return ends it. */
 static void keyboard_move_steps(void)
 {
@@ -1236,6 +1269,7 @@ const ct_case ct_cases[] = {
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
     { "glass_theme_windows", glass_theme_windows, "glass" },
+    { "glass_gtk_style", glass_gtk_style, "glass" },
     { "glass_theme_reload", glass_theme_reload, "glass" },
     { NULL, NULL }
 };

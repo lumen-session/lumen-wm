@@ -294,6 +294,18 @@ void framerender_frame(ObFrame *self)
         c->surface.parentx = self->close_x;
         c->surface.parenty = ob_rr_theme->paddingy + 1;
 
+        /* and so do the icon and the buttons */
+        {
+            RrAppearance *const pictures[] = { m, n, i, d, s, c };
+            guint k;
+
+            for (k = 0; k < G_N_ELEMENTS(pictures); ++k) {
+                pictures[k]->behind = ob_rr_theme->window_opacity < 100 ?
+                    shelf_show_picture : NULL;
+                pictures[k]->ink = l->texture[0].data.text.color;
+            }
+        }
+
         framerender_label(self, l);
         framerender_max(self, m);
         framerender_icon(self, n);

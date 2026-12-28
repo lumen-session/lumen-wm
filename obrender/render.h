@@ -233,6 +233,12 @@ struct _RrAppearance {
     /*! what RrPaintImage drew: opaque ARGB32, w by h */
     cairo_surface_t *image;
 
+    /*! Puts the pictures and masks, given alone on clear (ARGB32, w by h), on
+      what RrPaintImage drew, with what goes behind them. ink: the colour of
+      the texts beside them. NULL: they are drawn as always */
+    void (*behind)(cairo_t *cr, cairo_surface_t *alone, const RrColor *ink);
+    const RrColor *ink;
+
     /* cached for internal use */
     gint w, h;
 };

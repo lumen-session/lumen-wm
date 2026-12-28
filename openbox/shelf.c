@@ -17,6 +17,7 @@
 
 #include "appicon.h"
 #include "shelf.h"
+#include "obrender/color.h"
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
@@ -843,6 +844,18 @@ static void back(cairo_t *cr, Back b)
     cairo_paint(cr);
     cairo_pattern_destroy(group);
     cairo_restore(cr);
+}
+
+void shelf_show_picture(cairo_t *cr, cairo_surface_t *alone,
+                        const struct _RrColor *ink)
+{
+    const Rgb c = { ink->r / 255.0, ink->g / 255.0, ink->b / 255.0 };
+    const Back b = back_begin(cr, 0, 0, cairo_image_surface_get_width(alone),
+                              cairo_image_surface_get_height(alone), c);
+
+    cairo_set_source_surface(cr, alone, 0, 0);
+    cairo_paint(cr);
+    back(cr, b);
 }
 
 static PangoLayout *text(cairo_t *cr, const gchar *str, gdouble px,
