@@ -22,6 +22,7 @@
 #include "screen.h"
 #include "client.h"
 #include "framerender.h"
+#include "shelf.h"
 #include "paint.h"
 #include "obrender/theme.h"
 
@@ -342,6 +343,10 @@ static void framerender_label(ObFrame *self, RrAppearance *a)
     if (!self->label_on) return;
     /* set the texture's text! */
     a->texture[0].data.text.string = self->client->title;
+    /* a see-through title bar has anything behind: its letters get the shadow
+       and the outline of the shelf's */
+    a->texture[0].data.text.show =
+        ob_rr_theme->window_opacity < 100 ? shelf_show_text : NULL;
     paint_canvas(self->label, a, self->label_width,
                  ob_rr_theme->label_height);
 }

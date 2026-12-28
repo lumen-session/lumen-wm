@@ -143,6 +143,23 @@ static bool title_seen_through(void)
     return false;
 }
 
+/*! Whether the title has around its letters the green outline that run.sh
+  gives the texts. */
+static bool title_outlined(void)
+{
+    int x, y;
+
+    run_for(300);
+    look();
+    for (y = frame.y; y < client.y; ++y)
+        for (x = frame.x; x < frame.x + frame.w; ++x) {
+            const uint32_t c = at(x, y);
+
+            if (G(c) > 90 && B(c) < G(c)) return true;
+        }
+    return false;
+}
+
 /*! Whether no part of the decoration has one translucent layer over another:
   at 70%, the blue of one lets a red of 76 through, two of 23. */
 static bool one_layer(void)
@@ -455,6 +472,7 @@ int main(int argc, char **argv)
     printf("# %06x\n", c);
     ok(seen_through(c), "a window of a glass theme is seen through");
     ok(title_seen_through(), "and so is its title bar, with no new drawing");
+    ok(title_outlined(), "its title has the outline of the texts");
 
     for (i = 0; i < 3; ++i) {
         win_paint(&a);
@@ -602,6 +620,26 @@ int main(int argc, char **argv)
     c = pixel(x, y);
     printf("# %06x\n", c);
     ok(R(c) > before + 10, "an open window follows the theme's new opacity");
+
+    if (!(f = fopen(argv[1], "r+"))) return 2;
+    {
+        static char text[8192];
+        char *at_;
+
+        i = fread(text, 1, sizeof(text) - 1, f);
+        text[i] = '\0';
+        if (!(at_ = strstr(text, "window.opacity: 60"))) return 2;
+        /* 100 is one digit longer: the rest moves over */
+        rewind(f);
+        fwrite(text, 1, at_ - text, f);
+        fputs("window.opacity: 100", f);
+        fputs(at_ + 18, f);
+    }
+    fclose(f);
+    kill(atoi(getenv("LUMEN_PID")), SIGUSR2);
+    run_for(800);
+    locate(&a);
+    ok(!title_outlined(), "an opaque theme's title has none");
 
     printf("1..%d\n", tests);
     return failed;

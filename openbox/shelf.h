@@ -22,6 +22,7 @@
 #include "backend.h"
 
 #include <glib.h>
+#include <pango/pangocairo.h>
 
 /*! The colours of the shelf: its body, its text and its mark, as red, green
   and blue; the theme's, also when the shelf is off */
@@ -79,5 +80,9 @@ void shelf_client_hiding(struct _ObClient *c);
 
 /*! A child of the window manager ended, perhaps one the shelf started */
 void shelf_child_exited(GPid pid, gint status);
+
+/*! Shows a layout at cairo's point in its colour, over the shadow and the
+  outline that the configuration gives the shelf's texts */
+void shelf_show_text(cairo_t *cr, PangoLayout *l);
 
 #endif

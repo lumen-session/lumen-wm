@@ -158,6 +158,10 @@ struct _RrTextureText {
     gboolean flow; /* allow multiple lines.  must set maxwidth below */
     gint maxwidth;
     guchar shadow_alpha; /* at the bottom to improve alignment */
+    /*! Draws the letters instead of the shadow above and of a plain fill, over
+      what it wants behind them; cairo is at the layout's top left, with the
+      text's colour. NULL: as always */
+    void (*show)(cairo_t *cr, PangoLayout *l);
 };
 
 struct _RrPixmapMask {

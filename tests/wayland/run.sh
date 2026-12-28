@@ -283,7 +283,13 @@ printf 'blur-method = "none";\n' >"$WORK/home/.config/picom/picom.conf"
 CONFIG=$WORK/glass.xml
 sed -f "$ROOT/tests/contract/configs/glass.sed" "$ROOT/data/rc.xml" |
     sed 's|^ *<keyboard>|&<keybind key="W-F12"><action name="ShowMenu">\
-        <menu>none-such</menu></action></keybind>|' >"$CONFIG"
+        <menu>none-such</menu></action></keybind>|' |
+    sed '/<shelf>/,/<\/shelf>/{
+             s|<textOutline>no<|<textOutline>yes<|
+             s|<textOutlineColor>#000000<|<textOutlineColor>#00ff00<|
+             s|<textOutlineWidth>1<|<textOutlineWidth>2<|
+             s|<textOutlineStrength>90<|<textOutlineStrength>100<|
+         }' >"$CONFIG"
 start_wm 1
 run_test glass "$WORK/home/.themes/ContractGlass/openbox-3/themerc"
 stop_wm

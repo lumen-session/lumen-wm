@@ -641,7 +641,7 @@ static gboolean text_effect(const ObTextEffect *e, const Rgb *c, Rgb *out)
 /* Shows a text in the current colour, over the shadow and the outline of the
    configuration, to be read on glass with anything behind. lumen_theme.py's
    draw_text() paints the same. */
-static void show_text(cairo_t *cr, PangoLayout *l)
+void shelf_show_text(cairo_t *cr, PangoLayout *l)
 {
     static const struct { gdouble width, alpha; } soft[] = {
         { 1, 0.2 }, { 0.6, 0.35 }, { 0.25, 0.6 }
@@ -699,7 +699,7 @@ static void show_text(cairo_t *cr, PangoLayout *l)
 }
 
 /* Around what draws an icon or a graphic in the w x h at x, y: back() puts it
-   over the same shadow and outline as show_text(), whatever its shape. ink:
+   over the same shadow and outline as shelf_show_text(), whatever its shape. ink:
    the colour of the texts beside it. */
 typedef struct { gboolean shade, line; Rgb sc, oc; } Back;
 
@@ -903,7 +903,7 @@ static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
     pango_layout_get_pixel_extents(l, &ink, &logical);
     set_rgb(cr, col, alpha);
     cairo_move_to(cr, cx - logical.width / 2.0, cy - logical.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -938,7 +938,7 @@ static gdouble steady_text(cairo_t *cr, const gchar *str, gdouble px,
             gdouble off = g_ascii_isdigit(*c) ? (cell - w) / 2.0 : 0;
             cairo_move_to(cr, x + off,
                           cy - (gdouble)r.height / PANGO_SCALE / 2.0);
-            show_text(cr, l);
+            shelf_show_text(cr, l);
         }
         x += g_ascii_isdigit(*c) ? cell : w;
         c += n;
@@ -2459,14 +2459,14 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, x, cy - 1 - lg.height);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     l = text(cr, artist, 13, PANGO_WEIGHT_NORMAL);
     pango_layout_set_width(l, S.text_w * PANGO_SCALE);
     pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, cy + 1);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     g_free(title);
     g_free(artist);
@@ -2501,7 +2501,7 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, x, at.large - lg.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     l = text(cr, sky, DATE_PX, PANGO_WEIGHT_MEDIUM);
     pango_layout_set_width(l, lw * PANGO_SCALE);
@@ -2509,7 +2509,7 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, at.small - lg.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 
     if (n) {
@@ -3154,7 +3154,7 @@ static void paint(void)
                 glyph_arrow(cr, tx, ly, i, m->ink, 0.7);
                 set_rgb(cr, m->ink, 0.7);
                 cairo_move_to(cr, tx + 7, ly - r.height / 2.0);
-                show_text(cr, l);
+                shelf_show_text(cr, l);
                 g_object_unref(l);
             }
             gx += lan_w();
@@ -4314,7 +4314,7 @@ static void info_text(cairo_t *cr, const gchar *str, gdouble px,
     pango_layout_get_pixel_extents(l, NULL, &lg);
     set_rgb(cr, S.m->ink, alpha);
     cairo_move_to(cr, x, y - lg.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -5666,7 +5666,7 @@ static void panel_small(cairo_t *cr, const gchar *str, const Material *m,
     pango_layout_get_pixel_extents(l, NULL, &r);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, cy - r.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -5836,7 +5836,7 @@ static void bt_draw_code(cairo_t *cr, const BtRow *r, const ObBtQuestion *q,
     }
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, cx - p.width / 2.0, cy - p.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     /* what was typed on the device already */
     if (q->entered && q->entered <= strlen(code)) {
         PangoRectangle upto;
@@ -6359,7 +6359,7 @@ static void net_draw_code(cairo_t *cr, const NetRow *r, const Material *m)
     cairo_clip(cr);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, at, cy - p.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
     cairo_fill(cr);
     cairo_restore(cr);
@@ -7131,7 +7131,7 @@ static void cal_draw_label(cairo_t *cr, const CalRow *r, const GString *name,
     cairo_clip(cr);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, at, cy - p.height / 2.0);
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     if (here) {
         cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
         cairo_fill(cr);
@@ -8295,7 +8295,7 @@ static void menu_text(cairo_t *cr, const gchar *text, const RrFont *font,
     pango_layout_get_pixel_size(l, &lw, &lh);
     set_rgb(cr, c, alpha);
     cairo_move_to(cr, x, y + floor((h - lh) / 2.0));
-    show_text(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
