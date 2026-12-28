@@ -503,7 +503,7 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
 #ifdef ShapeInput
         { /* when some smart people added ShapeInput they forgot to update XShapeQueryExtents or
              add a new one for input shapes, so we get to do this instead, yay! */
-            int nrects, ordering;
+            int nrects = 0, ordering;
             Window root;
             gint x, y;
             guint w = 0, h = 0, bw, depth;
@@ -513,7 +513,8 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
                          &bw, &depth);
             input_rect = XShapeGetRectangles(obt_display, (Window)s,
                                              ShapeInput, &nrects, &ordering);
-            if (nrects == 1 && input_rect->width == w &&
+            /* no rectangles come of a window that is gone by now */
+            if (input_rect && nrects == 1 && input_rect->width == w &&
                                input_rect->height == h &&
                                /* openbox sets the border width of client windows to 0 */
                                input_rect->x == 0 && input_rect->y == 0) {
@@ -521,7 +522,7 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
             } else {
                 info->shaped_input = TRUE;
             }
-            XFree(input_rect);
+            if (input_rect) XFree(input_rect);
         }
 #endif
     }

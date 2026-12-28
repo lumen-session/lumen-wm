@@ -91,6 +91,8 @@ struct _ObClient
     ObWindow obwin;
     ObWindowId  window;
     gboolean managed;
+    /*! When it came to be, as g_get_monotonic_time() says */
+    gint64 managed_at;
 
     /*! If this client is managing an ObPrompt window, then this is set to the
       prompt */

@@ -128,6 +128,31 @@ running starts its command; on a running one it focuses its window (or
 minimises it when it has the focus). The running mark is drawn only while a
 window of the pin's class is open.
 
+### Applications that start
+
+An application that was started and has no window yet hops: its pin does, or
+else the tile of a window that it has open, or else a tile of its own with its
+icon, after the others (three of those at most). It ends when a new window of
+it shows, when its command fails, or after about ten seconds (half a minute for
+a pin). A click on a pin that hops doesn't start it again, unless its command
+ended three seconds ago or more. The shelf knows of:
+
+- a click on a pin, "New window" in a tile's menu and the settings that its
+  panels open;
+- the `Execute` action, of a key or of a menu, when its command is a pin's or
+  begins as the `Exec` of an installed desktop file does. Commands without a
+  window (rofi, lumen-shot...) are left out;
+- what other programs start, as the start menu and the file manager do: GIO
+  says so on the session bus (the signal `Launched` of
+  `org.gtk.gio.DesktopAppInfo`). Not in the first ten seconds of the session,
+  until the user starts something, nor the desktop files of an `autostart`
+  folder or those with `NoDisplay`.
+
+A new window is of the application when its class or name is the desktop file's
+`StartupWMClass` or its name, when it has the startup id, or when it is of the
+process that was started. The first tile looks pressed from the click until the
+`<launcher>` shows its window, a second and a half at most.
+
 ### Media and weather islands
 
 `<media>` and `<weather>` add two islands between the dock and the clock, each

@@ -1097,6 +1097,48 @@ static void follow_mouse_focuses(void)
     ct_window_destroy(b);
 }
 
+/* Where the shelf begins, from the left, or -1 without one */
+static int shelf_left(void)
+{
+    const ct_rect s = ct_screen();
+    const uint32_t desk = ct_screen_pixel(2, s.h - 44);
+    int x;
+
+    for (x = 2; x < s.w; x += 4)
+        if (ct_screen_pixel(x, s.h - 44) != desk) return x;
+    return -1;
+}
+
+/* An application that a key starts shows on the shelf before it has a window,
+   until it has one; a command that is no application's doesn't. */
+static void starting_application_shows(void)
+{
+    ct_win *w;
+    int rest;
+
+    CT_REQUIRE(CT_CAP_INPUT | CT_CAP_PIXELS);
+    CT_EVENTUALLY(shelf_left() > 0);
+    ct_settle();
+    rest = shelf_left();
+    ct_input_keys("W-F8");
+    ct_settle();
+    ct_settle();
+    CT_CHECK(shelf_left() == rest);
+    ct_input_keys("W-F9");
+    CT_EVENTUALLY(shelf_left() > 0 && shelf_left() < rest);
+    /* it is started already */
+    ct_input_keys("W-F9");
+
+    w = ct_window_new(CT_WIN_NORMAL, "starting", SMALL);
+    ct_window_set_app_id(w, "lumen-contract-app");
+    ct_window_map(w);
+    CT_EVENTUALLY(ct_window_managed(w));
+    ct_settle();
+    CT_EVENTUALLY(shelf_left() > 0 && shelf_left() < rest);
+    ct_window_destroy(w);
+    CT_EVENTUALLY(shelf_left() == rest);
+}
+
 const ct_case ct_cases[] = {
     { "wm_announced", wm_announced },
     { "map_manages", map_manages },
@@ -1158,5 +1200,6 @@ const ct_case ct_cases[] = {
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
+    { "starting_application_shows", starting_application_shows, "starting" },
     { NULL, NULL }
 };

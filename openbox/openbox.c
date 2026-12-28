@@ -357,10 +357,9 @@ gint main(gint argc, gchar **argv)
             ob_set_state(reconfigure ?
                          OB_STATE_RECONFIGURING : OB_STATE_EXITING);
 
-            if (xmlprompt) {
-                prompt_unref(xmlprompt);
-                xmlprompt = NULL;
-            }
+            /* it is gone once somebody closed it */
+            if (prompt_alive(xmlprompt)) prompt_unref(xmlprompt);
+            xmlprompt = NULL;
 
             /* while what it shows, and the windows, are still there */
             actions_interactive_cancel_act();

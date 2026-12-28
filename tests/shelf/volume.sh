@@ -242,6 +242,7 @@ differ before after "$PANEL" 200; ok $? "and leaves the panel"
 click $((PX + 120)) $((PY + 295))
 until_ grep -qs sound "$WORK/settings"; ok $? "the last entry opens the settings"
 until_ panel_closed; ok $? "and closes the panel"
+at 100 100; sleep 5     # they have a tile on the shelf while they start
 click "$GX" "$GY"; until_ panel_open
 click 100 100
 until_ panel_closed; ok $? "a click elsewhere closes it"

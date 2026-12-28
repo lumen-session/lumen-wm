@@ -16,6 +16,7 @@
 */
 
 #include "appicon.h"
+#include "appstart.h"
 #include "shelf.h"
 #include "shelf_kitty.h"
 #include "audio.h"
@@ -103,7 +104,15 @@
 #define TICK_MS     250
 #define HOP_US      550000   /* a hop of a tile that wants attention */
 #define HOPS        3
-#define START_HOPS  54           /* while an application starts: half a minute */
+#define START_HOPS  54           /* while a pin starts: half a minute */
+#define APP_HOPS    18           /* and any other application: ten seconds */
+#define STARTS_MAX  16           /* at once, */
+#define STARTS_TILES 3           /* and those of no pin */
+#define ENDED_US    3000000      /* from the end of what was run, when its window
+                                    may be another program's to show */
+#define BUS_US      300000       /* the word of a start may come so late */
+#define SESSION_US  10000000     /* what starts by itself with the session */
+#define APPS_US     1500000      /* the first tile waits for its menu */
 #define PULSE_US    2000000  /* then its mark fades in and out */
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
@@ -429,17 +438,32 @@ typedef struct {
 
 typedef struct {
     ObShelfPin *pin;     /* the pinned application, or NULL */
-    RrImage    *pin_icon;
-    ObClient   *client;  /* its window; NULL for a pin that is not running */
+    RrImage    *pin_icon;    /* or that of one that starts, without a pin */
+    ObClient   *client;  /* its window; NULL for a pin that is not running, and
+                            for an application that starts */
     gint        x;       /* in window coordinates */
     gint64      alert;   /* since when it wants attention, or 0 */
     gint64      start, rest;   /* it starts since when, and until when */
+    const gchar *label;  /* of one that starts, without pin or window: its
+                            Start's */
 } Tile;
 
-/* A pin that was clicked and has no window yet */
+/* An application that somebody started and has no window yet. With neither pin
+   nor app it isn't known which one, and nothing shows. */
 typedef struct {
-    ObShelfPin *pin;
+    guint       serial;
+    ObShelfPin *pin;     /* its pin, or NULL */
+    ObApp      *app;     /* or what else is known of it, or NULL */
+    RrImage    *icon;
+    ObClient   *beside;  /* the window whose menu it was started from */
+    const ObClient *tile;     /* the window whose tile hops, for layout() */
+    const ObClient *focus;    /* the one in use when it was started */
+    gchar      *id;      /* its startup id, or NULL */
     GPid        pid;     /* of its command, or 0 once that ended well */
+    gboolean    child;   /* which is ours: we are told how it ended */
+    gboolean    landed;  /* it is in its last hop */
+    gint64      from;    /* a window that came after this is a new one */
+    gint64      ended;   /* when its command did, or 0 */
     gint64      since, until;
 } Start;
 
@@ -522,10 +546,15 @@ static struct {
     gint64           net_zoom;   /* when that changed, or 0 */
     gint             net_dir;
     GArray          *tiles;      /* Tile, the dock's app tiles */
+    gboolean         tiles_old;  /* they name a pin or a start that is gone */
     GHashTable      *pin_icons;  /* ObShelfPin* -> RrImage* (or NULL) */
     gint             hover;      /* -1 nothing, 0 the apps tile, n the nth app */
     gchar           *sig;
     gint             press, press_x;  /* a tile held down with button 1 */
+    const ObShelfPin *press_pin;      /* whose it is: the tiles may change */
+    const ObClient  *press_client;
+    gint64           apps_until; /* the first tile stays pressed, or 0 */
+    gint64           apps_was;   /* start_menu_since() when it was */
     gboolean         dragging;
     gint             batt_pct;   /* -1 when there is no battery */
     gboolean         batt_charging;
@@ -1273,20 +1302,6 @@ static void guest_free(Guest *g)
     g_slice_free(Guest, g);
 }
 
-/* A desktop file's command without its field codes (%u...): nothing is opened
-   with it */
-static gchar *plain_command(const gchar *exec)
-{
-    GString *s = g_string_new(NULL);
-
-    for (; exec && *exec; ++exec) {
-        if (*exec != '%') g_string_append_c(s, *exec);
-        else if (!*++exec) break;
-        else if (*exec == '%') g_string_append_c(s, '%');
-    }
-    return g_strstrip(g_string_free(s, FALSE));
-}
-
 /* Whose window it is when it isn't its class's, or NULL */
 static const Guest *guest_of(const ObClient *c)
 {
@@ -1320,7 +1335,7 @@ static const Guest *guest_of(const ObClient *c)
             g->name = g_key_file_get_locale_string(kf, "Desktop Entry", "Name",
                                                    NULL, NULL);
             g->icon = g_key_file_get_string(kf, "Desktop Entry", "Icon", NULL);
-            g->command = plain_command(exec);
+            g->command = app_plain_command(exec);
             g_free(exec);
         }
         g_free(wm);
@@ -1341,7 +1356,7 @@ static const gchar *tile_label(const Tile *t)
         if (g && g->name && *g->name) return g->name;
         return c->class && *c->class ? c->class : c->name;
     }
-    return t->pin ? t->pin->command : NULL;
+    return t->pin ? t->pin->command : t->label;
 }
 
 static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
@@ -2125,15 +2140,60 @@ static void alerts_sync(void)
     }
 }
 
-/* The end of the hop it is in */
-static void start_land(Start *s)
+/* The end of the hop that it is in at that time */
+static gint64 hop_end(const Start *s, gint64 at)
 {
-    const gint64 now = g_get_monotonic_time();
-    s->until = MIN(s->until,
-                   s->since + ((now - s->since) / HOP_US + 1) * HOP_US);
+    return s->since + (MAX(0, at - s->since) / HOP_US + 1) * HOP_US;
 }
 
-/* Those with a window by now hop no more */
+/* It hops no more after this one */
+static void start_land(Start *s)
+{
+    s->until = MIN(s->until, hop_end(s, g_get_monotonic_time()));
+    s->landed = TRUE;
+}
+
+static void start_free(gpointer data)
+{
+    Start *s = data;
+
+    app_free(s->app);
+    if (s->icon) RrImageUnref(s->icon);
+    g_free(s->id);
+    g_slice_free(Start, s);
+}
+
+static gboolean start_known(const Start *s)
+{
+    return s->pin || s->app;
+}
+
+static void start_drop(Start *s)
+{
+    S.starts = g_slist_remove(S.starts, s);
+    if (start_known(s)) S.tiles_old = TRUE;
+    start_free(s);
+}
+
+/* The window came after the application was started */
+static gboolean start_new_window(const Start *s, const ObClient *c)
+{
+    return c->managed_at >= s->from;
+}
+
+/* It is a window of that application, a new one or not */
+static gboolean start_matches(const Start *s, const ObClient *c)
+{
+    if (s->pid && (GPid)c->pid == s->pid) return TRUE;
+    if (s->id && c->startup_id && !strcmp(s->id, c->startup_id)) return TRUE;
+    if (s->pin && pin_matches(s->pin, c)) return TRUE;
+    if (!s->app) return FALSE;
+    /* it shows in whichever terminal there is */
+    if (s->app->terminal && start_new_window(s, c)) return TRUE;
+    return app_has_window(s->app, guest_of(c) ? NULL : c->class, c->name);
+}
+
+/* Those with a new window by now hop no more, nor those that won't have one */
 static void starts_sync(void)
 {
     const gint64 now = g_get_monotonic_time();
@@ -2142,14 +2202,31 @@ static void starts_sync(void)
 
     for (it = S.starts; it; it = next) {
         Start *s = it->data;
+        gboolean other = FALSE;
+
         next = g_slist_next(it);
         if (now >= s->until) {
-            S.starts = g_slist_delete_link(S.starts, it);
-            g_slice_free(Start, s);
+            start_drop(s);
             continue;
         }
-        for (l = client_list; l; l = g_list_next(l))
-            if (pin_matches(s->pin, l->data)) { start_land(s); break; }
+        if (!start_known(s) || s->landed) continue;
+        for (l = client_list; l && !s->landed; l = g_list_next(l)) {
+            const ObClient *c = l->data;
+            if (!start_matches(s, c)) continue;
+            /* or it only told the one that runs to show what it has */
+            if (start_new_window(s, c) ||
+                (s->ended && c == focus_client && c != s->focus))
+                start_land(s);
+            other = TRUE;
+        }
+        if (s->pid && !s->child && kill(s->pid, 0) && errno == ESRCH) {
+            s->pid = 0;
+            s->ended = now;
+        }
+        /* a pin's command may leave the application running, and then nobody
+           can tell */
+        if (s->ended && !s->landed && (other || !s->pin || !s->child))
+            s->until = MIN(s->until, hop_end(s, s->ended + ENDED_US));
     }
 }
 
@@ -2157,6 +2234,64 @@ static gint marked_label_w(void)
 {
     return config_shelf_marked_label && *config_shelf_marked_label ?
         MARKED_W : 0;
+}
+
+/* The window has a tile when no pin claims it */
+static gboolean has_tile(ObClient *c, gint64 alert)
+{
+    return !c->skip_taskbar && (c->mark || listed(c) || alert);
+}
+
+/* Which tile each application that starts and has no pin hops on: that of the
+   window it was started from, or the first of its own */
+static void starts_place(void)
+{
+    GSList *it;
+    GList *l;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        Start *s = it->data;
+
+        s->tile = NULL;
+        if (s->pin || !s->app) continue;
+        if (s->beside && has_tile(s->beside, client_alert(s->beside)))
+            s->tile = s->beside;
+        for (l = client_list; l && !s->tile; l = g_list_next(l))
+            if (start_matches(s, l->data) &&
+                has_tile(l->data, client_alert(l->data)))
+                s->tile = l->data;
+    }
+}
+
+/* The tile hops for what starts on it */
+static void tile_starts(Tile *t)
+{
+    GSList *it;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        const Start *s = it->data;
+        if (s->pin ? s->pin == t->pin : s->tile && s->tile == t->client) {
+            t->start = s->since;
+            t->rest = s->until;
+        }
+    }
+}
+
+/* The tile of one that starts and has no other to hop on */
+static gboolean tile_of_start(Start *s, Tile *t)
+{
+    if (s->pin || !s->app || s->tile) return FALSE;
+    if (!s->icon && s->app->icon) {
+        s->icon = RrImageNewFromName(ob_rr_icons, s->app->icon);
+        g_free(s->app->icon);   /* once, also when it can't be read */
+        s->app->icon = NULL;
+    }
+    memset(t, 0, sizeof *t);
+    t->pin_icon = s->icon;
+    t->start = s->since;
+    t->rest = s->until;
+    t->label = s->app->name ? s->app->name : s->app->id;
+    return TRUE;
 }
 
 static void layout(void)
@@ -2168,19 +2303,16 @@ static void layout(void)
 
     alerts_sync();
     starts_sync();
+    starts_place();
     if (S.tiles) g_array_set_size(S.tiles, 0);
     else S.tiles = g_array_new(FALSE, TRUE, sizeof(Tile));
+    S.tiles_old = FALSE;
 
     /* the pins, each with its most recently focused window if it has one */
     for (is = config_shelf_pins; is; is = g_slist_next(is)) {
         Tile t = { is->data, g_hash_table_lookup(S.pin_icons, is->data),
-                   NULL, 0, pin_alert(is->data), 0, 0 };
-        GSList *st;
+                   NULL, 0, pin_alert(is->data), 0, 0, NULL };
 
-        for (st = S.starts; st; st = g_slist_next(st)) {
-            const Start *s = st->data;
-            if (s->pin == t.pin) { t.start = s->since; t.rest = s->until; }
-        }
         /* or the one that wants attention, wherever it is */
         for (it = t.alert ? client_list : NULL; it; it = g_list_next(it)) {
             ObClient *c = it->data;
@@ -2204,18 +2336,28 @@ static void layout(void)
                 t.client = it->data;
                 break;
             }
+        tile_starts(&t);
         g_array_append_val(S.tiles, t);
         ++n;
     }
     /* then the windows no pin claims */
     for (it = client_list; it; it = g_list_next(it)) {
-        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
-        if ((listed(t.client) || (t.alert && !t.client->skip_taskbar)) &&
-            !t.client->mark && !pinned(t.client))
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0,
+                   NULL };
+        if (has_tile(t.client, t.alert) && !t.client->mark &&
+            !pinned(t.client))
         {
+            tile_starts(&t);
             g_array_append_val(S.tiles, t);
             ++n;
         }
+    }
+    /* then what has no window yet, where its first one will be */
+    for (is = S.starts; is; is = g_slist_next(is)) {
+        Tile t;
+        if (!tile_of_start(is->data, &t)) continue;
+        g_array_append_val(S.tiles, t);
+        ++n;
     }
 
     S.dock_w = 2 * PAD + TILE;
@@ -2224,8 +2366,10 @@ static void layout(void)
     /* the marked windows, from every desktop: after the dock's tiles */
     dock_n = n;
     for (it = client_list; it; it = g_list_next(it)) {
-        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0,
+                   NULL };
         if (t.client->mark && !t.client->skip_taskbar) {
+            tile_starts(&t);
             g_array_append_val(S.tiles, t);
             ++n;
         }
@@ -2941,11 +3085,12 @@ static gboolean moves(const Tile *t)
     return t->alert || t->start;
 }
 
-/* A tile's window is gone since the last layout */
+/* A tile's window, or whatever it is of, is gone since the last layout */
 static gboolean stale(void)
 {
     guint i;
 
+    if (S.tiles_old) return TRUE;
     for (i = 0; S.tiles && i < S.tiles->len; ++i) {
         const Tile *t = &g_array_index(S.tiles, Tile, i);
         if (t->client && !g_list_find(client_list, t->client)) return TRUE;
@@ -2977,6 +3122,10 @@ static void paint_frame(void)
     guint i, next = 0, bt;
 
     if (!S.ready || !S.shown || !S.base) return;
+    if (S.tiles_old) {
+        paint();    /* which places them, and comes back */
+        return;
+    }
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                      cairo_image_surface_get_width(S.base),
                                      cairo_image_surface_get_height(S.base));
@@ -3047,9 +3196,14 @@ static void paint(void)
     /* the dock: apps tile, rule, one tile per window */
     {
         gdouble ax = S.dock_x + PAD, ay = y + PAD;
-        if (S.hover == 0) {
+        if (S.hover == 0 || S.apps_until) {
             rrect(cr, ax, ay, TILE, TILE, TILE_RADIUS);
             hover_source(cr, m, ax, ay);
+            cairo_fill(cr);
+        }
+        if (S.apps_until) {
+            rrect(cr, ax, ay, TILE, TILE, TILE_RADIUS);
+            set_rgb(cr, m->ink, 0.25);
             cairo_fill(cr);
         }
         glyph_apps(cr, ax + TILE / 2.0, ay + TILE / 2.0, m->ink);
@@ -3295,7 +3449,7 @@ static gchar *signature(void)
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
-    g_string_append_printf(g, "|t:%u", tray_revision());
+    g_string_append_printf(g, "|t:%u|p:%d", tray_revision(), !!S.apps_until);
     /* its monitor may move, turn or change its mode */
     g_string_append_printf(g, "|M:%d,%d,%d,%d", mon->x, mon->y, mon->width,
                            mon->height);
@@ -3305,8 +3459,10 @@ static gchar *signature(void)
             g_string_append_printf(g, "|a:%" G_GINT64_FORMAT,
                                    ((Alert*)a->data)->since);
         for (a = S.starts; a; a = g_slist_next(a))
-            g_string_append_printf(g, "|s:%" G_GINT64_FORMAT,
-                                   ((Start*)a->data)->until);
+            if (start_known(a->data))
+                g_string_append_printf(g, "|s:%u:%" G_GINT64_FORMAT,
+                                       ((Start*)a->data)->serial,
+                                       ((Start*)a->data)->until);
     }
     lan_poll();
     if (S.lan)
@@ -3357,6 +3513,37 @@ static void panel_close(void);
 
 static void cal_tick(void);
 
+/* When the start menu's window came, or 0 while there is none; it is known by
+   the name of its command */
+static gint64 start_menu_since(void)
+{
+    gchar *first, *name;
+    gint64 since = 0;
+    GList *it;
+
+    if (!config_shelf_launcher || !*config_shelf_launcher) return 0;
+    first = g_strndup(config_shelf_launcher,
+                      strcspn(config_shelf_launcher, " \t"));
+    name = g_path_get_basename(first);
+    for (it = client_list; it; it = g_list_next(it)) {
+        const ObClient *c = it->data;
+        if ((c->class && !g_ascii_strcasecmp(c->class, name)) ||
+            (c->name && !g_ascii_strcasecmp(c->name, name)))
+            since = MAX(since, c->managed_at);
+    }
+    g_free(name);
+    g_free(first);
+    return since;
+}
+
+/* The first tile is let go once its menu shows, or goes, or takes too long */
+static void apps_sync(void)
+{
+    if (S.apps_until && (g_get_monotonic_time() >= S.apps_until ||
+                         start_menu_since() != S.apps_was))
+        S.apps_until = 0;
+}
+
 static gboolean tick(gpointer data)
 {
     gchar *sig;
@@ -3366,6 +3553,7 @@ static gboolean tick(gpointer data)
     cal_tick();
     alerts_sync();
     starts_sync();
+    apps_sync();
     sig = signature();
     if (S.sig && !strcmp(sig, S.sig)) { g_free(sig); return TRUE; }
     g_free(S.sig);
@@ -3854,6 +4042,27 @@ static void launch(const gchar *command)
     }
 }
 
+/* The same for one to wait for: its process, or 0 */
+static GPid run(const gchar *command)
+{
+    gchar *argv[] = { "/bin/sh", "-c", (gchar*)command, NULL };
+    GError *err = NULL;
+    GPid pid;
+
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD |
+                       G_SPAWN_STDOUT_TO_DEV_NULL |
+                       G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, &err))
+    {
+        g_message("Failed to run \"%s\": %s", command, err->message);
+        g_error_free(err);
+        return 0;
+    }
+    ob_watch_child(pid);
+    return pid;
+}
+
+/* ---- what starts ---------------------------------------------------------- */
+
 /* One that fails has nothing to wait for; one that ends well may have left
    the application running */
 void shelf_child_exited(GPid pid, gint status)
@@ -3863,43 +4072,204 @@ void shelf_child_exited(GPid pid, gint status)
     equalizer_child_exited(pid);
     for (it = S.starts; it; it = g_slist_next(it)) {
         Start *s = it->data;
-        if (s->pid != pid) continue;
+        if (!s->child || s->pid != pid) continue;
         s->pid = 0;
+        s->ended = g_get_monotonic_time();
         if (status) start_land(s);
     }
 }
 
-/* Start a pin that isn't running: its tile hops until it has a window */
+/* Until when nobody but the session has started anything, or 0 */
+static gint64 session_until = -1;
+
+/* pid's application, one of our children or not, was started; which one that
+   is is still to be said. NULL when there are too many. */
+static Start *start_new(GPid pid, gboolean child)
+{
+    static guint serial = 0;
+    Start *s;
+
+    if (!S.win || g_slist_length(S.starts) >= STARTS_MAX) return NULL;
+    s = g_slice_new0(Start);
+    s->serial = ++serial;
+    s->pid = pid;
+    s->child = child;
+    s->focus = focus_client;
+    s->from = s->since = g_get_monotonic_time();
+    s->until = s->since + APP_HOPS * HOP_US;
+    S.starts = g_slist_prepend(S.starts, s);
+    return s;
+}
+
+/* It is known now which one it is: it hops, unless it does already, or ended
+   by now, or there are too many. The start may be gone after this. */
+static void start_show(Start *s)
+{
+    GSList *it, *next;
+    guint n = 0;
+
+    for (it = S.starts; it; it = next) {
+        Start *o = it->data;
+        next = g_slist_next(it);
+        if (o == s || !start_known(o)) continue;
+        if (s->pin ? o->pin == s->pin : !o->pin && s->beside == o->beside &&
+            !g_strcmp0(o->app->id, s->app->id))
+        {
+            if (!o->landed) { start_drop(s); return; }
+            start_drop(o);
+        } else if (!o->pin)
+            ++n;
+    }
+    if (s->landed || (!s->pin && n >= STARTS_TILES)) {
+        start_drop(s);
+        return;
+    }
+    s->since = g_get_monotonic_time();
+    s->until = s->since + (s->pin ? START_HOPS : APP_HOPS) * HOP_US;
+    if (S.win) tick(NULL);
+}
+
+static ObShelfPin *pin_of_app(const ObApp *app)
+{
+    GSList *it;
+
+    for (it = config_shelf_pins; it; it = g_slist_next(it)) {
+        gchar *class = pin_class(it->data);
+        const gboolean is = app_has_window(app, class, NULL);
+        g_free(class);
+        if (is) return it->data;
+    }
+    return NULL;
+}
+
+/* What was looked for, perhaps after its start was forgotten */
+static void start_found(guint serial, ObApp *app)
+{
+    GSList *it;
+    Start *s;
+
+    for (it = S.starts; it; it = g_slist_next(it))
+        if (((Start*)it->data)->serial == serial) break;
+    if (!it) {
+        app_free(app);
+        return;
+    }
+    s = it->data;
+    if (!app) {
+        start_drop(s);
+        return;
+    }
+    s->app = app;
+    s->pin = pin_of_app(app);
+    start_show(s);
+}
+
+/* An application is started by its command, which is known to open a window or
+   not */
+static void start_command(const gchar *command, GPid pid, gboolean known)
+{
+    Start *s = pid ? start_new(pid, TRUE) : NULL;
+    GSList *it;
+
+    if (!s) return;
+    for (it = config_shelf_pins; it; it = g_slist_next(it))
+        if (!strcmp(((ObShelfPin*)it->data)->command, command)) {
+            s->pin = it->data;
+            start_show(s);
+            return;
+        }
+    if (!app_find_command(command, config_shelf_icon_theme, known, s->serial,
+                          start_found))
+        start_drop(s);
+}
+
+/* Another program started one: its desktop file, its process if it said, and
+   its startup id. Any program can say anything. */
+static void start_launched(const gchar *file, gint pid, const gchar *id)
+{
+    Start *s;
+
+    if (!S.win || g_get_monotonic_time() < session_until) return;
+    if (!(s = start_new(pid, FALSE))) return;
+    s->from -= BUS_US;
+    s->id = g_strdup(id);
+    if (!app_find_file(file, config_shelf_icon_theme, s->serial, start_found))
+        start_drop(s);
+}
+
+/* Start a pin that isn't running: its tile hops until it has a window. While
+   it does the program is on its way: not once more, unless its command ended
+   a while ago. That one may never show a window, as a script that changes
+   something, and is to be run again. */
 static void start_pin(ObShelfPin *p)
 {
-    gchar *argv[] = { "/bin/sh", "-c", p->command, NULL };
     GSList *it;
     Start *s;
     GPid pid;
 
-    for (it = S.starts; it; it = g_slist_next(it))
-        if (((Start*)it->data)->pin == p) break;
-    if (it || !g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD |
-                             G_SPAWN_STDOUT_TO_DEV_NULL |
-                             G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid,
-                             NULL))
-    {
-        launch(p->command);   /* hops already, or says what is wrong */
-        return;
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        s = it->data;
+        if (s->pin != p || s->landed) continue;
+        if (!s->ended || g_get_monotonic_time() - s->ended < ENDED_US) return;
+        start_drop(s);
+        break;
     }
-    s = g_slice_new0(Start);
+    session_until = 0;
+    if (!(pid = run(p->command)) || !(s = start_new(pid, TRUE))) return;
     s->pin = p;
-    s->pid = pid;
-    s->since = g_get_monotonic_time();
-    s->until = s->since + START_HOPS * HOP_US;
-    S.starts = g_slist_prepend(S.starts, s);
-    ob_watch_child(pid);
-    if (S.ready && S.shown) { place(); paint(); }
+    start_show(s);
 }
 
-static void start_free(gpointer s)
+/* One more window of a tile's application */
+static void start_again(ObShelfPin *p, ObClient *c, const gchar *command)
 {
-    g_slice_free(Start, s);
+    const GPid pid = run(command);
+    const Guest *g;
+    Start *s;
+
+    session_until = 0;
+    /* its window may have closed since the menu showed */
+    if (!p && !c) {
+        start_command(command, pid, TRUE);
+        return;
+    }
+    if (!pid || !(s = start_new(pid, TRUE))) return;
+    if (p) s->pin = p;
+    else {
+        g = guest_of(c);
+        s->app = g_slice_new0(ObApp);
+        s->app->id = g_strdup(g || !c->class ? c->name : c->class);
+        s->app->wmclass = g_strdup(g ? NULL : c->name);
+        if (!s->app->id) s->app->id = g_strdup("");
+        s->app->name = g_strdup(g ? g->name : c->class);
+        s->beside = c;
+        if ((s->icon = c->icon_set)) RrImageRef(s->icon);
+    }
+    start_show(s);
+}
+
+/* The first tile stays pressed until its menu shows */
+static void apps_press(void)
+{
+    S.apps_was = start_menu_since();
+    S.apps_until = g_get_monotonic_time() + APPS_US;
+    tick(NULL);
+}
+
+void shelf_client_shown(ObClient *c)
+{
+    if (!S.win) return;
+    /* now, as it may be gone at the next tick */
+    if (S.starts) starts_sync();
+    apps_sync();
+}
+
+void shelf_started(const gchar *command, GPid pid)
+{
+    session_until = 0;
+    if (!S.win) return;
+    if (!g_strcmp0(command, config_shelf_launcher)) apps_press();
+    else if (!app_windowless(command)) start_command(command, pid, FALSE);
 }
 
 /* ---- the windows of a tile ------------------------------------------------ */
@@ -4243,6 +4613,14 @@ static void preview_input(const ObInputEvent *e)
 
 static void preview_client_gone(ObClient *c, gpointer data)
 {
+    GSList *it;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        Start *s = it->data;
+        if (s->beside == c) s->beside = NULL;
+        if (s->focus == c) s->focus = NULL;
+        s->tile = NULL;
+    }
     if (shots) g_hash_table_remove(shots, c);
     if (P.client == c) preview_close();
     else if (P.win && P.clients && g_ptr_array_remove(P.clients, c)) {
@@ -5580,7 +5958,7 @@ static void volume_press(const ObInputEvent *e, gint row)
         audio_set_default(r->kind, r->n);
     } else if (r->type == VOLUME_ROW_SETTINGS) {
         panel_close();
-        launch("lumen-settings sound");
+        start_command("lumen-settings sound", run("lumen-settings sound"), TRUE);
     } else if (r->type == VOLUME_ROW_EQ) {
         equalizer_set_on(!equalizer_on());
         volume_panel_update();
@@ -6036,7 +6414,7 @@ static void bt_press(const ObInputEvent *e, gint row)
         break;
     case BT_ROW_SETTINGS:
         panel_close();
-        launch("lumen-settings bluetooth");
+        start_command("lumen-settings bluetooth", run("lumen-settings bluetooth"), TRUE);
         break;
     case BT_ROW_BUTTONS:
         if (!bt_question()) break;
@@ -6564,7 +6942,7 @@ static void net_settings(void)
 {
     if (!E.settings) return;
     panel_close();
-    launch("nm-connection-editor");
+    start_command("nm-connection-editor", run("nm-connection-editor"), TRUE);
 }
 
 static void net_press(const ObInputEvent *e, gint row)
@@ -7883,6 +8261,9 @@ void shelf_startup(gboolean reconfig)
     else tray_shutdown();
     if (config_shelf_attention && config_shelf_notifications) notify_startup();
     else notify_shutdown();
+    if (session_until < 0)
+        session_until = g_get_monotonic_time() + SESSION_US;
+    app_launched_startup(start_launched);
     layout();
     paint_place(S.win, S.wx, S.wy, S.ww, S.wh);
     shape_input();
@@ -7897,6 +8278,7 @@ void shelf_shutdown(gboolean reconfig)
     gint i;
 
     if (!S.win) return;
+    app_launched_shutdown();
     /* kept when only the configuration is read again: the applications
        would have to register once more */
     if (!reconfig) { tray_shutdown(); notify_shutdown(); }
@@ -7999,7 +8381,7 @@ static void show_menu(const gchar *name, gint rx, gint ry, ObClient *c)
 /* ---- pinning from the dock ------------------------------------------------ */
 
 #define SHELF_MENU_NAME "shelf-menu"
-enum { SM_PIN = 1, SM_UNPIN, SM_WINDOW, SM_OPEN };
+enum { SM_PIN = 1, SM_UNPIN, SM_WINDOW, SM_OPEN, SM_AGAIN };
 #define SM_COMMAND  100   /* ids from here run sys_cmds[id - SM_COMMAND] */
 
 static ObMenu *shelf_menu;
@@ -8048,6 +8430,7 @@ static void pins_changed(void)
 {
     save_pins();
     S.pins_rev++;
+    S.tiles_old = TRUE;
     g_free(S.sig);
     S.sig = NULL;   /* repaint on the next tick */
 }
@@ -8081,17 +8464,6 @@ static gchar *client_command(const ObClient *c, gchar **exe)
     return cmd ? g_string_free(cmd, FALSE) : NULL;
 }
 
-/* How well a desktop file's name fits a window: as a whole, or the last part
-   of one such as org.example.Editor */
-static gint desktop_id_fits(const gchar *id, const gchar *name)
-{
-    const gchar *last = strrchr(id, '.');
-
-    if (!name || !*name) return 0;
-    if (!g_ascii_strcasecmp(id, name)) return 2;
-    return last && !g_ascii_strcasecmp(last + 1, name) ? 1 : 0;
-}
-
 /* The command of the window's application by its desktop file, or NULL: the
    one that says the window's class is its own, else the one called like it.
    A process can't always be started again by its command line; one in a
@@ -8121,8 +8493,8 @@ static gchar *desktop_command(const ObClient *c)
             if (g_key_file_load_from_file(kf, file, G_KEY_FILE_NONE, NULL)) {
                 wm = g_key_file_get_string(kf, "Desktop Entry",
                                            "StartupWMClass", NULL);
-                fit = MAX(desktop_id_fits(id, c->class),
-                          desktop_id_fits(id, c->name));
+                fit = MAX(app_id_fits(id, c->class),
+                          app_id_fits(id, c->name));
                 if (wm && *wm &&
                     ((c->class && !g_ascii_strcasecmp(wm, c->class)) ||
                      (c->name && !g_ascii_strcasecmp(wm, c->name))))
@@ -8134,7 +8506,7 @@ static gchar *desktop_command(const ObClient *c)
                                                   NULL)))
                 {
                     g_free(best);
-                    best = plain_command(exec);
+                    best = app_plain_command(exec);
                     best_fit = fit;
                     g_free(exec);
                 }
@@ -8158,6 +8530,7 @@ static gchar *tile_command(const Tile *t)
     gchar *cmd, *exe = NULL;
 
     if (t->pin) return g_strdup(t->pin->command);
+    if (!t->client) return NULL;
     if ((g = guest_of(t->client)) && *g->command) return g_strdup(g->command);
     if ((cmd = desktop_command(t->client))) return cmd;
     cmd = client_command(t->client, &exe);
@@ -8214,15 +8587,13 @@ static void pin_client(ObClient *c)
 static void unpin(ObShelfPin *p)
 {
     RrImage *im;
-    GSList *it;
+    GSList *it, *next;
 
     if (!p || !g_slist_find(config_shelf_pins, p)) return;
-    for (it = S.starts; it; it = g_slist_next(it))
-        if (((Start*)it->data)->pin == p) {
-            start_free(it->data);
-            S.starts = g_slist_delete_link(S.starts, it);
-            break;
-        }
+    for (it = S.starts; it; it = next) {
+        next = g_slist_next(it);
+        if (((Start*)it->data)->pin == p) start_drop(it->data);
+    }
     config_shelf_pins = g_slist_remove(config_shelf_pins, p);
     if ((im = g_hash_table_lookup(S.pin_icons, p))) RrImageUnref(im);
     g_hash_table_remove(S.pin_icons, p);
@@ -8243,6 +8614,11 @@ static void shelf_menu_execute(ObMenuEntry *e, ObMenuFrame *f, ObClient *c,
     case SM_UNPIN: unpin(menu_pin); break;
     case SM_OPEN:
         if (g_slist_find(config_shelf_pins, menu_pin)) start_pin(menu_pin);
+        break;
+    case SM_AGAIN:
+        if (sys_cmds && sys_cmds->len)
+            start_again(g_slist_find(config_shelf_pins, menu_pin) ? menu_pin :
+                        NULL, menu_client, g_ptr_array_index(sys_cmds, 0));
         break;
     default:
         if (e->id >= SM_COMMAND && sys_cmds &&
@@ -8682,13 +9058,17 @@ static void show_tile_menu(Tile *t, gint rx, gint ry)
     gchar *cmd = NULL;
     ObMenuEntry *e;
 
-    if (!shelf_menu) return;
+    /* one that only starts has nothing to do yet */
+    if (!shelf_menu || (!t->pin && !t->client)) return;
     sys_menu_begin();
     menu_pin = t->pin;
     menu_client = t->client;
     if (t->client) {
         cmd = tile_command(t);
-        sys_menu_add(_("New window"), cmd, cmd && *cmd);
+        g_ptr_array_add(sys_cmds, g_strdup(cmd ? cmd : ""));
+        e = menu_add_normal(shelf_menu, SM_AGAIN, _("New window"), NULL,
+                            FALSE);
+        e->data.normal.enabled = cmd && *cmd;
     } else
         menu_add_normal(shelf_menu, SM_OPEN, _("Open"), NULL, FALSE);
     if (t->pin)
@@ -8755,6 +9135,20 @@ void shelf_cancel_input(void)
     S.dragging = FALSE;
 }
 
+/* Where the tile held down is now, or 0 once it is gone */
+static gint pressed_tile(void)
+{
+    guint i;
+
+    for (i = 0; S.press && i < S.tiles->len; ++i) {
+        const Tile *t = &g_array_index(S.tiles, Tile, i);
+        if (t->pin == S.press_pin && (t->pin || (t->client &&
+                                                 t->client == S.press_client)))
+            return i + 1;
+    }
+    return 0;
+}
+
 gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;
@@ -8769,6 +9163,9 @@ gboolean shelf_input(const ObInputEvent *e)
         return TRUE;
     }
     if (!S.win || e->over != (guintptr)S.win) return FALSE;
+    /* the tile under the pointer is one that there is */
+    if (S.tiles_old) tick(NULL);
+    if (S.tiles_old) { place(); paint(); }
 
     switch (e->type) {
     case OB_INPUT_MOTION:
@@ -8783,10 +9180,12 @@ gboolean shelf_input(const ObInputEvent *e)
         break;
     case OB_INPUT_BUTTON_RELEASE:
         if (e->button == 1 && S.press) {
-            gint from = S.press;
+            const gint from = pressed_tile();
             S.press = 0;
             h = hit(e->x, e->y);
-            if (!S.dragging) {
+            if (!from) {
+                /* nothing to do any more */
+            } else if (!S.dragging) {
                 if (h == from) tile_click(&g_array_index(S.tiles, Tile, from - 1));
             } else if (h > 0) {
                 move_pin(from, h);
@@ -8829,6 +9228,8 @@ gboolean shelf_input(const ObInputEvent *e)
                                          S.wx + S.dock_x,
                                          S.wy + S.island_y - MENU_GAP,
                                          config_shelf_launcher);
+            session_until = 0;
+            apps_press();
             launch(cmd);
             g_free(cmd);
         } else if (h == 0 && (e->button == 1 || e->button == 3)) {
@@ -8876,6 +9277,8 @@ gboolean shelf_input(const ObInputEvent *e)
             } else if (e->button == 1) {
                 /* acts on release: a drag moves a pin instead */
                 S.press = h;
+                S.press_pin = t->pin;
+                S.press_client = t->client;
                 S.press_x = e->x;
                 S.dragging = FALSE;
             }

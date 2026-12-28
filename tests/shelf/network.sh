@@ -91,6 +91,11 @@ GLYPH=30x40+$((GX - 15))+636
 PANEL=280x60+$((PX + 10))+$((BOTTOM - 62))
 is_open() { shot now; differ now closed "$PANEL" 1500; }
 is_closed() { ! is_open; }
+# the settings that start have a tile on the shelf, which moves what is on it;
+# it goes, as these never have a window
+DOCK=150x40+350+636
+starts() { shot now; differ now closed "$DOCK" 50; }
+rests() { ! starts; }
 # of so many networks, the nth from 0; with the cable and the settings under
 row_y() { echo $((BOTTOM - 143 - 34 * ($1 - 1 - $2))); }
 row() { click $((PX + 100)) "$(row_y "$1" "$2")"; }
@@ -221,8 +226,10 @@ tell power off; tell power on; for i in 1 2 3 4 5 6 7 8 9 10 11 12; do tell del 
 # the rest
 toggle; row 4 3; until_ grep -qs settings "$WORK/settings"; ok $? "one that needs more opens the settings"
 until_ is_closed; ok $? "and the panel goes"
+until_ starts; ok $? "they show on the shelf while they start"
+away; sleep 1; until_ rests; ok $? "and no more when they end"
 rm "$WORK/settings"; toggle; settings; until_ grep -qs settings "$WORK/settings"; ok $? "so does their row"
-sleep 0.3; click "$LX" "$GY"; sleep 0.3; shot cable; differ cable closed 280x90+410+520 1500; ok $? "the cable's glyph opens the same"
+away; sleep 2; until_ rests; click "$LX" "$GY"; sleep 0.3; shot cable; differ cable closed 280x90+410+520 1500; ok $? "the cable's glyph opens the same"
 click 100 100; until_ is_closed; ok $? "a click elsewhere closes it"
 toggle; switch 4; until_ asked "Set WirelessEnabled False"; ok $? "the switch switches it off"
 sleep 0.8; switch 0; until_ asked "Set WirelessEnabled True"; ok $? "and on"

@@ -34,9 +34,13 @@ export XKB_DEFAULT_LAYOUT=us
 mkdir -p "$WORK/home"
 # themes the configurations pick (configs/*.sed)
 cp -R "$HERE/themes" "$WORK/home/.themes"
+# and the applications that they start
+mkdir -p "$WORK/home/.local/share"
+cp -R "$HERE/applications" "$WORK/home/.local/share/applications"
 start_wm() {
     rm -f "$XDG_RUNTIME_DIR"/wayland-*
     HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config \
+        XDG_DATA_HOME=$WORK/home/.local/share \
         XDG_STATE_HOME=$WORK/home/.local/state \
         XDG_DATA_DIRS=$PREFIX/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share} \
         LUMEN_BACKEND=wayland LUMEN_TEST_PROTOCOL=1 \

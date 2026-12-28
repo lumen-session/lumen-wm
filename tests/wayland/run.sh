@@ -206,6 +206,38 @@ for kind in icons icons-x11; do
 done
 CONFIG=$ROOT/data/rc.xml
 
+# applications that start: a pin, and those that others say they started, on a
+# session bus of their own
+if command -v dbus-daemon >/dev/null; then
+    dbus-daemon --session --nofork --nopidfile --print-address \
+        >"$WORK/bus" 2>/dev/null &
+    bus=$!
+    i=0
+    until [ -s "$WORK/bus" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+    CONFIG=$WORK/starting.xml
+    sed "/<shelf>/,/<\/shelf>/{
+             s|<enabled>no<|<enabled>yes<|
+             s|<launcher></launcher>|<launcher>sleep 1</launcher>|
+             s|^ *<pins>|&<pin><name>Pin</name><icon>$share/other.svg</icon><command>echo x >>$WORK/pin; sleep 5</command><class>lumen-pin</class></pin>|
+             s|</shelf>|<lan>no</lan><pinsFile></pinsFile></shelf>|
+         }
+         s|^ *<keyboard>|&\\
+             <keybind key=\"W-F7\"><action name=\"Execute\"><command>sleep 60</command></action></keybind>|" \
+        "$ROOT/data/rc.xml" >"$CONFIG"
+    printf '[Desktop Entry]\nType=Application\nName=x\nExec=sleep 60\nIcon=lumen-test\n' \
+        >"$share/applications/lumen-key.desktop"
+    start_wm 1 XDG_DATA_HOME="$share" \
+        DBUS_SESSION_BUS_ADDRESS="$(cat "$WORK/bus")" \
+        DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
+    DBUS_SESSION_BUS_ADDRESS=$(cat "$WORK/bus") \
+        run_test starting "$share/applications" "$WORK/pin"
+    stop_wm
+    kill $bus
+    wait $bus 2>/dev/null
+    rm "$share/applications/lumen-key.desktop"
+    CONFIG=$ROOT/data/rc.xml
+fi
+
 # windows and popups that come and go; only with OpenGL, and as the last rule
 # for them says; in any encoding, and with the settings of a rule in any order
 mkdir -p "$WORK/home/.config/picom"
@@ -507,6 +539,15 @@ check "one that restarts while it is locked keeps its locker" \
 env=/proc/$(tail -1 "$WORK/locker/ran")/environ
 check "which runs" grep -qz '^WAYLAND_DISPLAY=' "$env"
 check "and isn't told to lock too" ! grep -qz '^LUMEN_START_LOCKED=' "$env"
+check "nor how NVIDIA's driver is to wait" ! grep -qz '^__GL_YIELD=' "$env"
+stop_wm
+# unless that was set for the whole session
+rm -f "$WORK/locker"/*
+start_wm 1 __GL_YIELD=NOTHING LUMEN_START_LOCKED="'$BUILD/locker' '$WORK/locker'"
+i=0
+until [ -s "$WORK/locker/ran" ] || [ $i -ge 50 ]; do sleep 0.1; i=$((i + 1)); done
+env=/proc/$(tail -1 "$WORK/locker/ran")/environ
+check "but one set outside stays" grep -qz '^__GL_YIELD=NOTHING$' "$env"
 stop_wm
 
 # what it cannot use: rubbish, every monitor off, values out of this world

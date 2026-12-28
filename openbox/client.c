@@ -230,6 +230,7 @@ void client_manage(ObWindowId window, ObPrompt *prompt)
     self->window = window;
     self->prompt = prompt;
     self->managed = TRUE;
+    self->managed_at = g_get_monotonic_time();
 
     /* non-zero defaults */
     /* make sure it gets updated first time */
@@ -519,6 +520,7 @@ void client_manage(ObWindowId window, ObPrompt *prompt)
 
     /* update the list hints */
     client_set_list();
+    shelf_client_shown(self);
 
     /* free the ObAppSettings shallow copy */
     g_slice_free(ObAppSettings, settings);
@@ -3346,7 +3348,7 @@ void client_close(ObClient *self)
 
     /* if closing an internal obprompt, that is just cancelling it */
     if (self->prompt) {
-        prompt_cancel(self->prompt);
+        if (prompt_alive(self->prompt)) prompt_cancel(self->prompt);
         return;
     }
 
