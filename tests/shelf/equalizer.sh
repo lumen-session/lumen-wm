@@ -10,7 +10,7 @@ set -u
 PREFIX=${1:-/usr/local}
 LUMEN=${LUMEN:-$PREFIX/bin/lumen-wm}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 # without it all this would be done to the sound server in use
 . "$ROOT/tests/shelf/pipewire.sh" || exit 1

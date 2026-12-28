@@ -15,7 +15,10 @@
    See the COPYING file for a copy of the GNU General Public License.
 */
 
+#include "appicon.h"
+#include "appstart.h"
 #include "shelf.h"
+#include "obrender/color.h"
 #include "shelf_kitty.h"
 #include "audio.h"
 #include "volume-panel.h"
@@ -80,7 +83,8 @@
 #define ISLAND_H    (TILE + 2 * PAD)
 #define ISLAND_R    16
 #define ISLAND_GAP  8
-#define ISLANDS     6     /* dock, marked windows, media, weather, Kitty, status */
+#define ISLANDS     7     /* dock, marked windows, media, weather, usage,
+                             Kitty, status */
 #define MARKED_W    66    /* the room for the label of the marked windows */
 #define EDGE_INSET  16
 #define DIVIDER_H   24
@@ -101,7 +105,15 @@
 #define TICK_MS     250
 #define HOP_US      550000   /* a hop of a tile that wants attention */
 #define HOPS        3
-#define START_HOPS  54           /* while an application starts: half a minute */
+#define START_HOPS  54           /* while a pin starts: half a minute */
+#define APP_HOPS    18           /* and any other application: ten seconds */
+#define STARTS_MAX  16           /* at once, */
+#define STARTS_TILES 3           /* and those of no pin */
+#define ENDED_US    3000000      /* from the end of what was run, when its window
+                                    may be another program's to show */
+#define BUS_US      300000       /* the word of a start may come so late */
+#define SESSION_US  10000000     /* what starts by itself with the session */
+#define APPS_US     1500000      /* the first tile waits for its menu */
 #define PULSE_US    2000000  /* then its mark fades in and out */
 #define HOP_MS      25       /* between the frames of each */
 #define PULSE_MS    100
@@ -125,6 +137,11 @@
 #define DAY_W       50   /* a day of the forecast: its glyph and temperature */
 #define DAY_GLYPH   18
 #define WPAD        16
+#define RING        32   /* of a limit, and how thick it is */
+#define RING_LINE   5
+#define RING_GAP    10   /* to what is beside it */
+#define GAUGE_GAP   18   /* between two of them */
+#define GAUGES      3
 #define KITTY_COLS 22        /* the grid kitty/sprites.py draws */
 #define KITTY_ROWS 22
 #define KITTY_PX   2
@@ -422,17 +439,32 @@ typedef struct {
 
 typedef struct {
     ObShelfPin *pin;     /* the pinned application, or NULL */
-    RrImage    *pin_icon;
-    ObClient   *client;  /* its window; NULL for a pin that is not running */
+    RrImage    *pin_icon;    /* or that of one that starts, without a pin */
+    ObClient   *client;  /* its window; NULL for a pin that is not running, and
+                            for an application that starts */
     gint        x;       /* in window coordinates */
     gint64      alert;   /* since when it wants attention, or 0 */
     gint64      start, rest;   /* it starts since when, and until when */
+    const gchar *label;  /* of one that starts, without pin or window: its
+                            Start's */
 } Tile;
 
-/* A pin that was clicked and has no window yet */
+/* An application that somebody started and has no window yet. With neither pin
+   nor app it isn't known which one, and nothing shows. */
 typedef struct {
-    ObShelfPin *pin;
+    guint       serial;
+    ObShelfPin *pin;     /* its pin, or NULL */
+    ObApp      *app;     /* or what else is known of it, or NULL */
+    RrImage    *icon;
+    ObClient   *beside;  /* the window whose menu it was started from */
+    const ObClient *tile;     /* the window whose tile hops, for layout() */
+    const ObClient *focus;    /* the one in use when it was started */
+    gchar      *id;      /* its startup id, or NULL */
     GPid        pid;     /* of its command, or 0 once that ended well */
+    gboolean    child;   /* which is ours: we are told how it ended */
+    gboolean    landed;  /* it is in its last hop */
+    gint64      from;    /* a window that came after this is a new one */
+    gint64      ended;   /* when its command did, or 0 */
     gint64      since, until;
 } Start;
 
@@ -465,13 +497,22 @@ typedef struct {
     gchar *day, *temp, *glyph;
 } Day;
 
+/* How much of a limit is used */
+typedef struct {
+    gchar   *label;
+    gdouble  used;       /* 0 to 100 */
+    gint64   again;      /* when it starts again; 0 when it has */
+    gchar   *left;       /* until then */
+} Gauge;
+
 static struct {
     ObWindowId           win;
-    Feed             media, weather, net, vol;
+    Feed             media, weather, usage, net, vol;
     gboolean         has_media, has_weather;
     gchar           *art_file;   /* the picture the media island shows */
     RrImage         *art;
     gint             media_x, media_w, weather_x, weather_w;
+    gint             usage_x, usage_w, gauge_w;
     gint             kitty_x, kitty_w;   /* Kitty's island, 0 wide when off */
     gint             text_w;     /* the title's room in the media island */
     gboolean         argb;       /* a compositor is running */
@@ -506,10 +547,15 @@ static struct {
     gint64           net_zoom;   /* when that changed, or 0 */
     gint             net_dir;
     GArray          *tiles;      /* Tile, the dock's app tiles */
+    gboolean         tiles_old;  /* they name a pin or a start that is gone */
     GHashTable      *pin_icons;  /* ObShelfPin* -> RrImage* (or NULL) */
     gint             hover;      /* -1 nothing, 0 the apps tile, n the nth app */
     gchar           *sig;
     gint             press, press_x;  /* a tile held down with button 1 */
+    const ObShelfPin *press_pin;      /* whose it is: the tiles may change */
+    const ObClient  *press_client;
+    gint64           apps_until; /* the first tile stays pressed, or 0 */
+    gint64           apps_was;   /* start_menu_since() when it was */
     gboolean         dragging;
     gint             batt_pct;   /* -1 when there is no battery */
     gboolean         batt_charging;
@@ -612,6 +658,235 @@ static void shadow(cairo_t *cr, gdouble x, gdouble y, gdouble w, gdouble h,
     cairo_surface_destroy(mask);
 }
 
+/* The colour to draw behind a text of colour C; FALSE if there is none, or it
+   is too near to the text's and would only smear it. */
+static gboolean text_effect(const ObTextEffect *e, const Rgb *c, Rgb *out)
+{
+    if (!e->on) return FALSE;
+    if (!parse_hex(e->color, out)) out->r = out->g = out->b = 0;
+    return ABS(0.3 * (c->r - out->r) + 0.59 * (c->g - out->g) +
+               0.11 * (c->b - out->b)) > 0.4;
+}
+
+/* Shows a text in the current colour, over the shadow and the outline of the
+   configuration, to be read on glass with anything behind. lumen_theme.py's
+   draw_text() paints the same. */
+void shelf_show_text(cairo_t *cr, PangoLayout *l)
+{
+    static const struct { gdouble width, alpha; } soft[] = {
+        { 1, 0.2 }, { 0.6, 0.35 }, { 0.25, 0.6 }
+    };
+    const ObTextEffect *sh = &config_shelf_text_shadow;
+    const ObTextEffect *ol = &config_shelf_text_outline;
+    Rgb c, sc, oc;
+    gdouble a, x, y;
+    gboolean shade, line;
+    guint i;
+
+    if ((sh->on || ol->on) &&
+        cairo_pattern_get_rgba(cairo_get_source(cr), &c.r, &c.g, &c.b, &a) ==
+        CAIRO_STATUS_SUCCESS)
+    {
+        const gdouble thick = ol->on ? 2 * ol->size : 0;
+
+        shade = text_effect(sh, &c, &sc);
+        line = text_effect(ol, &c, &oc);
+        cairo_get_current_point(cr, &x, &y);
+        cairo_save(cr);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        if (shade) {
+            const gdouble s = sh->strength / 100.0 * a;
+
+            cairo_new_path(cr);
+            cairo_move_to(cr, x + sh->distance, y + sh->distance);
+            pango_cairo_layout_path(cr, l);
+            for (i = 0; sh->size && i < G_N_ELEMENTS(soft); ++i) {
+                set_rgb(cr, sc, soft[i].alpha * s);
+                cairo_set_line_width(cr, (line ? thick : 0) +
+                                     2 * sh->size * soft[i].width);
+                cairo_stroke_preserve(cr);
+            }
+            set_rgb(cr, sc, s);
+            if (line) {
+                cairo_set_line_width(cr, thick);
+                cairo_stroke_preserve(cr);
+            }
+            cairo_fill(cr);
+        }
+        if (line) {
+            cairo_new_path(cr);
+            cairo_move_to(cr, x, y);
+            pango_cairo_layout_path(cr, l);
+            set_rgb(cr, oc, ol->strength / 100.0 * a);
+            cairo_set_line_width(cr, thick);
+            cairo_stroke(cr);
+        }
+        cairo_new_path(cr);
+        cairo_restore(cr);
+        cairo_move_to(cr, x, y);
+    }
+    pango_cairo_show_layout(cr, l);
+}
+
+/* Around what draws an icon or a graphic in the w x h at x, y: back() puts it
+   over the same shadow and outline as shelf_show_text(), whatever its shape. ink:
+   the colour of the texts beside it. */
+typedef struct { gboolean shade, line; Rgb sc, oc; } Back;
+
+static Back back_begin(cairo_t *cr, gdouble x, gdouble y, gdouble w, gdouble h,
+                       Rgb ink)
+{
+    const ObTextEffect *sh = &config_shelf_text_shadow;
+    const ObTextEffect *ol = &config_shelf_text_outline;
+    Back b;
+
+    b.shade = text_effect(sh, &ink, &b.sc);
+    b.line = text_effect(ol, &ink, &b.oc);
+    if (b.shade || b.line) {
+        const gdouble m = 2 + (b.line ? ol->size : 0) +
+            (b.shade ? sh->distance + 2 * sh->size : 0);
+
+        cairo_save(cr);
+        cairo_new_path(cr);
+        cairo_rectangle(cr, x - m, y - m, w + 2 * m, h + 2 * m);
+        cairo_clip(cr);
+        cairo_push_group(cr);
+    }
+    return b;
+}
+
+/* a, w x h, grown by r pixels to every side */
+static guint8 *grown(const guint8 *a, gint w, gint h, gdouble r)
+{
+    guint8 *out = g_memdup2(a, w * h);
+    const gint n = (gint)ceil(r);
+    gint dx, dy, x, y;
+
+    for (dy = -n; dy <= n; ++dy)
+        for (dx = -n; dx <= n; ++dx) {
+            const guint part =
+                256 * CLAMP(r + 1 - sqrt(dx * dx + dy * dy), 0, 1);
+            const gint x0 = MAX(0, dx), x1 = MIN(w, w + dx);
+
+            if (!part) continue;
+            for (y = MAX(0, dy); y < MIN(h, h + dy); ++y) {
+                const guint8 *from = a + (y - dy) * w - dx;
+                guint8 *to = out + y * w;
+                for (x = x0; x < x1; ++x) {
+                    const guint8 v = from[x] * part >> 8;
+                    to[x] = MAX(to[x], v);
+                }
+            }
+        }
+    return out;
+}
+
+/* Paints a, w x h, in a colour where the group at is, d pixels lower and to
+   the right */
+static void back_paint(cairo_t *cr, cairo_pattern_t *at, const guint8 *a,
+                       gint w, gint h, gdouble d, Rgb c, gdouble alpha)
+{
+    cairo_surface_t *group, *mask = cairo_image_surface_create(
+        CAIRO_FORMAT_A8, w, h);
+    const gint stride = cairo_image_surface_get_stride(mask);
+    guint8 *data = cairo_image_surface_get_data(mask);
+    cairo_pattern_t *p;
+    cairo_matrix_t to;
+    gdouble ox, oy;
+    gint y;
+
+    if (data) {
+        for (y = 0; y < h; ++y) memcpy(data + y * stride, a + y * w, w);
+        cairo_surface_mark_dirty(mask);
+        cairo_pattern_get_surface(at, &group);
+        cairo_surface_get_device_offset(group, &ox, &oy);
+        cairo_surface_set_device_offset(mask, ox + d, oy + d);
+        p = cairo_pattern_create_for_surface(mask);
+        cairo_pattern_get_matrix(at, &to);
+        cairo_pattern_set_matrix(p, &to);
+        set_rgb(cr, c, alpha);
+        cairo_mask(cr, p);
+        cairo_pattern_destroy(p);
+    }
+    cairo_surface_destroy(mask);
+}
+
+static void back(cairo_t *cr, Back b)
+{
+    const ObTextEffect *sh = &config_shelf_text_shadow;
+    const ObTextEffect *ol = &config_shelf_text_outline;
+    cairo_pattern_t *group;
+    cairo_surface_t *img;
+    gint w, h;
+
+    if (!b.shade && !b.line) return;
+    group = cairo_pop_group(cr);
+    if (cairo_pattern_get_surface(group, &img) == CAIRO_STATUS_SUCCESS &&
+        cairo_surface_get_type(img) == CAIRO_SURFACE_TYPE_IMAGE &&
+        cairo_image_surface_get_format(img) == CAIRO_FORMAT_ARGB32 &&
+        (w = cairo_image_surface_get_width(img)) > 0 &&
+        (h = cairo_image_surface_get_height(img)) > 0)
+    {
+        guint8 *a = g_malloc(w * h);
+        gdouble k = 1, k0 = 0;    /* the pixels of a unit: some are drawn larger */
+        guint8 *whole = NULL, top = 0;
+        gint x, y;
+
+        cairo_user_to_device_distance(cr, &k, &k0);
+        k = hypot(k, k0);
+        cairo_surface_flush(img);
+        for (y = 0; y < h; ++y) {
+            const guint32 *row = (const guint32*)
+                (cairo_image_surface_get_data(img) +
+                 y * cairo_image_surface_get_stride(img));
+            for (x = 0; x < w; ++x) {
+                a[y * w + x] = row[x] >> 24;
+                top = MAX(top, a[y * w + x]);
+            }
+        }
+        if (b.line) {
+            guint8 *more = grown(a, w, h, ol->size * k);
+            whole = a;
+            a = more;
+        }
+        if (b.shade) {
+            guint8 *soft = g_memdup2(a, w * h);
+            const gint r = sh->size ? MAX(1, (gint)(sh->size * k / 2 + 0.5)) : 0;
+
+            box_blur(soft, w, h, r);
+            /* thin lines blurred are faint */
+            for (x = 0; r && x < w * h; ++x)
+                soft[x] = 255 - (255 - soft[x]) * (255 - soft[x]) / 255;
+            back_paint(cr, group, soft, w, h, sh->distance * k, b.sc,
+                       sh->strength / 100.0);
+            g_free(soft);
+        }
+        if (b.line) {
+            /* only around what is faded: through it the outline would show */
+            for (x = 0; top < 160 && x < w * h; ++x) a[x] -= whole[x];
+            back_paint(cr, group, a, w, h, 0, b.oc, ol->strength / 100.0);
+        }
+        g_free(whole);
+        g_free(a);
+    }
+    cairo_set_source(cr, group);
+    cairo_paint(cr);
+    cairo_pattern_destroy(group);
+    cairo_restore(cr);
+}
+
+void shelf_show_picture(cairo_t *cr, cairo_surface_t *alone,
+                        const struct _RrColor *ink)
+{
+    const Rgb c = { ink->r / 255.0, ink->g / 255.0, ink->b / 255.0 };
+    const Back b = back_begin(cr, 0, 0, cairo_image_surface_get_width(alone),
+                              cairo_image_surface_get_height(alone), c);
+
+    cairo_set_source_surface(cr, alone, 0, 0);
+    cairo_paint(cr);
+    back(cr, b);
+}
+
 static PangoLayout *text(cairo_t *cr, const gchar *str, gdouble px,
                          PangoWeight weight)
 {
@@ -670,7 +945,7 @@ static void centred_text(cairo_t *cr, const gchar *str, gdouble px,
     pango_layout_get_pixel_extents(l, &ink, &logical);
     set_rgb(cr, col, alpha);
     cairo_move_to(cr, cx - logical.width / 2.0, cy - logical.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -705,7 +980,7 @@ static gdouble steady_text(cairo_t *cr, const gchar *str, gdouble px,
             gdouble off = g_ascii_isdigit(*c) ? (cell - w) / 2.0 : 0;
             cairo_move_to(cr, x + off,
                           cy - (gdouble)r.height / PANGO_SCALE / 2.0);
-            pango_cairo_show_layout(cr, l);
+            shelf_show_text(cr, l);
         }
         x += g_ascii_isdigit(*c) ? cell : w;
         c += n;
@@ -747,6 +1022,7 @@ static void glyph_wifi(cairo_t *cr, gdouble x, gdouble y, Rgb ink, gint waves)
     static const gdouble radius[] = { 4.8, 8.5, 13 };
     static const gdouble middle[] = { 18.5, 19, 18.5 };
     gint i;
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
 
     cairo_push_group(cr);
     glyph_begin(cr, x, y, ink);
@@ -766,10 +1042,13 @@ static void glyph_wifi(cairo_t *cr, gdouble x, gdouble y, Rgb ink, gint waves)
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint_with_alpha(cr, waves < 0 ? 0.5 : 1);
+    back(cr, b);
 }
 
 static void glyph_lan(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     glyph_begin(cr, x, y, ink);
     cairo_rectangle(cr, 9, 2, 6, 6);
     cairo_rectangle(cr, 2, 16, 6, 6);
@@ -779,6 +1058,7 @@ static void glyph_lan(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
     cairo_move_to(cr, 12, 12); cairo_line_to(cr, 12, 8);
     cairo_stroke(cr);
     cairo_restore(cr);
+    back(cr, b);
 }
 
 /* A small arrow centred on x, y: not every font has one */
@@ -786,6 +1066,7 @@ static void glyph_arrow(cairo_t *cr, gdouble x, gdouble y, gboolean up,
                         Rgb ink, gdouble alpha)
 {
     gdouble d = up ? -1 : 1;
+    const Back b = back_begin(cr, x - 4, y - 5, 8, 10, ink);
 
     cairo_new_path(cr);
     cairo_save(cr);
@@ -798,12 +1079,15 @@ static void glyph_arrow(cairo_t *cr, gdouble x, gdouble y, gboolean up,
     cairo_line_to(cr, x + 2.5, y + d);
     cairo_stroke(cr);
     cairo_restore(cr);
+    back(cr, b);
 }
 
 /* A wave less when it is low, none at 0; a level of -1 is not known */
 static void glyph_volume(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
                          gint level, gboolean muted)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     cairo_push_group(cr);
     glyph_begin(cr, x, y, ink);
     cairo_move_to(cr, 11, 4.7); cairo_line_to(cr, 6.5, 9); cairo_line_to(cr, 3, 9);
@@ -821,11 +1105,14 @@ static void glyph_volume(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint(cr);
+    back(cr, b);
 }
 
 static void glyph_mic(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
                       gboolean muted)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     cairo_push_group(cr);
     glyph_begin(cr, x, y, ink);
     rrect(cr, 9, 2, 6, 13, 3);
@@ -841,12 +1128,15 @@ static void glyph_mic(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint(cr);
+    back(cr, b);
 }
 
 /* on: 0 it is off, 1 on, 2 with something connected */
 static void glyph_bluetooth(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
                             Rgb accent, gint on)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     cairo_push_group(cr);
     glyph_begin(cr, x, y, ink);
     cairo_move_to(cr, 7, 7); cairo_line_to(cr, 17, 17);
@@ -863,11 +1153,14 @@ static void glyph_bluetooth(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
     cairo_restore(cr);
     cairo_pop_group_to_source(cr);
     cairo_paint_with_alpha(cr, on ? 1 : 0.5);
+    back(cr, b);
 }
 
 static void glyph_battery(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
                           gint pct, gboolean charging)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     glyph_begin(cr, x, y, ink);
     rrect(cr, 2, 6.5, 17, 11, 2.5);
     cairo_stroke(cr);
@@ -882,20 +1175,26 @@ static void glyph_battery(cairo_t *cr, gdouble x, gdouble y, Rgb ink,
         cairo_fill(cr);
     }
     cairo_restore(cr);
+    back(cr, b);
 }
 
 static void glyph_power(cairo_t *cr, gdouble x, gdouble y, Rgb ink)
 {
+    const Back b = back_begin(cr, x, y, GLYPH, GLYPH, ink);
+
     glyph_begin(cr, x, y, ink);
     cairo_move_to(cr, 12, 2); cairo_line_to(cr, 12, 12); cairo_stroke(cr);
     cairo_new_path(cr);
     cairo_arc(cr, 12, 13, 9, -G_PI * 0.30, G_PI * 1.30 - 2 * G_PI + 2 * G_PI);
     cairo_stroke(cr);
     cairo_restore(cr);
+    back(cr, b);
 }
 
 static void glyph_apps(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
 {
+    const Back b = back_begin(cr, cx - 8, cy - 8, 16, 16, ink);
+
     gint i;
     for (i = 0; i < 4; ++i) {
         cairo_arc(cr, cx + (i % 2 ? 5 : -5), cy + (i / 2 ? 5 : -5), 2.6, 0,
@@ -903,6 +1202,7 @@ static void glyph_apps(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
         set_rgb(cr, ink, 1);
         cairo_fill(cr);
     }
+    back(cr, b);
 }
 
 /* The picture of an icon that suits a size */
@@ -1015,20 +1315,6 @@ static void guest_free(Guest *g)
     g_slice_free(Guest, g);
 }
 
-/* A desktop file's command without its field codes (%u...): nothing is opened
-   with it */
-static gchar *plain_command(const gchar *exec)
-{
-    GString *s = g_string_new(NULL);
-
-    for (; exec && *exec; ++exec) {
-        if (*exec != '%') g_string_append_c(s, *exec);
-        else if (!*++exec) break;
-        else if (*exec == '%') g_string_append_c(s, '%');
-    }
-    return g_strstrip(g_string_free(s, FALSE));
-}
-
 /* Whose window it is when it isn't its class's, or NULL */
 static const Guest *guest_of(const ObClient *c)
 {
@@ -1062,7 +1348,7 @@ static const Guest *guest_of(const ObClient *c)
             g->name = g_key_file_get_locale_string(kf, "Desktop Entry", "Name",
                                                    NULL, NULL);
             g->icon = g_key_file_get_string(kf, "Desktop Entry", "Icon", NULL);
-            g->command = plain_command(exec);
+            g->command = app_plain_command(exec);
             g_free(exec);
         }
         g_free(wm);
@@ -1083,7 +1369,7 @@ static const gchar *tile_label(const Tile *t)
         if (g && g->name && *g->name) return g->name;
         return c->class && *c->class ? c->class : c->name;
     }
-    return t->pin ? t->pin->command : NULL;
+    return t->pin ? t->pin->command : t->label;
 }
 
 static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
@@ -1094,7 +1380,9 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
     cairo_surface_t *ic = icon_scaled(t->pin_icon ? t->pin_icon :
                                       c ? c->icon_set : NULL, TILE, TILE,
                                       TRUE);
+    Back b;
 
+    if (ic) b = back_begin(cr, x, y, TILE, TILE, m->ink);
     cairo_save(cr);
     rrect(cr, x, y, TILE, TILE, TILE_RADIUS);
     cairo_clip(cr);
@@ -1115,6 +1403,7 @@ static void draw_tile(cairo_t *cr, const Tile *t, gdouble x, gdouble y,
                      y + TILE / 2.0, m->ink, iconic ? 0.5 : 1);
     }
     cairo_restore(cr);
+    if (ic) back(cr, b);
 }
 
 /* A status icon, centred in its column; its first letter when the
@@ -1134,6 +1423,8 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
     }
     cairo_save(cr);
     if (ic) {
+        const Back b = back_begin(cr, ox, oy, TRAY_ICON, TRAY_ICON, m->ink);
+
         if (symbolic) {
             set_rgb(cr, m->ink, 1);
             cairo_mask_surface(cr, ic, ox, oy);
@@ -1141,6 +1432,7 @@ static void draw_tray_item(cairo_t *cr, const ObTrayItem *it, gdouble x,
             cairo_set_source_surface(cr, ic, ox, oy);
             cairo_paint(cr);
         }
+        back(cr, b);
     } else {
         gchar init[8] = "";
         init[g_unichar_to_utf8(g_unichar_toupper(
@@ -1279,6 +1571,61 @@ static void days_free(Day days[3], gint n)
     }
 }
 
+/* How long it takes, in its two largest units */
+static gchar *time_left(gint64 secs)
+{
+    const gint64 m = MAX((secs + 59) / 60, 1);
+
+    if (m >= 24 * 60)
+        return g_strdup_printf(_("%d d %d h"), (gint)(m / (24 * 60)),
+                               (gint)(m / 60 % 24));
+    if (m >= 60)
+        return g_strdup_printf(_("%d h %d min"), (gint)(m / 60),
+                               (gint)(m % 60));
+    return g_strdup_printf(_("%d min"), (gint)m);
+}
+
+static void gauges_free(Gauge *g, gint n)
+{
+    while (n--) {
+        g_free(g[n].label);
+        g_free(g[n].left);
+    }
+}
+
+/* What the usage command printed, as it is now. told: for how many seconds
+   that is known. */
+static gint gauges(Gauge g[GAUGES], gint64 *told)
+{
+    const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+    gchar *l = feed_line(&S.usage, 0);
+    gint i, n = 0;
+
+    *told = MAX(now - g_ascii_strtoll(l, NULL, 10), 0);
+    g_free(l);
+    for (i = 1; i <= GAUGES; ++i) {
+        gchar **v;
+
+        l = feed_line(&S.usage, i);
+        v = g_strsplit(l, "|", 3);
+        if (g_strv_length(v) == 3 && g_utf8_validate(v[0], -1, NULL)) {
+            const gdouble used = g_ascii_strtod(v[1], NULL);
+
+            g[n].again = g_ascii_strtoll(v[2], NULL, 10);
+            /* nothing is used of what started again */
+            if (g[n].again <= now) g[n].again = 0;
+            g[n].used = g[n].again && used > 0 ? MIN(used, 100) : 0;
+            g[n].left = g[n].again ? time_left(g[n].again - now) :
+                g_strdup("\342\200\224");
+            g[n].label = g_strdup(v[0]);
+            ++n;
+        }
+        g_strfreev(v);
+        g_free(l);
+    }
+    return n;
+}
+
 static gint text_width(cairo_t *cr, const gchar *str, gdouble px,
                        PangoWeight weight)
 {
@@ -1295,7 +1642,7 @@ static void layout_islands(void)
     cairo_surface_t *sc = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 1, 1);
     cairo_t *cr = cairo_create(sc);
 
-    S.media_w = S.weather_w = S.kitty_w = 0;
+    S.media_w = S.weather_w = S.usage_w = S.kitty_w = 0;
     if (media_shown()) {
         gchar *title = feed_line(&S.media, 1), *artist = feed_line(&S.media, 2);
         gint tw = MAX(text_width(cr, title, 15, PANGO_WEIGHT_SEMIBOLD),
@@ -1318,6 +1665,30 @@ static void layout_islands(void)
         days_free(days, n);
         g_free(temp);
         g_free(sky);
+    }
+    if (S.usage.out) {
+        Gauge g[GAUGES];
+        gint64 told;
+        const gint n = gauges(g, &told);
+        gint i;
+
+        /* as wide as it gets, for the island not to move by the minute */
+        gchar *days = g_strdup_printf(_("%d d %d h"), 8, 88);
+        gchar *hours = g_strdup_printf(_("%d h %d min"), 8, 88);
+
+        S.gauge_w = MAX(text_width(cr, days, DATE_PX, PANGO_WEIGHT_MEDIUM),
+                        text_width(cr, hours, DATE_PX, PANGO_WEIGHT_MEDIUM));
+        for (i = 0; i < n; ++i)
+            S.gauge_w = MAX(S.gauge_w, text_width(cr, "100%", 15,
+                                                  PANGO_WEIGHT_SEMIBOLD) + 6 +
+                            text_width(cr, g[i].label, DATE_PX,
+                                       PANGO_WEIGHT_MEDIUM));
+        if (n)
+            S.usage_w = 2 * WPAD + n * (RING + RING_GAP + S.gauge_w) +
+                (n - 1) * GAUGE_GAP;
+        g_free(days);
+        g_free(hours);
+        gauges_free(g, n);
     }
     if (config_shelf_kitty) {
         /* her sprite has one size for every face, so the island never jumps */
@@ -1782,15 +2153,60 @@ static void alerts_sync(void)
     }
 }
 
-/* The end of the hop it is in */
-static void start_land(Start *s)
+/* The end of the hop that it is in at that time */
+static gint64 hop_end(const Start *s, gint64 at)
 {
-    const gint64 now = g_get_monotonic_time();
-    s->until = MIN(s->until,
-                   s->since + ((now - s->since) / HOP_US + 1) * HOP_US);
+    return s->since + (MAX(0, at - s->since) / HOP_US + 1) * HOP_US;
 }
 
-/* Those with a window by now hop no more */
+/* It hops no more after this one */
+static void start_land(Start *s)
+{
+    s->until = MIN(s->until, hop_end(s, g_get_monotonic_time()));
+    s->landed = TRUE;
+}
+
+static void start_free(gpointer data)
+{
+    Start *s = data;
+
+    app_free(s->app);
+    if (s->icon) RrImageUnref(s->icon);
+    g_free(s->id);
+    g_slice_free(Start, s);
+}
+
+static gboolean start_known(const Start *s)
+{
+    return s->pin || s->app;
+}
+
+static void start_drop(Start *s)
+{
+    S.starts = g_slist_remove(S.starts, s);
+    if (start_known(s)) S.tiles_old = TRUE;
+    start_free(s);
+}
+
+/* The window came after the application was started */
+static gboolean start_new_window(const Start *s, const ObClient *c)
+{
+    return c->managed_at >= s->from;
+}
+
+/* It is a window of that application, a new one or not */
+static gboolean start_matches(const Start *s, const ObClient *c)
+{
+    if (s->pid && (GPid)c->pid == s->pid) return TRUE;
+    if (s->id && c->startup_id && !strcmp(s->id, c->startup_id)) return TRUE;
+    if (s->pin && pin_matches(s->pin, c)) return TRUE;
+    if (!s->app) return FALSE;
+    /* it shows in whichever terminal there is */
+    if (s->app->terminal && start_new_window(s, c)) return TRUE;
+    return app_has_window(s->app, guest_of(c) ? NULL : c->class, c->name);
+}
+
+/* Those with a new window by now hop no more, nor those that won't have one */
 static void starts_sync(void)
 {
     const gint64 now = g_get_monotonic_time();
@@ -1799,14 +2215,31 @@ static void starts_sync(void)
 
     for (it = S.starts; it; it = next) {
         Start *s = it->data;
+        gboolean other = FALSE;
+
         next = g_slist_next(it);
         if (now >= s->until) {
-            S.starts = g_slist_delete_link(S.starts, it);
-            g_slice_free(Start, s);
+            start_drop(s);
             continue;
         }
-        for (l = client_list; l; l = g_list_next(l))
-            if (pin_matches(s->pin, l->data)) { start_land(s); break; }
+        if (!start_known(s) || s->landed) continue;
+        for (l = client_list; l && !s->landed; l = g_list_next(l)) {
+            const ObClient *c = l->data;
+            if (!start_matches(s, c)) continue;
+            /* or it only told the one that runs to show what it has */
+            if (start_new_window(s, c) ||
+                (s->ended && c == focus_client && c != s->focus))
+                start_land(s);
+            other = TRUE;
+        }
+        if (s->pid && !s->child && kill(s->pid, 0) && errno == ESRCH) {
+            s->pid = 0;
+            s->ended = now;
+        }
+        /* a pin's command may leave the application running, and then nobody
+           can tell */
+        if (s->ended && !s->landed && (other || !s->pin || !s->child))
+            s->until = MIN(s->until, hop_end(s, s->ended + ENDED_US));
     }
 }
 
@@ -1814,6 +2247,64 @@ static gint marked_label_w(void)
 {
     return config_shelf_marked_label && *config_shelf_marked_label ?
         MARKED_W : 0;
+}
+
+/* The window has a tile when no pin claims it */
+static gboolean has_tile(ObClient *c, gint64 alert)
+{
+    return !c->skip_taskbar && (c->mark || listed(c) || alert);
+}
+
+/* Which tile each application that starts and has no pin hops on: that of the
+   window it was started from, or the first of its own */
+static void starts_place(void)
+{
+    GSList *it;
+    GList *l;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        Start *s = it->data;
+
+        s->tile = NULL;
+        if (s->pin || !s->app) continue;
+        if (s->beside && has_tile(s->beside, client_alert(s->beside)))
+            s->tile = s->beside;
+        for (l = client_list; l && !s->tile; l = g_list_next(l))
+            if (start_matches(s, l->data) &&
+                has_tile(l->data, client_alert(l->data)))
+                s->tile = l->data;
+    }
+}
+
+/* The tile hops for what starts on it */
+static void tile_starts(Tile *t)
+{
+    GSList *it;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        const Start *s = it->data;
+        if (s->pin ? s->pin == t->pin : s->tile && s->tile == t->client) {
+            t->start = s->since;
+            t->rest = s->until;
+        }
+    }
+}
+
+/* The tile of one that starts and has no other to hop on */
+static gboolean tile_of_start(Start *s, Tile *t)
+{
+    if (s->pin || !s->app || s->tile) return FALSE;
+    if (!s->icon && s->app->icon) {
+        s->icon = RrImageNewFromName(ob_rr_icons, s->app->icon);
+        g_free(s->app->icon);   /* once, also when it can't be read */
+        s->app->icon = NULL;
+    }
+    memset(t, 0, sizeof *t);
+    t->pin_icon = s->icon;
+    t->start = s->since;
+    t->rest = s->until;
+    t->label = s->app->name ? s->app->name : s->app->id;
+    return TRUE;
 }
 
 static void layout(void)
@@ -1825,19 +2316,16 @@ static void layout(void)
 
     alerts_sync();
     starts_sync();
+    starts_place();
     if (S.tiles) g_array_set_size(S.tiles, 0);
     else S.tiles = g_array_new(FALSE, TRUE, sizeof(Tile));
+    S.tiles_old = FALSE;
 
     /* the pins, each with its most recently focused window if it has one */
     for (is = config_shelf_pins; is; is = g_slist_next(is)) {
         Tile t = { is->data, g_hash_table_lookup(S.pin_icons, is->data),
-                   NULL, 0, pin_alert(is->data), 0, 0 };
-        GSList *st;
+                   NULL, 0, pin_alert(is->data), 0, 0, NULL };
 
-        for (st = S.starts; st; st = g_slist_next(st)) {
-            const Start *s = st->data;
-            if (s->pin == t.pin) { t.start = s->since; t.rest = s->until; }
-        }
         /* or the one that wants attention, wherever it is */
         for (it = t.alert ? client_list : NULL; it; it = g_list_next(it)) {
             ObClient *c = it->data;
@@ -1861,18 +2349,28 @@ static void layout(void)
                 t.client = it->data;
                 break;
             }
+        tile_starts(&t);
         g_array_append_val(S.tiles, t);
         ++n;
     }
     /* then the windows no pin claims */
     for (it = client_list; it; it = g_list_next(it)) {
-        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
-        if ((listed(t.client) || (t.alert && !t.client->skip_taskbar)) &&
-            !t.client->mark && !pinned(t.client))
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0,
+                   NULL };
+        if (has_tile(t.client, t.alert) && !t.client->mark &&
+            !pinned(t.client))
         {
+            tile_starts(&t);
             g_array_append_val(S.tiles, t);
             ++n;
         }
+    }
+    /* then what has no window yet, where its first one will be */
+    for (is = S.starts; is; is = g_slist_next(is)) {
+        Tile t;
+        if (!tile_of_start(is->data, &t)) continue;
+        g_array_append_val(S.tiles, t);
+        ++n;
     }
 
     S.dock_w = 2 * PAD + TILE;
@@ -1881,8 +2379,10 @@ static void layout(void)
     /* the marked windows, from every desktop: after the dock's tiles */
     dock_n = n;
     for (it = client_list; it; it = g_list_next(it)) {
-        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0 };
+        Tile t = { NULL, NULL, it->data, 0, client_alert(it->data), 0, 0,
+                   NULL };
         if (t.client->mark && !t.client->skip_taskbar) {
+            tile_starts(&t);
             g_array_append_val(S.tiles, t);
             ++n;
         }
@@ -1903,6 +2403,7 @@ static void layout(void)
     if (S.marked_w) row_w += ISLAND_GAP + S.marked_w;
     if (S.media_w) row_w += ISLAND_GAP + S.media_w;
     if (S.weather_w) row_w += ISLAND_GAP + S.weather_w;
+    if (S.usage_w) row_w += ISLAND_GAP + S.usage_w;
     if (S.kitty_w) row_w += ISLAND_GAP + S.kitty_w;
     row_x = mon->x + (mon->width - row_w) / 2;
     bottom = mon->y + mon->height;
@@ -1920,6 +2421,8 @@ static void layout(void)
     if (S.media_w) x += S.media_w + ISLAND_GAP;
     S.weather_x = x;
     if (S.weather_w) x += S.weather_w + ISLAND_GAP;
+    S.usage_x = x;
+    if (S.usage_w) x += S.usage_w + ISLAND_GAP;
     S.kitty_x = x;
     if (S.kitty_w) x += S.kitty_w + ISLAND_GAP;
     S.status_x = x;
@@ -1942,6 +2445,8 @@ static void layout(void)
 /* Glyphs of the media buttons: filled, centred on (cx, cy), 12 px high. */
 static void glyph_prev(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
 {
+    const Back b = back_begin(cr, cx - 7, cy - 7, 14, 14, ink);
+
     set_rgb(cr, ink, 1);
     cairo_rectangle(cr, cx - 6, cy - 6, 2, 12);
     cairo_fill(cr);
@@ -1950,10 +2455,13 @@ static void glyph_prev(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
     cairo_line_to(cr, cx - 3, cy);
     cairo_close_path(cr);
     cairo_fill(cr);
+    back(cr, b);
 }
 
 static void glyph_next(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
 {
+    const Back b = back_begin(cr, cx - 7, cy - 7, 14, 14, ink);
+
     set_rgb(cr, ink, 1);
     cairo_rectangle(cr, cx + 4, cy - 6, 2, 12);
     cairo_fill(cr);
@@ -1962,25 +2470,32 @@ static void glyph_next(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
     cairo_line_to(cr, cx + 3, cy);
     cairo_close_path(cr);
     cairo_fill(cr);
+    back(cr, b);
 }
 
 static void glyph_pause(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
 {
+    const Back b = back_begin(cr, cx - 7, cy - 7, 14, 14, ink);
+
     set_rgb(cr, ink, 1);
     rrect(cr, cx - 5, cy - 6, 3.5, 12, 1);
     cairo_fill(cr);
     rrect(cr, cx + 1.5, cy - 6, 3.5, 12, 1);
     cairo_fill(cr);
+    back(cr, b);
 }
 
 static void glyph_play(cairo_t *cr, gdouble cx, gdouble cy, Rgb ink)
 {
+    const Back b = back_begin(cr, cx - 7, cy - 7, 14, 14, ink);
+
     set_rgb(cr, ink, 1);
     cairo_move_to(cr, cx - 4, cy - 7);
     cairo_line_to(cr, cx - 4, cy + 7);
     cairo_line_to(cr, cx + 7, cy);
     cairo_close_path(cr);
     cairo_fill(cr);
+    back(cr, b);
 }
 
 static void cloud_shape(cairo_t *cr, gdouble cx, gdouble cy, gdouble k)
@@ -2003,6 +2518,7 @@ static void glyph_weather(cairo_t *cr, const gchar *kind, gdouble cx,
                      !strcmp(kind, "rain") || !strcmp(kind, "snow") ||
                      !strcmp(kind, "storm");
     gint i;
+    const Back b = back_begin(cr, cx - 12, cy - 12, 24, 24, ink);
 
     cairo_save(cr);
     set_rgb(cr, ink, 1);
@@ -2063,6 +2579,7 @@ static void glyph_weather(cairo_t *cr, const gchar *kind, gdouble cx,
         cairo_stroke(cr);
     }
     cairo_restore(cr);
+    back(cr, b);
 }
 
 static void paint_media(cairo_t *cr, const Material *m, gint y)
@@ -2074,8 +2591,10 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
     gint i;
     gboolean playing = media_playing();
     cairo_surface_t *ic = icon_scaled(S.art, ART, ART, TRUE);
+    Back b;
 
     /* the cover, or a note on a tinted square */
+    if (ic) b = back_begin(cr, x, y + PAD, ART, ART, m->ink);
     cairo_save(cr);
     rrect(cr, x, y + PAD, ART, ART, 9);
     cairo_clip(cr);
@@ -2087,6 +2606,7 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
         cairo_paint(cr);
     }
     cairo_restore(cr);
+    if (ic) back(cr, b);
 
     /* title over artist */
     x += ART + 12;
@@ -2096,14 +2616,14 @@ static void paint_media(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, x, cy - 1 - lg.height);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     l = text(cr, artist, 13, PANGO_WEIGHT_NORMAL);
     pango_layout_set_width(l, S.text_w * PANGO_SCALE);
     pango_layout_set_ellipsize(l, PANGO_ELLIPSIZE_END);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, cy + 1);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     g_free(title);
     g_free(artist);
@@ -2138,7 +2658,7 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, x, at.large - lg.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
     l = text(cr, sky, DATE_PX, PANGO_WEIGHT_MEDIUM);
     pango_layout_set_width(l, lw * PANGO_SCALE);
@@ -2146,7 +2666,7 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     pango_layout_get_pixel_extents(l, &ink, &lg);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, at.small - lg.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 
     if (n) {
@@ -2173,6 +2693,66 @@ static void paint_weather(cairo_t *cr, const Material *m, gint y)
     days_free(days, n);
     g_free(temp);
     g_free(sky);
+}
+
+/* The accent, until there is little left */
+static Rgb gauge_colour(const Material *m, gdouble used)
+{
+    static const Rgb orange = { 0.96, 0.58, 0.16 }, red = { 0.93, 0.27, 0.27 };
+
+    return used >= 90 ? red : used >= 75 ? orange : m->accent;
+}
+
+/* A ring for each limit, which closes as it is used; beside it how much that
+   is, and under it when it starts again. How old that is only its card says:
+   on glass what is faded can't be read. */
+static void paint_usage(cairo_t *cr, const Material *m, gint y)
+{
+    const Lines at = island_lines(cr, y);
+    const gdouble cy = y + ISLAND_H / 2.0, r = (RING - RING_LINE) / 2.0;
+    gdouble x = S.usage_x + WPAD;
+    Gauge g[GAUGES];
+    gint64 told;
+    const gint n = gauges(g, &told);
+    gint i;
+
+    cairo_save(cr);
+    cairo_set_line_width(cr, RING_LINE);
+    for (i = 0; i < n; ++i) {
+        const gdouble cx = x + RING / 2.0, tx = x + RING + RING_GAP;
+        gchar *used = g_strdup_printf("%.0f%%", g[i].used);
+        gint w;
+        const Back b = back_begin(cr, x, cy - RING / 2.0, RING, RING, m->ink);
+
+        cairo_new_path(cr);
+        cairo_arc(cr, cx, cy, r, 0, 2 * G_PI);
+        set_rgb(cr, m->ink, 0.16);
+        cairo_stroke(cr);
+        if (g[i].used > 0) {
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+            cairo_arc(cr, cx, cy, r, -G_PI / 2,
+                      -G_PI / 2 + 2 * G_PI * g[i].used / 100);
+            set_rgb(cr, gauge_colour(m, g[i].used), 1);
+            cairo_stroke(cr);
+            cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT);
+        }
+        back(cr, b);
+        w = text_width(cr, used, 15, PANGO_WEIGHT_SEMIBOLD);
+        centred_text(cr, used, 15, PANGO_WEIGHT_SEMIBOLD, tx + w / 2.0,
+                     at.large, m->ink, 1);
+        centred_text(cr, g[i].label, DATE_PX, PANGO_WEIGHT_MEDIUM, tx + w + 6 +
+                     text_width(cr, g[i].label, DATE_PX,
+                                PANGO_WEIGHT_MEDIUM) / 2.0,
+                     at.large + 1, m->ink, 0.62);
+        centred_text(cr, g[i].left, DATE_PX, PANGO_WEIGHT_MEDIUM, tx +
+                     text_width(cr, g[i].left, DATE_PX,
+                                PANGO_WEIGHT_MEDIUM) / 2.0,
+                     at.small, m->ink, 0.62);
+        x += RING + RING_GAP + S.gauge_w + GAUGE_GAP;
+        g_free(used);
+    }
+    cairo_restore(cr);
+    gauges_free(g, n);
 }
 
 static gboolean kitty_colour(gchar c, gdouble *r, gdouble *g, gdouble *b)
@@ -2222,6 +2802,9 @@ static void paint_kitty(cairo_t *cr, const Material *m, gint y)
 
     gint th = KITTY_ROWS * KITTY_PX;
 
+    const Back b = back_begin(cr, cx - tw / 2.0, cy - th / 2.0, tw + 14, th + 5,
+                              m->ink);
+
     /* centred in the island; the working bar goes in the room left under her */
     paint_sprite(cr, shelf_kitty_sprite(), floor(cx - tw / 2.0),
                  floor(cy - th / 2.0), off ? 0.45 : 1);
@@ -2234,6 +2817,7 @@ static void paint_kitty(cairo_t *cr, const Material *m, gint y)
         set_rgb(cr, m->accent, 1);
         cairo_fill(cr);
     }
+    back(cr, b);
 }
 
 static void update_art(void);
@@ -2244,9 +2828,11 @@ static void update_art(void);
 static cairo_surface_t *islands(const Material *m, gint y)
 {
     const gint xs[ISLANDS] = { S.dock_x, S.marked_x, S.media_x,
-                               S.weather_x, S.kitty_x, S.status_x };
+                               S.weather_x, S.usage_x, S.kitty_x,
+                               S.status_x };
     const gint ws[ISLANDS] = { S.dock_w, S.marked_w, S.media_w,
-                               S.weather_w, S.kitty_w, S.status_w };
+                               S.weather_w, S.usage_w, S.kitty_w,
+                               S.status_w };
     const gdouble a = S.argb ? config_shelf_opacity / 100.0 : 1.0;
     cairo_t *cr;
     gint i;
@@ -2512,11 +3098,12 @@ static gboolean moves(const Tile *t)
     return t->alert || t->start;
 }
 
-/* A tile's window is gone since the last layout */
+/* A tile's window, or whatever it is of, is gone since the last layout */
 static gboolean stale(void)
 {
     guint i;
 
+    if (S.tiles_old) return TRUE;
     for (i = 0; S.tiles && i < S.tiles->len; ++i) {
         const Tile *t = &g_array_index(S.tiles, Tile, i);
         if (t->client && !g_list_find(client_list, t->client)) return TRUE;
@@ -2548,6 +3135,10 @@ static void paint_frame(void)
     guint i, next = 0, bt;
 
     if (!S.ready || !S.shown || !S.base) return;
+    if (S.tiles_old) {
+        paint();    /* which places them, and comes back */
+        return;
+    }
     img = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
                                      cairo_image_surface_get_width(S.base),
                                      cairo_image_surface_get_height(S.base));
@@ -2618,9 +3209,14 @@ static void paint(void)
     /* the dock: apps tile, rule, one tile per window */
     {
         gdouble ax = S.dock_x + PAD, ay = y + PAD;
-        if (S.hover == 0) {
+        if (S.hover == 0 || S.apps_until) {
             rrect(cr, ax, ay, TILE, TILE, TILE_RADIUS);
             hover_source(cr, m, ax, ay);
+            cairo_fill(cr);
+        }
+        if (S.apps_until) {
+            rrect(cr, ax, ay, TILE, TILE, TILE_RADIUS);
+            set_rgb(cr, m->ink, 0.25);
             cairo_fill(cr);
         }
         glyph_apps(cr, ax + TILE / 2.0, ay + TILE / 2.0, m->ink);
@@ -2664,6 +3260,7 @@ static void paint(void)
 
     if (S.media_w) paint_media(cr, m, y);
     if (S.weather_w) paint_weather(cr, m, y);
+    if (S.usage_w) paint_usage(cr, m, y);
     if (S.kitty_w) paint_kitty(cr, m, y);
 
     /* the status island: clock, rule, glyphs */
@@ -2724,7 +3321,7 @@ static void paint(void)
                 glyph_arrow(cr, tx, ly, i, m->ink, 0.7);
                 set_rgb(cr, m->ink, 0.7);
                 cairo_move_to(cr, tx + 7, ly - r.height / 2.0);
-                pango_cairo_show_layout(cr, l);
+                shelf_show_text(cr, l);
                 g_object_unref(l);
             }
             gx += lan_w();
@@ -2754,6 +3351,7 @@ static void shape_input(void)
         { S.marked_x,  S.island_y, S.marked_w,  ISLAND_H },
         { S.media_x,   S.island_y, S.media_w,   ISLAND_H },
         { S.weather_x, S.island_y, S.weather_w, ISLAND_H },
+        { S.usage_x,   S.island_y, S.usage_w,   ISLAND_H },
         { S.kitty_x,   S.island_y, S.kitty_w,   ISLAND_H },
         { S.status_x,  S.island_y, S.status_w,  ISLAND_H }
     };
@@ -2788,9 +3386,11 @@ static void snapshot(void)
 static void place_backs(void)
 {
     const gint xs[ISLANDS] = { S.dock_x, S.marked_x, S.media_x,
-                               S.weather_x, S.kitty_x, S.status_x };
+                               S.weather_x, S.usage_x, S.kitty_x,
+                               S.status_x };
     const gint ws[ISLANDS] = { S.dock_w, S.marked_w, S.media_w,
-                               S.weather_w, S.kitty_w, S.status_w };
+                               S.weather_w, S.usage_w, S.kitty_w,
+                               S.status_w };
     gint i;
 
     for (i = 0; i < ISLANDS; ++i) {
@@ -2846,6 +3446,8 @@ static void resnap(guint delay)
 
 static gchar *signature(void)
 {
+    const Rect *mon =
+        screen_physical_area_monitor(screen_monitor_primary(FALSE));
     GString *g = g_string_new(NULL);
     GList *it;
     time_t now = time(NULL);
@@ -2860,15 +3462,20 @@ static gchar *signature(void)
     battery_poll();
     g_string_append_printf(g, "|%d|%d|%u|b:%d%d", covered_by_fullscreen(),
                            S.hover, S.pins_rev, S.batt_pct, S.batt_charging);
-    g_string_append_printf(g, "|t:%u", tray_revision());
+    g_string_append_printf(g, "|t:%u|p:%d", tray_revision(), !!S.apps_until);
+    /* its monitor may move, turn or change its mode */
+    g_string_append_printf(g, "|M:%d,%d,%d,%d", mon->x, mon->y, mon->width,
+                           mon->height);
     {
         GSList *a;
         for (a = S.alerts; a; a = g_slist_next(a))
             g_string_append_printf(g, "|a:%" G_GINT64_FORMAT,
                                    ((Alert*)a->data)->since);
         for (a = S.starts; a; a = g_slist_next(a))
-            g_string_append_printf(g, "|s:%" G_GINT64_FORMAT,
-                                   ((Start*)a->data)->until);
+            if (start_known(a->data))
+                g_string_append_printf(g, "|s:%u:%" G_GINT64_FORMAT,
+                                       ((Start*)a->data)->serial,
+                                       ((Start*)a->data)->until);
     }
     lan_poll();
     if (S.lan)
@@ -2880,6 +3487,17 @@ static gchar *signature(void)
         const ObNetwork *n = network_connected();
         g_string_append_printf(g, "|N:%d:%s:%u", network_powered(),
                                n ? n->key : "", n ? n->strength : 0);
+    }
+    if (S.usage.out) {
+        Gauge u[GAUGES];
+        gint64 told;
+        const gint n = gauges(u, &told);
+        gint i;
+
+        for (i = 0; i < n; ++i)
+            g_string_append_printf(g, "|u:%s:%.1f:%s", u[i].label,
+                                   u[i].used, u[i].left);
+        gauges_free(u, n);
     }
     if (config_shelf_kitty)
         g_string_append_printf(g, "|k:%s:%s", shelf_kitty_state(),
@@ -2908,6 +3526,37 @@ static void panel_close(void);
 
 static void cal_tick(void);
 
+/* When the start menu's window came, or 0 while there is none; it is known by
+   the name of its command */
+static gint64 start_menu_since(void)
+{
+    gchar *first, *name;
+    gint64 since = 0;
+    GList *it;
+
+    if (!config_shelf_launcher || !*config_shelf_launcher) return 0;
+    first = g_strndup(config_shelf_launcher,
+                      strcspn(config_shelf_launcher, " \t"));
+    name = g_path_get_basename(first);
+    for (it = client_list; it; it = g_list_next(it)) {
+        const ObClient *c = it->data;
+        if ((c->class && !g_ascii_strcasecmp(c->class, name)) ||
+            (c->name && !g_ascii_strcasecmp(c->name, name)))
+            since = MAX(since, c->managed_at);
+    }
+    g_free(name);
+    g_free(first);
+    return since;
+}
+
+/* The first tile is let go once its menu shows, or goes, or takes too long */
+static void apps_sync(void)
+{
+    if (S.apps_until && (g_get_monotonic_time() >= S.apps_until ||
+                         start_menu_since() != S.apps_was))
+        S.apps_until = 0;
+}
+
 static gboolean tick(gpointer data)
 {
     gchar *sig;
@@ -2917,6 +3566,7 @@ static gboolean tick(gpointer data)
     cal_tick();
     alerts_sync();
     starts_sync();
+    apps_sync();
     sig = signature();
     if (S.sig && !strcmp(sig, S.sig)) { g_free(sig); return TRUE; }
     g_free(S.sig);
@@ -2948,46 +3598,6 @@ static gboolean tick(gpointer data)
     return TRUE;
 }
 
-/* A pin's icon: a file, or a name found under the icon theme's folders
-   (scalable first, then the sizes, in any context directory). */
-static gchar *find_icon_file(const gchar *icon)
-{
-    static const gchar *sizes[] = { "scalable", "48x48", "64x64", "32x32",
-                                    "small", NULL };
-    static const gchar *exts[] = { "svg", "png", NULL };
-    const gchar * const *dirs = g_get_system_data_dirs();
-    gint d, z, e;
-
-    if (!icon || !*icon) return NULL;
-    if (g_path_is_absolute(icon))
-        return g_file_test(icon, G_FILE_TEST_IS_REGULAR) ?
-               g_strdup(icon) : NULL;
-    if (!config_shelf_icon_theme || !*config_shelf_icon_theme) return NULL;
-
-    for (d = 0; dirs[d]; ++d)
-        for (z = 0; sizes[z]; ++z) {
-            gchar *base = g_build_filename(dirs[d], "icons",
-                                           config_shelf_icon_theme,
-                                           sizes[z], NULL);
-            GDir *dir = g_dir_open(base, 0, NULL);
-            const gchar *ctx;
-            while (dir && (ctx = g_dir_read_name(dir)))
-                for (e = 0; exts[e]; ++e) {
-                    gchar *f = g_strdup_printf("%s/%s/%s.%s", base, ctx,
-                                               icon, exts[e]);
-                    if (g_file_test(f, G_FILE_TEST_IS_REGULAR)) {
-                        if (dir) g_dir_close(dir);
-                        g_free(base);
-                        return f;
-                    }
-                    g_free(f);
-                }
-            if (dir) g_dir_close(dir);
-            g_free(base);
-        }
-    return NULL;
-}
-
 static void load_pin_icons(void)
 {
     GSList *it;
@@ -2995,7 +3605,7 @@ static void load_pin_icons(void)
     S.pin_icons = g_hash_table_new(g_direct_hash, g_direct_equal);
     for (it = config_shelf_pins; it; it = g_slist_next(it)) {
         ObShelfPin *p = it->data;
-        gchar *file = find_icon_file(p->icon);
+        gchar *file = app_icon_file(config_shelf_icon_theme, p->icon);
         RrImage *im = file ? RrImageNewFromName(ob_rr_icons, file) : NULL;
         g_free(file);
         g_hash_table_insert(S.pin_icons, p, im);
@@ -3047,6 +3657,7 @@ static void feed_done(Feed *f, GString *buf)
 static gboolean run_is_ours(const Run *r)
 {
     return S.win && (r->feed == &S.media || r->feed == &S.weather ||
+                     r->feed == &S.usage ||
                      r->feed == &S.net || r->feed == &S.vol);
 }
 
@@ -3119,6 +3730,7 @@ static gboolean refresh_feed(Feed *f)
                                   run_child_setup, NULL, &pid, NULL, &out,
                                   NULL, NULL))
         return TRUE;
+    ob_watch_child(pid);
     f->running = TRUE;
     r = g_slice_new0(Run);
     r->feed = f;
@@ -3294,6 +3906,13 @@ static void start_feeds(void)
         S.weather.timer = g_timeout_add_seconds(S.weather.interval,
                                                 feed_timer, &S.weather);
     }
+    if (config_shelf_usage) {
+        S.usage.command = config_shelf_usage->command;
+        S.usage.interval = config_shelf_usage->interval;
+        refresh_feed(&S.usage);
+        S.usage.timer = g_timeout_add_seconds(S.usage.interval, feed_timer,
+                                              &S.usage);
+    }
 }
 
 /* Some stay when only the configuration is read again: the equalizer, for the
@@ -3315,6 +3934,7 @@ static void stop_feeds(gboolean reconfig)
     volume_clear(&S.volume);
     if (S.media.timer) g_source_remove(S.media.timer);
     if (S.weather.timer) g_source_remove(S.weather.timer);
+    if (S.usage.timer) g_source_remove(S.usage.timer);
     if (S.net.timer) g_source_remove(S.net.timer);
     if (S.vol.timer) g_source_remove(S.vol.timer);
     g_free(S.lan); g_free(S.lan_down); g_free(S.lan_up);
@@ -3323,6 +3943,7 @@ static void stop_feeds(gboolean reconfig)
     g_free(S.vol.out);
     g_free(S.media.out);
     g_free(S.weather.out);
+    g_free(S.usage.out);
     if (S.art) RrImageUnref(S.art);
     g_free(S.art_file);
 }
@@ -3434,6 +4055,27 @@ static void launch(const gchar *command)
     }
 }
 
+/* The same for one to wait for: its process, or 0 */
+static GPid run(const gchar *command)
+{
+    gchar *argv[] = { "/bin/sh", "-c", (gchar*)command, NULL };
+    GError *err = NULL;
+    GPid pid;
+
+    if (!g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD |
+                       G_SPAWN_STDOUT_TO_DEV_NULL |
+                       G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid, &err))
+    {
+        g_message("Failed to run \"%s\": %s", command, err->message);
+        g_error_free(err);
+        return 0;
+    }
+    ob_watch_child(pid);
+    return pid;
+}
+
+/* ---- what starts ---------------------------------------------------------- */
+
 /* One that fails has nothing to wait for; one that ends well may have left
    the application running */
 void shelf_child_exited(GPid pid, gint status)
@@ -3443,43 +4085,204 @@ void shelf_child_exited(GPid pid, gint status)
     equalizer_child_exited(pid);
     for (it = S.starts; it; it = g_slist_next(it)) {
         Start *s = it->data;
-        if (s->pid != pid) continue;
+        if (!s->child || s->pid != pid) continue;
         s->pid = 0;
+        s->ended = g_get_monotonic_time();
         if (status) start_land(s);
     }
 }
 
-/* Start a pin that isn't running: its tile hops until it has a window */
+/* Until when nobody but the session has started anything, or 0 */
+static gint64 session_until = -1;
+
+/* pid's application, one of our children or not, was started; which one that
+   is is still to be said. NULL when there are too many. */
+static Start *start_new(GPid pid, gboolean child)
+{
+    static guint serial = 0;
+    Start *s;
+
+    if (!S.win || g_slist_length(S.starts) >= STARTS_MAX) return NULL;
+    s = g_slice_new0(Start);
+    s->serial = ++serial;
+    s->pid = pid;
+    s->child = child;
+    s->focus = focus_client;
+    s->from = s->since = g_get_monotonic_time();
+    s->until = s->since + APP_HOPS * HOP_US;
+    S.starts = g_slist_prepend(S.starts, s);
+    return s;
+}
+
+/* It is known now which one it is: it hops, unless it does already, or ended
+   by now, or there are too many. The start may be gone after this. */
+static void start_show(Start *s)
+{
+    GSList *it, *next;
+    guint n = 0;
+
+    for (it = S.starts; it; it = next) {
+        Start *o = it->data;
+        next = g_slist_next(it);
+        if (o == s || !start_known(o)) continue;
+        if (s->pin ? o->pin == s->pin : !o->pin && s->beside == o->beside &&
+            !g_strcmp0(o->app->id, s->app->id))
+        {
+            if (!o->landed) { start_drop(s); return; }
+            start_drop(o);
+        } else if (!o->pin)
+            ++n;
+    }
+    if (s->landed || (!s->pin && n >= STARTS_TILES)) {
+        start_drop(s);
+        return;
+    }
+    s->since = g_get_monotonic_time();
+    s->until = s->since + (s->pin ? START_HOPS : APP_HOPS) * HOP_US;
+    if (S.win) tick(NULL);
+}
+
+static ObShelfPin *pin_of_app(const ObApp *app)
+{
+    GSList *it;
+
+    for (it = config_shelf_pins; it; it = g_slist_next(it)) {
+        gchar *class = pin_class(it->data);
+        const gboolean is = app_has_window(app, class, NULL);
+        g_free(class);
+        if (is) return it->data;
+    }
+    return NULL;
+}
+
+/* What was looked for, perhaps after its start was forgotten */
+static void start_found(guint serial, ObApp *app)
+{
+    GSList *it;
+    Start *s;
+
+    for (it = S.starts; it; it = g_slist_next(it))
+        if (((Start*)it->data)->serial == serial) break;
+    if (!it) {
+        app_free(app);
+        return;
+    }
+    s = it->data;
+    if (!app) {
+        start_drop(s);
+        return;
+    }
+    s->app = app;
+    s->pin = pin_of_app(app);
+    start_show(s);
+}
+
+/* An application is started by its command, which is known to open a window or
+   not */
+static void start_command(const gchar *command, GPid pid, gboolean known)
+{
+    Start *s = pid ? start_new(pid, TRUE) : NULL;
+    GSList *it;
+
+    if (!s) return;
+    for (it = config_shelf_pins; it; it = g_slist_next(it))
+        if (!strcmp(((ObShelfPin*)it->data)->command, command)) {
+            s->pin = it->data;
+            start_show(s);
+            return;
+        }
+    if (!app_find_command(command, config_shelf_icon_theme, known, s->serial,
+                          start_found))
+        start_drop(s);
+}
+
+/* Another program started one: its desktop file, its process if it said, and
+   its startup id. Any program can say anything. */
+static void start_launched(const gchar *file, gint pid, const gchar *id)
+{
+    Start *s;
+
+    if (!S.win || g_get_monotonic_time() < session_until) return;
+    if (!(s = start_new(pid, FALSE))) return;
+    s->from -= BUS_US;
+    s->id = g_strdup(id);
+    if (!app_find_file(file, config_shelf_icon_theme, s->serial, start_found))
+        start_drop(s);
+}
+
+/* Start a pin that isn't running: its tile hops until it has a window. While
+   it does the program is on its way: not once more, unless its command ended
+   a while ago. That one may never show a window, as a script that changes
+   something, and is to be run again. */
 static void start_pin(ObShelfPin *p)
 {
-    gchar *argv[] = { "/bin/sh", "-c", p->command, NULL };
     GSList *it;
     Start *s;
     GPid pid;
 
-    for (it = S.starts; it; it = g_slist_next(it))
-        if (((Start*)it->data)->pin == p) break;
-    if (it || !g_spawn_async(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD |
-                             G_SPAWN_STDOUT_TO_DEV_NULL |
-                             G_SPAWN_STDERR_TO_DEV_NULL, NULL, NULL, &pid,
-                             NULL))
-    {
-        launch(p->command);   /* hops already, or says what is wrong */
-        return;
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        s = it->data;
+        if (s->pin != p || s->landed) continue;
+        if (!s->ended || g_get_monotonic_time() - s->ended < ENDED_US) return;
+        start_drop(s);
+        break;
     }
-    s = g_slice_new0(Start);
+    session_until = 0;
+    if (!(pid = run(p->command)) || !(s = start_new(pid, TRUE))) return;
     s->pin = p;
-    s->pid = pid;
-    s->since = g_get_monotonic_time();
-    s->until = s->since + START_HOPS * HOP_US;
-    S.starts = g_slist_prepend(S.starts, s);
-    ob_watch_child(pid);
-    if (S.ready && S.shown) { place(); paint(); }
+    start_show(s);
 }
 
-static void start_free(gpointer s)
+/* One more window of a tile's application */
+static void start_again(ObShelfPin *p, ObClient *c, const gchar *command)
 {
-    g_slice_free(Start, s);
+    const GPid pid = run(command);
+    const Guest *g;
+    Start *s;
+
+    session_until = 0;
+    /* its window may have closed since the menu showed */
+    if (!p && !c) {
+        start_command(command, pid, TRUE);
+        return;
+    }
+    if (!pid || !(s = start_new(pid, TRUE))) return;
+    if (p) s->pin = p;
+    else {
+        g = guest_of(c);
+        s->app = g_slice_new0(ObApp);
+        s->app->id = g_strdup(g || !c->class ? c->name : c->class);
+        s->app->wmclass = g_strdup(g ? NULL : c->name);
+        if (!s->app->id) s->app->id = g_strdup("");
+        s->app->name = g_strdup(g ? g->name : c->class);
+        s->beside = c;
+        if ((s->icon = c->icon_set)) RrImageRef(s->icon);
+    }
+    start_show(s);
+}
+
+/* The first tile stays pressed until its menu shows */
+static void apps_press(void)
+{
+    S.apps_was = start_menu_since();
+    S.apps_until = g_get_monotonic_time() + APPS_US;
+    tick(NULL);
+}
+
+void shelf_client_shown(ObClient *c)
+{
+    if (!S.win) return;
+    /* now, as it may be gone at the next tick */
+    if (S.starts) starts_sync();
+    apps_sync();
+}
+
+void shelf_started(const gchar *command, GPid pid)
+{
+    session_until = 0;
+    if (!S.win) return;
+    if (!g_strcmp0(command, config_shelf_launcher)) apps_press();
+    else if (!app_windowless(command)) start_command(command, pid, FALSE);
 }
 
 /* ---- the windows of a tile ------------------------------------------------ */
@@ -3562,13 +4365,26 @@ static gboolean preview_find(void)
     return P.clients->len > 0;
 }
 
+/* Whether a card or menu gets its shadow, and glass, from the backend */
+static gboolean popup_effects(ObWindowId win, gint s, gint w, gint h, gint r)
+{
+    Rect body;
+
+    RECT_SET(body, s, s, w, h);
+    return ob_backend->canvas_set_effects(win, config_shelf_popup_effects && s ?
+                                          &body : NULL, r);
+}
+
 /* An empty card of w by h, with s of room around it for its shadow */
-static void card_back(cairo_t *cr, gint s, gint w, gint h)
+static void card_back(cairo_t *cr, ObWindowId win, gint s, gint w, gint h)
 {
     const gint ww = w + 2 * s, wh = h + 2 * s;
+    const gboolean effects = popup_effects(win, s, w, h, ISLAND_R);
     const Material *m = S.m;
 
-    if (s) {
+    if (effects) {
+        /* nothing: what is behind shows */
+    } else if (s) {
         shadow(cr, s, s, w, h, ISLAND_R, 8, 22, -4, m->shadow, 0.34, ww, wh);
         shadow(cr, s, s, w, h, ISLAND_R, 1, 4, 0, m->shadow, 0.22, ww, wh);
     } else {
@@ -3576,7 +4392,7 @@ static void card_back(cairo_t *cr, gint s, gint w, gint h)
         cairo_paint(cr);
     }
     rrect(cr, s, s, w, h, s ? ISLAND_R : 0);
-    set_rgb(cr, m->body, 1);
+    set_rgb(cr, m->body, effects ? config_shelf_opacity / 100.0 : 1);
     cairo_fill(cr);
     rrect(cr, s + 0.5, s + 0.5, w - 1, h - 1, s ? ISLAND_R - 0.5 : 0);
     cairo_set_line_width(cr, 1);
@@ -3603,7 +4419,7 @@ static void preview_paint(void)
     dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(dst);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-    card_back(cr, s, w, h);
+    card_back(cr, P.win, s, w, h);
     cairo_translate(cr, s, s);
 
     for (i = 0; i < P.clients->len; ++i) {
@@ -3810,6 +4626,14 @@ static void preview_input(const ObInputEvent *e)
 
 static void preview_client_gone(ObClient *c, gpointer data)
 {
+    GSList *it;
+
+    for (it = S.starts; it; it = g_slist_next(it)) {
+        Start *s = it->data;
+        if (s->beside == c) s->beside = NULL;
+        if (s->focus == c) s->focus = NULL;
+        s->tile = NULL;
+    }
     if (shots) g_hash_table_remove(shots, c);
     if (P.client == c) preview_close();
     else if (P.win && P.clients && g_ptr_array_remove(P.clients, c)) {
@@ -3835,7 +4659,7 @@ static void media_button(gint h)
     g_timeout_add(600, refresh_media_later, NULL);
 }
 
-/* ---- the cards of the weather and of the music ---------------------------- */
+/* ---- the cards of the weather, usage and music ---------------------------- */
 
 #define INFO_W      320
 #define INFO_PAD    16
@@ -3848,9 +4672,10 @@ static void media_button(gint h)
 #define INFO_GAP    12   /* and a line in its middle */
 #define INFO_ART    72
 #define INFO_BAR_H  26
+#define INFO_LIMIT_H 58  /* a limit: how much of it, and until when */
 #define INFO_TRACKS 6    /* that are seen at a time */
 
-typedef enum { INFO_NONE, INFO_WEATHER, INFO_MUSIC } InfoKind;
+typedef enum { INFO_NONE, INFO_WEATHER, INFO_USAGE, INFO_MUSIC } InfoKind;
 
 /* What an island has no room for, over it while the pointer is there */
 static struct {
@@ -3880,7 +4705,7 @@ static void info_text(cairo_t *cr, const gchar *str, gdouble px,
     pango_layout_get_pixel_extents(l, NULL, &lg);
     set_rgb(cr, S.m->ink, alpha);
     cairo_move_to(cr, x, y - lg.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -4008,7 +4833,9 @@ static gint info_music(cairo_t *cr, gint max_h)
         cairo_surface_t *ic = icon_scaled(S.art, INFO_ART, INFO_ART, TRUE);
         const gint x = INFO_PAD + INFO_ART + 14, w = INFO_W - INFO_PAD - x;
         const gboolean album = n && *n->album;
+        Back b;
 
+        if (ic) b = back_begin(cr, INFO_PAD, y, INFO_ART, INFO_ART, S.m->ink);
         cairo_save(cr);
         rrect(cr, INFO_PAD, y, INFO_ART, INFO_ART, 10);
         cairo_clip(cr);
@@ -4016,6 +4843,7 @@ static gint info_music(cairo_t *cr, gint max_h)
         else set_rgb(cr, S.m->ink, 0.14);
         cairo_paint(cr);
         cairo_restore(cr);
+        if (ic) back(cr, b);
         info_text(cr, title, 16, PANGO_WEIGHT_SEMIBOLD, PANGO_ALIGN_LEFT, x,
                   y + (album ? 14 : 24), w, 1);
         info_text(cr, artist, 13, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_LEFT, x,
@@ -4032,6 +4860,8 @@ static gint info_music(cairo_t *cr, gint max_h)
             const gdouble bx = INFO_PAD + 46, bw = INFO_IN - 92;
             const gdouble cy = y + INFO_BAR_H / 2.0;
             gchar *t = info_time(at);
+            Back b;
+
             info_text(cr, t, DATE_PX, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
                       INFO_PAD, cy, 44, 0.62);
             g_free(t);
@@ -4039,12 +4869,14 @@ static gint info_music(cairo_t *cr, gint max_h)
             info_text(cr, t, DATE_PX, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_RIGHT,
                       INFO_PAD + INFO_IN - 44, cy, 44, 0.62);
             g_free(t);
+            b = back_begin(cr, bx, cy - 2, bw, 4, S.m->ink);
             rrect(cr, bx, cy - 2, bw, 4, 2);
             set_rgb(cr, S.m->ink, 0.16);
             cairo_fill(cr);
             rrect(cr, bx, cy - 2, MAX(4, bw * at / n->length), 4, 2);
             set_rgb(cr, S.m->accent, 1);
             cairo_fill(cr);
+            back(cr, b);
         }
         y += INFO_BAR_H;
     }
@@ -4098,6 +4930,76 @@ static gint info_music(cairo_t *cr, gint max_h)
     return y + INFO_PAD;
 }
 
+/* The usage's card: the limits as bars, with the hour they start again */
+static gint info_usage(cairo_t *cr)
+{
+    const gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+    gint y = INFO_PAD, i;
+    Gauge g[GAUGES];
+    gint64 told;
+    const gint n = gauges(g, &told);
+
+    if (cr)
+        info_text(cr, _("Claude usage"), 15, PANGO_WEIGHT_SEMIBOLD,
+                  PANGO_ALIGN_LEFT, INFO_PAD, y + 10, INFO_IN, 1);
+    y += 28;
+    for (i = 0; i < n; ++i, y += INFO_LIMIT_H) {
+        gchar *name, *used, *again;
+        Back b;
+
+        if (!cr) continue;
+        name = g_strdup_printf(_("%s limit"), g[i].label);
+        used = g_strdup_printf("%.0f%%", g[i].used);
+        info_text(cr, name, 13, PANGO_WEIGHT_MEDIUM, PANGO_ALIGN_LEFT,
+                  INFO_PAD, y + 12, INFO_IN - 60, 1);
+        info_text(cr, used, 13, PANGO_WEIGHT_SEMIBOLD, PANGO_ALIGN_RIGHT,
+                  INFO_PAD + INFO_IN - 56, y + 12, 56, 1);
+        b = back_begin(cr, INFO_PAD, y + 24, INFO_IN, 6, S.m->ink);
+        rrect(cr, INFO_PAD, y + 24, INFO_IN, 6, 3);
+        set_rgb(cr, S.m->ink, 0.16);
+        cairo_fill(cr);
+        if (g[i].used > 0) {
+            rrect(cr, INFO_PAD, y + 24, MAX(6, INFO_IN * g[i].used / 100), 6,
+                  3);
+            set_rgb(cr, gauge_colour(S.m, g[i].used), 1);
+            cairo_fill(cr);
+        }
+        back(cr, b);
+        if (g[i].again) {
+            GDateTime *t = g_date_time_new_from_unix_local(g[i].again);
+            gchar *at = t ? g_date_time_format(t, _("%a %-d %b, %H:%M")) :
+                g_strdup("");
+
+            again = g_strdup_printf(_("Starts again %s, in %s"), at,
+                                    g[i].left);
+            g_free(at);
+            if (t) g_date_time_unref(t);
+        } else
+            again = g_strdup(_("It started again"));
+        info_text(cr, again, 12, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_LEFT,
+                  INFO_PAD, y + 41, INFO_IN, 0.62);
+        g_free(name);
+        g_free(used);
+        g_free(again);
+    }
+    if (cr) {
+        gchar *ago = told < 60 ? g_strdup(_("Told just now")) : NULL;
+
+        if (!ago) {
+            /* time_left() rounds up */
+            gchar *t = time_left(told / 60 * 60);
+            ago = told > now / 2 ? g_strdup("") :
+                g_strdup_printf(_("Told %s ago"), t);
+            g_free(t);
+        }
+        info_text(cr, ago, DATE_PX, PANGO_WEIGHT_NORMAL, PANGO_ALIGN_LEFT,
+                  INFO_PAD, y + 6, INFO_IN, 0.5);
+        g_free(ago);
+    }
+    gauges_free(g, n);
+    return y + 14 + INFO_PAD - 4;
+}
+
 static void info_stop(guint *id)
 {
     if (*id) g_source_remove(*id);
@@ -4124,6 +5026,9 @@ static void info_island(InfoKind kind, gint *x, gint *w)
     if (kind == INFO_WEATHER && S.weather_w) {
         *x = S.weather_x;
         *w = S.weather_w;
+    } else if (kind == INFO_USAGE && S.usage_w) {
+        *x = S.usage_x;
+        *w = S.usage_w;
     } else if (kind == INFO_MUSIC && S.media_w) {
         *x = S.media_x;
         *w = S.media_w;
@@ -4172,6 +5077,7 @@ static gboolean info_show(void)
     }
     I.area.width = INFO_W;
     I.area.height = w ? info_weather(NULL, w, max_h) :
+        I.kind == INFO_USAGE ? info_usage(NULL) :
         info_music(NULL, max_h);
     I.area.x = CLAMP(S.wx + ix + iw / 2 - INFO_W / 2, mon->x + 8,
                      MAX(mon->x + 8, mon->x + mon->width - 8 - INFO_W));
@@ -4185,9 +5091,10 @@ static gboolean info_show(void)
     dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(dst);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
-    card_back(cr, I.margin, I.area.width, I.area.height);
+    card_back(cr, I.win, I.margin, I.area.width, I.area.height);
     cairo_translate(cr, I.margin, I.margin);
     if (w) info_weather(cr, w, max_h);
+    else if (I.kind == INFO_USAGE) info_usage(cr);
     else info_music(cr, max_h);
     cairo_destroy(cr);
     weather_details_free(w);
@@ -4365,7 +5272,7 @@ static cairo_surface_t *panel_back(gint ww, gint wh)
     if (PN.back) cairo_surface_destroy(PN.back);
     PN.back = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(PN.back);
-    card_back(cr, s, w, h);
+    card_back(cr, PN.win, s, w, h);
     cairo_destroy(cr);
     return PN.back;
 }
@@ -4738,12 +5645,15 @@ static void volume_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
     const gdouble end = VOLUME_SLIDER_X +
         VOLUME_SLIDER_W * MIN(level, 100) / 100.0;
     gchar *t = d ? g_strdup_printf("%d%%", level) : g_strdup("-");
+    Back b;
 
     if (r->kind == OB_AUDIO_OUTPUT)
         glyph_volume(cr, VOLUME_PANEL_PAD + 9, cy - GLYPH / 2.0, m->ink, level,
                      muted);
     else
         glyph_mic(cr, VOLUME_PANEL_PAD + 9, cy - GLYPH / 2.0, m->ink, muted);
+    b = back_begin(cr, VOLUME_SLIDER_X - 9, cy - 9, VOLUME_SLIDER_W + 18, 18,
+                   m->ink);
     rrect(cr, VOLUME_SLIDER_X, cy - 2.5, VOLUME_SLIDER_W, 5, 2.5);
     set_rgb(cr, m->ink, 0.2);
     cairo_fill(cr);
@@ -4761,6 +5671,7 @@ static void volume_slider(cairo_t *cr, const VolumeRow *r, const Material *m)
         set_rgb(cr, muted ? m->ink : m->body, muted ? 0.5 : 1);
         cairo_stroke(cr);
     }
+    back(cr, b);
     menu_text(cr, t, ob_rr_theme->menu_font, RR_JUSTIFY_RIGHT,
               VOLUME_SLIDER_X + VOLUME_SLIDER_W + 10, r->y,
               VOLUME_PANEL_W - VOLUME_PANEL_PAD - 8 - VOLUME_SLIDER_X -
@@ -5060,7 +5971,7 @@ static void volume_press(const ObInputEvent *e, gint row)
         audio_set_default(r->kind, r->n);
     } else if (r->type == VOLUME_ROW_SETTINGS) {
         panel_close();
-        launch("lumen-settings sound");
+        start_command("lumen-settings sound", run("lumen-settings sound"), TRUE);
     } else if (r->type == VOLUME_ROW_EQ) {
         equalizer_set_on(!equalizer_on());
         volume_panel_update();
@@ -5122,6 +6033,7 @@ static void panel_switch(cairo_t *cr, const Material *m, gdouble right,
                          gdouble cy, gboolean on)
 {
     const gdouble x = right - SWITCH_W, r = SWITCH_H / 2.0;
+    const Back b = back_begin(cr, x, cy - r, SWITCH_W, SWITCH_H, m->ink);
 
     rrect(cr, x, cy - r, SWITCH_W, SWITCH_H, r);
     set_rgb(cr, on ? m->accent : m->ink, on ? 1 : 0.25);
@@ -5130,6 +6042,7 @@ static void panel_switch(cairo_t *cr, const Material *m, gdouble right,
     cairo_arc(cr, on ? x + SWITCH_W - r : x + r, cy, r - 3, 0, 2 * G_PI);
     set_rgb(cr, m->body, 1);
     cairo_fill(cr);
+    back(cr, b);
 }
 
 /* A smaller line of text, that says why something failed */
@@ -5144,7 +6057,7 @@ static void panel_small(cairo_t *cr, const gchar *str, const Material *m,
     pango_layout_get_pixel_extents(l, NULL, &r);
     set_rgb(cr, m->ink, 0.62);
     cairo_move_to(cr, x, cy - r.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -5314,7 +6227,7 @@ static void bt_draw_code(cairo_t *cr, const BtRow *r, const ObBtQuestion *q,
     }
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, cx - p.width / 2.0, cy - p.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     /* what was typed on the device already */
     if (q->entered && q->entered <= strlen(code)) {
         PangoRectangle upto;
@@ -5514,7 +6427,7 @@ static void bt_press(const ObInputEvent *e, gint row)
         break;
     case BT_ROW_SETTINGS:
         panel_close();
-        launch("lumen-settings bluetooth");
+        start_command("lumen-settings bluetooth", run("lumen-settings bluetooth"), TRUE);
         break;
     case BT_ROW_BUTTONS:
         if (!bt_question()) break;
@@ -5741,6 +6654,7 @@ static void net_draw_lock(cairo_t *cr, gdouble right, gdouble cy,
                           const Material *m)
 {
     const gdouble x = right - 9;
+    const Back b = back_begin(cr, right - 9, cy - 6, 9, 12, m->ink);
 
     cairo_new_path(cr);
     rrect(cr, x, cy - 1, 9, 6.5, 1.5);
@@ -5750,6 +6664,7 @@ static void net_draw_lock(cairo_t *cr, gdouble right, gdouble cy,
     cairo_arc(cr, x + 4.5, cy - 1.5, 2.8, G_PI, 2 * G_PI);
     cairo_set_line_width(cr, 1.4);
     cairo_stroke(cr);
+    back(cr, b);
 }
 
 static void net_draw_network(cairo_t *cr, const NetRow *r, gboolean hover,
@@ -5835,7 +6750,7 @@ static void net_draw_code(cairo_t *cr, const NetRow *r, const Material *m)
     cairo_clip(cr);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, at, cy - p.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
     cairo_fill(cr);
     cairo_restore(cr);
@@ -6040,7 +6955,7 @@ static void net_settings(void)
 {
     if (!E.settings) return;
     panel_close();
-    launch("nm-connection-editor");
+    start_command("nm-connection-editor", run("nm-connection-editor"), TRUE);
 }
 
 static void net_press(const ObInputEvent *e, gint row)
@@ -6336,6 +7251,7 @@ static void chevron(cairo_t *cr, gdouble cx, gdouble cy, gint dx, gint dy,
                     Rgb c, gdouble alpha)
 {
     const gdouble a = 4.5, b = 2.5;
+    const Back under = back_begin(cr, cx - a, cy - a, 2 * a, 2 * a, c);
 
     cairo_new_path(cr);
     cairo_move_to(cr, cx - dx * b - dy * a, cy - dy * b - dx * a);
@@ -6346,6 +7262,7 @@ static void chevron(cairo_t *cr, gdouble cx, gdouble cy, gint dx, gint dy,
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     set_rgb(cr, c, alpha);
     cairo_stroke(cr);
+    back(cr, under);
 }
 
 /* The arrows at both ends of a row, around what they change */
@@ -6605,7 +7522,7 @@ static void cal_draw_label(cairo_t *cr, const CalRow *r, const GString *name,
     cairo_clip(cr);
     set_rgb(cr, m->ink, 1);
     cairo_move_to(cr, at, cy - p.height / 2.0);
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     if (here) {
         cairo_rectangle(cr, floor(at + p.width) + 0.5, cy - 9, 1.5, 18);
         cairo_fill(cr);
@@ -7357,6 +8274,9 @@ void shelf_startup(gboolean reconfig)
     else tray_shutdown();
     if (config_shelf_attention && config_shelf_notifications) notify_startup();
     else notify_shutdown();
+    if (session_until < 0)
+        session_until = g_get_monotonic_time() + SESSION_US;
+    app_launched_startup(start_launched);
     layout();
     paint_place(S.win, S.wx, S.wy, S.ww, S.wh);
     shape_input();
@@ -7371,6 +8291,7 @@ void shelf_shutdown(gboolean reconfig)
     gint i;
 
     if (!S.win) return;
+    app_launched_shutdown();
     /* kept when only the configuration is read again: the applications
        would have to register once more */
     if (!reconfig) { tray_shutdown(); notify_shutdown(); }
@@ -7473,7 +8394,7 @@ static void show_menu(const gchar *name, gint rx, gint ry, ObClient *c)
 /* ---- pinning from the dock ------------------------------------------------ */
 
 #define SHELF_MENU_NAME "shelf-menu"
-enum { SM_PIN = 1, SM_UNPIN, SM_WINDOW, SM_OPEN };
+enum { SM_PIN = 1, SM_UNPIN, SM_WINDOW, SM_OPEN, SM_AGAIN };
 #define SM_COMMAND  100   /* ids from here run sys_cmds[id - SM_COMMAND] */
 
 static ObMenu *shelf_menu;
@@ -7522,6 +8443,7 @@ static void pins_changed(void)
 {
     save_pins();
     S.pins_rev++;
+    S.tiles_old = TRUE;
     g_free(S.sig);
     S.sig = NULL;   /* repaint on the next tick */
 }
@@ -7555,17 +8477,6 @@ static gchar *client_command(const ObClient *c, gchar **exe)
     return cmd ? g_string_free(cmd, FALSE) : NULL;
 }
 
-/* How well a desktop file's name fits a window: as a whole, or the last part
-   of one such as org.example.Editor */
-static gint desktop_id_fits(const gchar *id, const gchar *name)
-{
-    const gchar *last = strrchr(id, '.');
-
-    if (!name || !*name) return 0;
-    if (!g_ascii_strcasecmp(id, name)) return 2;
-    return last && !g_ascii_strcasecmp(last + 1, name) ? 1 : 0;
-}
-
 /* The command of the window's application by its desktop file, or NULL: the
    one that says the window's class is its own, else the one called like it.
    A process can't always be started again by its command line; one in a
@@ -7595,8 +8506,8 @@ static gchar *desktop_command(const ObClient *c)
             if (g_key_file_load_from_file(kf, file, G_KEY_FILE_NONE, NULL)) {
                 wm = g_key_file_get_string(kf, "Desktop Entry",
                                            "StartupWMClass", NULL);
-                fit = MAX(desktop_id_fits(id, c->class),
-                          desktop_id_fits(id, c->name));
+                fit = MAX(app_id_fits(id, c->class),
+                          app_id_fits(id, c->name));
                 if (wm && *wm &&
                     ((c->class && !g_ascii_strcasecmp(wm, c->class)) ||
                      (c->name && !g_ascii_strcasecmp(wm, c->name))))
@@ -7608,7 +8519,7 @@ static gchar *desktop_command(const ObClient *c)
                                                   NULL)))
                 {
                     g_free(best);
-                    best = plain_command(exec);
+                    best = app_plain_command(exec);
                     best_fit = fit;
                     g_free(exec);
                 }
@@ -7632,6 +8543,7 @@ static gchar *tile_command(const Tile *t)
     gchar *cmd, *exe = NULL;
 
     if (t->pin) return g_strdup(t->pin->command);
+    if (!t->client) return NULL;
     if ((g = guest_of(t->client)) && *g->command) return g_strdup(g->command);
     if ((cmd = desktop_command(t->client))) return cmd;
     cmd = client_command(t->client, &exe);
@@ -7665,11 +8577,11 @@ static void pin_client(ObClient *c)
     base = g_path_get_basename(exe ? exe : p->wmclass);
     g_free(exe);
     /* the icon is the first of the class and the command that the theme has */
-    file = find_icon_file(low);
+    file = app_icon_file(config_shelf_icon_theme, low);
     if (file) p->icon = g_strdup(low);
     else {
         g_free(file);
-        file = find_icon_file(base);
+        file = app_icon_file(config_shelf_icon_theme, base);
         p->icon = g_strdup(file ? base : low);
     }
     g_free(file);
@@ -7677,7 +8589,7 @@ static void pin_client(ObClient *c)
     g_free(base);
     config_shelf_pins = g_slist_append(config_shelf_pins, p);
     {
-        gchar *f = find_icon_file(p->icon);
+        gchar *f = app_icon_file(config_shelf_icon_theme, p->icon);
         RrImage *im = f ? RrImageNewFromName(ob_rr_icons, f) : NULL;
         g_free(f);
         g_hash_table_insert(S.pin_icons, p, im);
@@ -7688,15 +8600,13 @@ static void pin_client(ObClient *c)
 static void unpin(ObShelfPin *p)
 {
     RrImage *im;
-    GSList *it;
+    GSList *it, *next;
 
     if (!p || !g_slist_find(config_shelf_pins, p)) return;
-    for (it = S.starts; it; it = g_slist_next(it))
-        if (((Start*)it->data)->pin == p) {
-            start_free(it->data);
-            S.starts = g_slist_delete_link(S.starts, it);
-            break;
-        }
+    for (it = S.starts; it; it = next) {
+        next = g_slist_next(it);
+        if (((Start*)it->data)->pin == p) start_drop(it->data);
+    }
     config_shelf_pins = g_slist_remove(config_shelf_pins, p);
     if ((im = g_hash_table_lookup(S.pin_icons, p))) RrImageUnref(im);
     g_hash_table_remove(S.pin_icons, p);
@@ -7717,6 +8627,11 @@ static void shelf_menu_execute(ObMenuEntry *e, ObMenuFrame *f, ObClient *c,
     case SM_UNPIN: unpin(menu_pin); break;
     case SM_OPEN:
         if (g_slist_find(config_shelf_pins, menu_pin)) start_pin(menu_pin);
+        break;
+    case SM_AGAIN:
+        if (sys_cmds && sys_cmds->len)
+            start_again(g_slist_find(config_shelf_pins, menu_pin) ? menu_pin :
+                        NULL, menu_client, g_ptr_array_index(sys_cmds, 0));
         break;
     default:
         if (e->id >= SM_COMMAND && sys_cmds &&
@@ -7769,7 +8684,7 @@ static void menu_text(cairo_t *cr, const gchar *text, const RrFont *font,
     pango_layout_get_pixel_size(l, &lw, &lh);
     set_rgb(cr, c, alpha);
     cairo_move_to(cr, x, y + floor((h - lh) / 2.0));
-    pango_cairo_show_layout(cr, l);
+    shelf_show_text(cr, l);
     g_object_unref(l);
 }
 
@@ -7807,8 +8722,12 @@ void shelf_menu_paint(ObMenuFrame *f)
     ObImage img;
     cairo_t *cr;
     GList *it;
+    gboolean effects;
+    gdouble a = 1;
 
     if (w <= 0 || h <= 0) return;
+    effects = popup_effects(f->window, s, w, h, r);
+    if (effects) a = config_shelf_opacity / 100.0;
     dst = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, ww, wh);
     cr = cairo_create(dst);
     cairo_set_antialias(cr, CAIRO_ANTIALIAS_BEST);
@@ -7818,7 +8737,7 @@ void shelf_menu_paint(ObMenuFrame *f)
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
     /* a soft shadow like the islands': a wide one and a close one */
-    if (s) {
+    if (s && !effects) {
         shadow(cr, s, s, w, h, r, 8, 22, -4, mat_dark.shadow, 0.34, ww, wh);
         shadow(cr, s, s, w, h, r, 1, 4, 0, mat_dark.shadow, 0.22, ww, wh);
     }
@@ -7828,11 +8747,17 @@ void shelf_menu_paint(ObMenuFrame *f)
        has the size of the items' own, so gradients line up */
     if (b > 0) {
         rrect(cr, 0, 0, w, h, r);
+        if (effects) {
+            /* not under the background */
+            rrect(cr, b, b, w - 2 * b, h - 2 * b, MAX(r - b, 0));
+            cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+        }
         set_rgb(cr, rr_rgb(t->menu_border_color), 1);
         cairo_fill(cr);
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
     }
     rrect(cr, b, b, w - 2 * b, h - 2 * b, MAX(r - b, 0));
-    fill_source(cr, &bg, b, b, w - 2 * b, h - 2 * b, 1);
+    fill_source(cr, &bg, b, b, w - 2 * b, h - 2 * b, a);
     cairo_fill(cr);
     if (b == 0) {
         rrect(cr, 0.5, 0.5, w - 1, h - 1, MAX(r - 0.5, 0));
@@ -7898,6 +8823,10 @@ void shelf_menu_paint(ObMenuFrame *f)
             if (ic) {
                 gint iw = cairo_image_surface_get_width(ic);
                 gint ih = cairo_image_surface_get_height(ic);
+                const Back under = back_begin(cr, ex + pad,
+                                              ey + f->item_margin.top, isz,
+                                              isz, c);
+
                 cairo_save(cr);
                 cairo_translate(cr, ex + pad, ey + f->item_margin.top);
                 cairo_scale(cr, isz / iw, isz / ih);
@@ -7908,12 +8837,17 @@ void shelf_menu_paint(ObMenuFrame *f)
                                        me->data.normal.icon_alpha / 255.0 :
                                        0.5);
                 cairo_restore(cr);
+                back(cr, under);
                 cairo_surface_destroy(ic);
             }
         } else if (me->type == OB_MENU_ENTRY_TYPE_NORMAL &&
                    me->data.normal.mask) {
+            const Back under = back_begin(cr, ex + pad,
+                                          ey + f->item_margin.top, isz, isz, c);
+
             menu_mask(cr, me->data.normal.mask, ex + pad,
                       ey + f->item_margin.top, isz, c, calpha);
+            back(cr, under);
         }
 
         menu_text(cr, label, t->menu_font, RR_JUSTIFY_LEFT, ex + f->text_x,
@@ -7923,6 +8857,8 @@ void shelf_menu_paint(ObMenuFrame *f)
         if (me->type == OB_MENU_ENTRY_TYPE_SUBMENU) {
             /* the arrow: a small chevron at the right end */
             gdouble ax = ex + ew - pad - 6, ay = ey + eh / 2.0;
+            const Back under = back_begin(cr, ax - 3, ay - 5, 6, 10, c);
+
             cairo_new_path(cr);
             cairo_move_to(cr, ax - 2.5, ay - 4.5);
             cairo_line_to(cr, ax + 2, ay);
@@ -7932,6 +8868,7 @@ void shelf_menu_paint(ObMenuFrame *f)
             cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
             set_rgb(cr, c, 0.8 * calpha);
             cairo_stroke(cr);
+            back(cr, under);
         }
     }
 
@@ -8134,13 +9071,17 @@ static void show_tile_menu(Tile *t, gint rx, gint ry)
     gchar *cmd = NULL;
     ObMenuEntry *e;
 
-    if (!shelf_menu) return;
+    /* one that only starts has nothing to do yet */
+    if (!shelf_menu || (!t->pin && !t->client)) return;
     sys_menu_begin();
     menu_pin = t->pin;
     menu_client = t->client;
     if (t->client) {
         cmd = tile_command(t);
-        sys_menu_add(_("New window"), cmd, cmd && *cmd);
+        g_ptr_array_add(sys_cmds, g_strdup(cmd ? cmd : ""));
+        e = menu_add_normal(shelf_menu, SM_AGAIN, _("New window"), NULL,
+                            FALSE);
+        e->data.normal.enabled = cmd && *cmd;
     } else
         menu_add_normal(shelf_menu, SM_OPEN, _("Open"), NULL, FALSE);
     if (t->pin)
@@ -8200,6 +9141,27 @@ static void move_pin(gint from, gint to)
     pins_changed();
 }
 
+void shelf_cancel_input(void)
+{
+    panel_close();
+    S.press = 0;
+    S.dragging = FALSE;
+}
+
+/* Where the tile held down is now, or 0 once it is gone */
+static gint pressed_tile(void)
+{
+    guint i;
+
+    for (i = 0; S.press && i < S.tiles->len; ++i) {
+        const Tile *t = &g_array_index(S.tiles, Tile, i);
+        if (t->pin == S.press_pin && (t->pin || (t->client &&
+                                                 t->client == S.press_client)))
+            return i + 1;
+    }
+    return 0;
+}
+
 gboolean shelf_input(const ObInputEvent *e)
 {
     gint h;
@@ -8214,6 +9176,9 @@ gboolean shelf_input(const ObInputEvent *e)
         return TRUE;
     }
     if (!S.win || e->over != (guintptr)S.win) return FALSE;
+    /* the tile under the pointer is one that there is */
+    if (S.tiles_old) tick(NULL);
+    if (S.tiles_old) { place(); paint(); }
 
     switch (e->type) {
     case OB_INPUT_MOTION:
@@ -8228,10 +9193,12 @@ gboolean shelf_input(const ObInputEvent *e)
         break;
     case OB_INPUT_BUTTON_RELEASE:
         if (e->button == 1 && S.press) {
-            gint from = S.press;
+            const gint from = pressed_tile();
             S.press = 0;
             h = hit(e->x, e->y);
-            if (!S.dragging) {
+            if (!from) {
+                /* nothing to do any more */
+            } else if (!S.dragging) {
                 if (h == from) tile_click(&g_array_index(S.tiles, Tile, from - 1));
             } else if (h > 0) {
                 move_pin(from, h);
@@ -8274,6 +9241,8 @@ gboolean shelf_input(const ObInputEvent *e)
                                          S.wx + S.dock_x,
                                          S.wy + S.island_y - MENU_GAP,
                                          config_shelf_launcher);
+            session_until = 0;
+            apps_press();
             launch(cmd);
             g_free(cmd);
         } else if (h == 0 && (e->button == 1 || e->button == 3)) {
@@ -8321,6 +9290,8 @@ gboolean shelf_input(const ObInputEvent *e)
             } else if (e->button == 1) {
                 /* acts on release: a drag moves a pin instead */
                 S.press = h;
+                S.press_pin = t->pin;
+                S.press_client = t->client;
                 S.press_x = e->x;
                 S.dragging = FALSE;
             }

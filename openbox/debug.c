@@ -38,6 +38,7 @@ static guint     rr_handler_id = 0;
 static guint     obt_handler_id = 0;
 static guint     ob_handler_id = 0;
 static guint     ob_handler_prompt_id = 0;
+static guint     wlr_handler_id = 0;
 static GList    *prompt_queue = NULL;
 static gboolean  allow_prompts = TRUE;
 
@@ -57,11 +58,13 @@ void ob_debug_startup(void)
         g_message(_("Unable to make directory '%s': %s"),
                   dir, g_strerror(errno));
     else {
-        gchar *name = g_build_filename(obt_paths_cache_home(p),
-                                       "openbox", "openbox.log", NULL);
-        /* unlink it before opening to remove competition */
-        unlink(name);
+        gchar *name = g_build_filename(dir, "openbox.log", NULL);
+        gchar *old = g_strconcat(name, ".old", NULL);
+        /* the last one says why that session ended. moving it also removes
+           competition */
+        if (rename(name, old) < 0) unlink(name);
         log_file = fopen(name, "w");
+        g_free(old);
         g_free(name);
     }
 
@@ -77,6 +80,10 @@ void ob_debug_startup(void)
     ob_handler_prompt_id =
         g_log_set_handler("Openbox", G_LOG_LEVEL_MASK & ~G_LOG_LEVEL_DEBUG,
                           prompt_handler, NULL);
+    /* what wlroots reports is for the log, never for a dialog */
+    wlr_handler_id =
+        g_log_set_handler("wlroots", G_LOG_LEVEL_MASK | G_LOG_FLAG_FATAL |
+                          G_LOG_FLAG_RECURSION, log_handler, NULL);
 
     obt_paths_unref(p);
     g_free(dir);
@@ -88,6 +95,7 @@ void ob_debug_shutdown(void)
     g_log_remove_handler("Obt", obt_handler_id);
     g_log_remove_handler("Openbox", ob_handler_id);
     g_log_remove_handler("Openbox", ob_handler_prompt_id);
+    g_log_remove_handler("wlroots", wlr_handler_id);
 
     if (log_file) {
         fclose(log_file);
@@ -136,10 +144,10 @@ static void log_handler(const gchar *log_domain, GLogLevelFlags log_level,
 static void prompt_handler(const gchar *log_domain, GLogLevelFlags log_level,
                            const gchar *message, gpointer data)
 {
+    /* in the log too: it may be why we exit, before any dialog shows */
+    log_handler(log_domain, log_level, message, data);
     if (ob_state() == OB_STATE_RUNNING && allow_prompts)
         prompt_queue = g_list_prepend(prompt_queue, g_strdup(message));
-    else
-        log_handler(log_domain, log_level, message, data);
 }
 
 static inline void log_argv(ObDebugType type,
@@ -189,7 +197,8 @@ void ob_debug_type(ObDebugType type, const gchar *a, ...)
 
 void ob_debug_show_prompts(void)
 {
-    if (prompt_queue) {
+    /* showing one can deliver events, whose end comes back here */
+    if (prompt_queue && allow_prompts) {
         allow_prompts = FALSE; /* avoid recursive prompts */
         while (prompt_queue) {
             prompt_show_message(prompt_queue->data, "Openbox", _("Close"));

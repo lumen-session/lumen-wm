@@ -7,6 +7,9 @@
 #include "contract.h"
 
 #include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static const ct_rect SMALL = { 100, 100, 300, 200 };
@@ -63,6 +66,17 @@ static void undecorated_request_honoured(void)
 {
     ct_win *w = ct_window_new(CT_WIN_NORMAL, "undecorated", SMALL);
     ct_window_set_undecorated(w);
+    ct_window_map(w);
+    CT_EVENTUALLY(ct_window_managed(w) && ct_window_viewable(w));
+    CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_window_client(w)));
+    ct_window_destroy(w);
+}
+
+/* One that asks to draw its own gets no second title bar. */
+static void own_frame_honoured(void)
+{
+    ct_win *w = ct_window_new(CT_WIN_NORMAL, "own frame", SMALL);
+    ct_window_set_own_frame(w);
     ct_window_map(w);
     CT_EVENTUALLY(ct_window_managed(w) && ct_window_viewable(w));
     CT_EVENTUALLY(ct_rect_eq(ct_window_frame(w), ct_window_client(w)));
@@ -751,6 +765,113 @@ static void opacity_follows_client(void)
     ct_window_destroy(w);
 }
 
+#define NEAR(w, v) (ct_window_shown_opacity(w) > (v) - .01 && \
+                    ct_window_shown_opacity(w) < (v) + .01)
+
+/* A glass theme makes windows see-through, but for one that asks for its own
+   and one that is fullscreen. */
+static void glass_theme_windows(void)
+{
+    CT_REQUIRE(CT_CAP_OPACITY);
+    ct_win *w = mapped(CT_WIN_NORMAL, "glass", SMALL);
+    ct_win *d = mapped(CT_WIN_DIALOG, "glass dialog", SMALL);
+    ct_win *dock = mapped(CT_WIN_DOCK, "glass dock", SMALL);
+
+    CT_EVENTUALLY(NEAR(w, .70) && ct_window_marked_glass(w) == 1);
+    CT_EVENTUALLY(NEAR(d, .70));
+    ct_settle();
+    CT_CHECK(ct_window_shown_opacity(dock) < 0);
+
+    ct_window_set_opacity(w, 0.5);
+    CT_EVENTUALLY(NEAR(w, .50) && ct_window_marked_glass(w) == 0);
+    ct_window_set_opacity(w, -1);
+    CT_EVENTUALLY(NEAR(w, .70));
+
+    ct_request_state(w, CT_STATE_FULLSCREEN, true);
+    CT_EVENTUALLY(ct_window_shown_opacity(w) < 0 &&
+                  ct_window_marked_glass(w) == 0);
+    ct_request_state(w, CT_STATE_FULLSCREEN, false);
+    CT_EVENTUALLY(NEAR(w, .70) && ct_window_marked_glass(w) == 1);
+    ct_window_destroy(dock);
+    ct_window_destroy(d);
+    ct_window_destroy(w);
+}
+
+static bool write_file(const char *path, const char *text, size_t len)
+{
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    bool ok = fwrite(text, 1, len, f) == len;
+    return !fclose(f) && ok;
+}
+
+/* Windows already open follow the theme when it is read again. */
+static void glass_theme_reload(void)
+{
+    static const char more[] = "window.opacity: 60\n";
+    const char *themes = getenv("CT_THEMES");
+    char path[4096], old[4096];
+    size_t len;
+    FILE *f;
+
+    CT_REQUIRE(CT_CAP_OPACITY);
+    /* the runner's copy of the themes, never the user's own */
+    if (!themes) {
+        ct__skip("CT_THEMES");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/ContractGlass/openbox-3/themerc",
+             themes);
+    f = fopen(path, "r");
+    CT_CHECK(f != NULL);
+    if (!f) return;
+    len = fread(old, 1, sizeof(old), f);
+    fclose(f);
+
+    ct_win *w = mapped(CT_WIN_NORMAL, "glass reload", SMALL);
+    CT_EVENTUALLY(NEAR(w, .70));
+    CT_CHECK(write_file(path, more, sizeof(more) - 1));
+    ct_reconfigure();
+    CT_EVENTUALLY(NEAR(w, .60) && ct_window_marked_glass(w) == 1);
+
+    CT_CHECK(write_file(path, old, len));
+    ct_reconfigure();
+    CT_EVENTUALLY(NEAR(w, .70));
+    ct_window_destroy(w);
+}
+
+/* What a glass theme writes for GTK programs, imported by the user's gtk.css. */
+static void glass_gtk_style(void)
+{
+    const char *themes = getenv("CT_THEMES");
+    const char *const gtk[] = { "gtk-3.0", "gtk-4.0" };
+    int i;
+
+    if (!themes) return;
+    for (i = 0; i < 2; ++i) {
+        char path[1024], text[8192] = "";
+        FILE *f;
+
+        snprintf(path, sizeof(path), "%s/../.config/%s/lumen-glass.css",
+                 themes, gtk[i]);
+        if ((f = fopen(path, "r"))) {
+            text[fread(text, 1, sizeof(text) - 1, f)] = '\0';
+            fclose(f);
+        }
+        CT_CHECK(strstr(text, "text-shadow: -1px -1px 0px") != NULL);
+        CT_CHECK(strstr(text, "-gtk-icon-shadow:") != NULL);
+
+        snprintf(path, sizeof(path), "%s/../.config/%s/gtk.css",
+                 themes, gtk[i]);
+        text[0] = '\0';
+        if ((f = fopen(path, "r"))) {
+            text[fread(text, 1, sizeof(text) - 1, f)] = '\0';
+            fclose(f);
+        }
+        CT_CHECK(strstr(text, "@import url(\"lumen-glass.css\");") == text);
+    }
+}
+
 /* A keyboard move goes a step for each arrow key, and Return ends it. */
 static void keyboard_move_steps(void)
 {
@@ -777,6 +898,120 @@ static void keyboard_move_steps(void)
     ct_settle();
     CT_CHECK(ct_rect_eq(ct_window_frame(w), after));
     ct_window_destroy(w);
+}
+
+/* A move with the keyboard ends with the pointer over the window's title
+   bar, where it finds the window anew. */
+static void keyboard_move_ends_over_title(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "title move", SMALL);
+    ct_settle();
+    ct_input_title_click(w, 1);
+    ct_settle();
+    ct_rect before = ct_window_frame(w);
+
+    ct_request_keyboard_move(w);
+    ct_settle();
+    ct_input_keys("Right");
+    ct_input_keys("Return");
+    CT_EVENTUALLY(ct_window_frame(w).x > before.x);
+    ct_settle();
+    ct_rect after = ct_window_frame(w);
+    CT_CHECK(after.y == before.y);
+
+    /* cancelled, it goes back */
+    ct_request_keyboard_move(w);
+    ct_settle();
+    ct_input_keys("Right");
+    ct_input_keys("Escape");
+    ct_settle();
+    CT_CHECK(ct_rect_eq(ct_window_frame(w), after));
+    ct_window_destroy(w);
+}
+
+/* A window that is still coming back from being iconified is moved, and goes
+   away before it is all there. */
+static void restore_move_destroy(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *w = mapped(CT_WIN_NORMAL, "restored", SMALL);
+    ct_request_state(w, CT_STATE_ICONIC, true);
+    CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_ICONIC));
+    ct_settle();
+    ct_settle();
+
+    ct_request_state(w, CT_STATE_ICONIC, false);
+    ct_request_keyboard_move(w);
+    ct_pump();
+    ct_window_destroy(w);
+    CT_EVENTUALLY(!ct_window_managed(w));
+    ct_settle();
+    ct_window_destroy(mapped(CT_WIN_NORMAL, "after it", SMALL));
+}
+
+/* Bars that leave no room: a maximized window still has a size. */
+static void maximize_without_room(void)
+{
+    CT_REQUIRE(CT_CAP_STRUTS);
+    ct_rect s = ct_screen();
+    ct_win *w = mapped(CT_WIN_NORMAL, "no room", SMALL);
+    ct_request_state(w, CT_STATE_MAXIMIZED, true);
+    CT_EVENTUALLY(ct_window_has_state(w, CT_STATE_MAXIMIZED));
+
+    ct_win *top = ct_window_new(CT_WIN_DOCK, "top bar",
+                                (ct_rect){ 0, 0, s.w, 24 });
+    ct_win *bottom = ct_window_new(CT_WIN_DOCK, "bottom bar",
+                                   (ct_rect){ 0, s.h - 24, s.w, 24 });
+    ct_window_set_strut(top, s.h / 2);
+    ct_window_set_bottom_strut(bottom, s.h / 2);
+    ct_window_map(top);
+    ct_window_map(bottom);
+    CT_EVENTUALLY(ct_window_client(w).h < SMALL.h);
+    CT_CHECK(ct_window_client(w).h > 0 && ct_window_client(w).w > 0);
+    ct_window_destroy(top);
+    ct_window_destroy(bottom);
+    CT_EVENTUALLY(ct_window_client(w).h > SMALL.h);
+    ct_window_destroy(w);
+}
+
+/* A window goes away with its menu open, which goes on without it: neither
+   opening its submenus nor choosing from one does anything. */
+static void menu_outlives_window(void)
+{
+    /* before the window goes, and after */
+    static const char *const keys[][2][5] = {
+        { { NULL }, { "Down", "Right", "Down", "Right", "Escape" } },
+        /* send to desktop 2 */
+        { { "Down", "Right", "Down" }, { "Return" } },
+        /* the first layer */
+        { { "Down", "Down", "Right" }, { "Return" } },
+    };
+
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_settle();
+    int before = ct_popup_count();
+    for (int i = 0; i < 3; ++i) {
+        ct_win *w = mapped(CT_WIN_NORMAL, "menu", SMALL);
+        CT_EVENTUALLY(ct_window_focused(w));
+        ct_input_keys("A-space");
+        CT_EVENTUALLY(ct_popup_count() > before);
+        ct_settle();
+        int menus = ct_popup_count();
+        for (int j = 0; j < 5 && keys[i][0][j]; ++j) {
+            ct_input_keys(keys[i][0][j]);
+            ct_settle();
+        }
+        if (i > 0) CT_CHECK(ct_popup_count() == menus + 1);
+        ct_window_destroy(w);
+        CT_EVENTUALLY(!ct_window_managed(w));
+        for (int j = 0; j < 5 && keys[i][1][j]; ++j) {
+            ct_input_keys(keys[i][1][j]);
+            ct_settle();
+        }
+        CT_EVENTUALLY(ct_popup_count() == before);
+    }
+    ct_window_destroy(mapped(CT_WIN_NORMAL, "after it", SMALL));
 }
 
 /* Double-clicking the title bar maximizes (the default binding); a single
@@ -818,6 +1053,50 @@ static void root_menu_opens_and_closes(void)
     CT_CHECK(ct_popup_count() > before);
     ct_input_root_click(1);
     CT_EVENTUALLY(ct_popup_count() == before);
+}
+
+/* The window list goes to the window chosen from it. */
+static void root_menu_chooses_window(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_win *a = mapped(CT_WIN_NORMAL, "chosen", SMALL);
+    ct_win *b = mapped(CT_WIN_NORMAL, "focused", SMALL);
+    CT_EVENTUALLY(ct_window_focused(b));
+    /* out of the middle, where the click goes */
+    ct_pager_move_resize(a, (ct_rect){ 0, 0, 200, 100 });
+    ct_pager_move_resize(b, (ct_rect){ 0, 200, 200, 100 });
+    CT_EVENTUALLY(ct_window_client(a).w == 200 &&
+                  ct_window_client(b).w == 200);
+    ct_settle();
+    int before = ct_popup_count();
+
+    ct_input_root_click(2);
+    CT_EVENTUALLY(ct_popup_count() > before);
+    /* the one that had the focus last comes first */
+    ct_input_keys("Home");
+    ct_input_keys("Down");
+    ct_input_keys("Return");
+    CT_EVENTUALLY(ct_window_focused(a));
+    CT_CHECK(ct_popup_count() == before);
+    ct_window_destroy(b);
+    ct_window_destroy(a);
+}
+
+/* Turning the wheel sideways beside a menu's entries closes it. */
+static void sideways_wheel_closes_menu(void)
+{
+    CT_REQUIRE(CT_CAP_INPUT);
+    ct_settle();
+    int before = ct_popup_count();
+
+    for (int i = 0; i < 3; ++i) {
+        ct_input_root_click(2);
+        CT_EVENTUALLY(ct_popup_count() > before);
+        ct_settle();
+        /* the menu's corner is right there */
+        ct_input_root_click(6 + i % 2);
+        CT_EVENTUALLY(ct_popup_count() == before);
+    }
 }
 
 /* A spin of the wheel over the desktop switches one desktop, not one for
@@ -928,12 +1207,55 @@ static void follow_mouse_focuses(void)
     ct_window_destroy(b);
 }
 
+/* Where the shelf begins, from the left, or -1 without one */
+static int shelf_left(void)
+{
+    const ct_rect s = ct_screen();
+    const uint32_t desk = ct_screen_pixel(2, s.h - 44);
+    int x;
+
+    for (x = 2; x < s.w; x += 4)
+        if (ct_screen_pixel(x, s.h - 44) != desk) return x;
+    return -1;
+}
+
+/* An application that a key starts shows on the shelf before it has a window,
+   until it has one; a command that is no application's doesn't. */
+static void starting_application_shows(void)
+{
+    ct_win *w;
+    int rest;
+
+    CT_REQUIRE(CT_CAP_INPUT | CT_CAP_PIXELS);
+    CT_EVENTUALLY(shelf_left() > 0);
+    ct_settle();
+    rest = shelf_left();
+    ct_input_keys("W-F8");
+    ct_settle();
+    ct_settle();
+    CT_CHECK(shelf_left() == rest);
+    ct_input_keys("W-F9");
+    CT_EVENTUALLY(shelf_left() > 0 && shelf_left() < rest);
+    /* it is started already */
+    ct_input_keys("W-F9");
+
+    w = ct_window_new(CT_WIN_NORMAL, "starting", SMALL);
+    ct_window_set_app_id(w, "lumen-contract-app");
+    ct_window_map(w);
+    CT_EVENTUALLY(ct_window_managed(w));
+    ct_settle();
+    CT_EVENTUALLY(shelf_left() > 0 && shelf_left() < rest);
+    ct_window_destroy(w);
+    CT_EVENTUALLY(shelf_left() == rest);
+}
+
 const ct_case ct_cases[] = {
     { "wm_announced", wm_announced },
     { "map_manages", map_manages },
     { "title_shown", title_shown },
     { "untitled_shows_app_id", untitled_shows_app_id },
     { "undecorated_request_honoured", undecorated_request_honoured },
+    { "own_frame_honoured", own_frame_honoured },
     { "destroy_unmanages", destroy_unmanages },
     { "withdraw_unmanages", withdraw_unmanages },
     { "new_window_focused", new_window_focused },
@@ -945,6 +1267,7 @@ const ct_case ct_cases[] = {
     { "close_is_announced_first", close_is_announced_first },
     { "maximize_fills_workarea", maximize_fills_workarea },
     { "maximize_toggles", maximize_toggles },
+    { "maximize_without_room", maximize_without_room },
     { "fullscreen_covers_screen", fullscreen_covers_screen },
     { "starts_fullscreen", starts_fullscreen },
     { "iconify_hides", iconify_hides },
@@ -965,6 +1288,8 @@ const ct_case ct_cases[] = {
     { "click_focuses_and_passes", click_focuses_and_passes },
     { "title_double_click_maximizes", title_double_click_maximizes },
     { "root_menu_opens_and_closes", root_menu_opens_and_closes },
+    { "root_menu_chooses_window", root_menu_chooses_window },
+    { "sideways_wheel_closes_menu", sideways_wheel_closes_menu },
     { "wheel_switch_waits", wheel_switch_waits },
     { "alt_drag_moves", alt_drag_moves },
     { "drag_unmaximizes", drag_unmaximizes },
@@ -979,8 +1304,15 @@ const ct_case ct_cases[] = {
     { "margin_resizes", margin_resizes },
     { "synced_resize_follows_pointer", synced_resize_follows_pointer },
     { "keyboard_move_steps", keyboard_move_steps },
+    { "keyboard_move_ends_over_title", keyboard_move_ends_over_title },
+    { "restore_move_destroy", restore_move_destroy },
+    { "menu_outlives_window", menu_outlives_window },
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
+    { "glass_theme_windows", glass_theme_windows, "glass" },
+    { "glass_gtk_style", glass_gtk_style, "glass" },
+    { "glass_theme_reload", glass_theme_reload, "glass" },
+    { "starting_application_shows", starting_application_shows, "starting" },
     { NULL, NULL }
 };

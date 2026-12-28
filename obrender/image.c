@@ -468,6 +468,15 @@ RrImage* RrImageNewFromData(RrImageCache *cache, RrPixel32 *data,
     return self;
 }
 
+/* What a picture may have. A file of a few KB can say that it has millions of
+   pixels, or none, and whoever draws it waits for all of them. */
+#define PIXELS_MAX (4096 * 4096)
+
+static gboolean SizeFits(gint w, gint h)
+{
+    return w > 0 && h > 0 && w <= PIXELS_MAX / h;
+}
+
 #if defined(USE_IMLIB2)
 typedef struct _ImlibLoader ImlibLoader;
 
@@ -505,9 +514,17 @@ ImlibLoader* LoadWithImlib(gchar *path,
        WARNING: This stuff is NOT threadsafe !!
     */
     imlib_context_set_image(loader->img);
-    *pixel_data = imlib_image_get_data_for_reading_only();
     *width = imlib_image_get_width();
     *height = imlib_image_get_height();
+    /* only its size was read until now */
+    if (!SizeFits(*width, *height)) {
+        DestroyImlibLoader(loader);
+        return NULL;
+    }
+    if (!(*pixel_data = imlib_image_get_data_for_reading_only())) {
+        DestroyImlibLoader(loader);
+        return NULL;
+    }
 
     return loader;
 }
@@ -558,6 +575,10 @@ RsvgLoader* LoadWithRsvg(gchar *path,
     rsvg_handle_get_dimensions(loader->handle, &dimension_data);
     *width = dimension_data.width;
     *height = dimension_data.height;
+    if (!SizeFits(*width, *height)) {
+        DestroyRsvgLoader(loader);
+        return NULL;
+    }
 
     loader->surface = cairo_image_surface_create(
         CAIRO_FORMAT_ARGB32, *width, *height);

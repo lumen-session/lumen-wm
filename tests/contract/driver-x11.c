@@ -50,7 +50,7 @@ enum {
     MOTIF_WM_HINTS, NET_RESTACK_WINDOW, NET_MOVERESIZE_WINDOW,
     NET_WM_MOVERESIZE, NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER,
     NET_WM_WINDOW_OPACITY, NET_SUPPORTED, NET_WM_STATE_MAX,
-    LUMEN_CLOSING,
+    LUMEN_CLOSING, LUMEN_GLASS, OB_CONTROL,
     NUM_ATOMS
 };
 
@@ -70,7 +70,7 @@ static char *atom_names[NUM_ATOMS] = {
     "_NET_MOVERESIZE_WINDOW", "_NET_WM_MOVERESIZE", "_NET_WM_SYNC_REQUEST",
     "_NET_WM_SYNC_REQUEST_COUNTER", "_NET_WM_WINDOW_OPACITY",
     "_NET_SUPPORTED", "_NET_WM_STATE",
-    "_LUMEN_CLOSING",
+    "_LUMEN_CLOSING", "_LUMEN_GLASS", "_OB_CONTROL",
 };
 
 static Atom atoms[NUM_ATOMS];
@@ -370,6 +370,16 @@ double ct_window_shown_opacity(ct_win *w)
     return r;
 }
 
+int ct_window_marked_glass(ct_win *w)
+{
+    return get_card(top_level(w->id), LUMEN_GLASS, 0) == 1;
+}
+
+void ct_reconfigure(void)
+{
+    send_root(root, OB_CONTROL, 1, 0, 0, 0); /* 1: reconfigure */
+}
+
 int ct_window_sync_requests(ct_win *w)
 {
     ct_pump();
@@ -382,6 +392,11 @@ void ct_window_set_undecorated(ct_win *w)
     long hints[5] = { 1 << 1, 0, 0, 0, 0 };
     XChangeProperty(dpy, w->id, atoms[MOTIF_WM_HINTS], atoms[MOTIF_WM_HINTS],
                     32, PropModeReplace, (unsigned char *)hints, 5);
+}
+
+void ct_window_set_own_frame(ct_win *w)
+{
+    ct_window_set_undecorated(w);
 }
 
 void ct_window_set_app_id(ct_win *w, const char *app_id)
@@ -430,6 +445,17 @@ void ct_window_set_strut(ct_win *w, int top)
     strut[2] = top;                              /* top */
     strut[8] = 0;                                /* top_start_x */
     strut[9] = DisplayWidth(dpy, DefaultScreen(dpy)) - 1; /* top_end_x */
+    XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT_PARTIAL], XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)strut, 12);
+    XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT], XA_CARDINAL, 32,
+                    PropModeReplace, (unsigned char *)strut, 4);
+}
+
+void ct_window_set_bottom_strut(ct_win *w, int bottom)
+{
+    long strut[12] = { 0 };
+    strut[3] = bottom;
+    strut[11] = DisplayWidth(dpy, DefaultScreen(dpy)) - 1; /* bottom_end_x */
     XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT_PARTIAL], XA_CARDINAL, 32,
                     PropModeReplace, (unsigned char *)strut, 12);
     XChangeProperty(dpy, w->id, atoms[NET_WM_STRUT], XA_CARDINAL, 32,

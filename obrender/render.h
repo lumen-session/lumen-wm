@@ -158,6 +158,10 @@ struct _RrTextureText {
     gboolean flow; /* allow multiple lines.  must set maxwidth below */
     gint maxwidth;
     guchar shadow_alpha; /* at the bottom to improve alignment */
+    /*! Draws the letters instead of the shadow above and of a plain fill, over
+      what it wants behind them; cairo is at the layout's top left, with the
+      text's colour. NULL: as always */
+    void (*show)(cairo_t *cr, PangoLayout *l);
 };
 
 struct _RrPixmapMask {
@@ -228,6 +232,12 @@ struct _RrAppearance {
     RrTexture *texture;
     /*! what RrPaintImage drew: opaque ARGB32, w by h */
     cairo_surface_t *image;
+
+    /*! Puts the pictures and masks, given alone on clear (ARGB32, w by h), on
+      what RrPaintImage drew, with what goes behind them. ink: the colour of
+      the texts beside them. NULL: they are drawn as always */
+    void (*behind)(cairo_t *cr, cairo_surface_t *alone, const RrColor *ink);
+    const RrColor *ink;
 
     /* cached for internal use */
     gint w, h;

@@ -107,6 +107,9 @@ ObPrompt* prompt_new(const gchar *msg, const gchar *title,
                      gpointer data);
 void prompt_ref(ObPrompt *self);
 void prompt_unref(ObPrompt *self);
+/*! FALSE once it was freed, which its window may outlive for a moment: what
+  the user does until then is for nobody */
+gboolean prompt_alive(const ObPrompt *self);
 
 /*! Show the prompt.  It will be centered within the given area rectangle */
 void prompt_show(ObPrompt *self, struct _ObClient *parent, gboolean modal);

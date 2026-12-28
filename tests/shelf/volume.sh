@@ -21,7 +21,7 @@ done
 ldd "$LUMEN" | grep -q libpulse ||
     { echo "1..0 # SKIP built without libpulse"; exit 0; }
 export DISPLAY=${DISP:-:92}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/run" "$WORK/bin"
 chmod 700 "$WORK/run"
@@ -242,6 +242,7 @@ differ before after "$PANEL" 200; ok $? "and leaves the panel"
 click $((PX + 120)) $((PY + 295))
 until_ grep -qs sound "$WORK/settings"; ok $? "the last entry opens the settings"
 until_ panel_closed; ok $? "and closes the panel"
+at 100 100; sleep 5     # they have a tile on the shelf while they start
 click "$GX" "$GY"; until_ panel_open
 click 100 100
 until_ panel_closed; ok $? "a click elsewhere closes it"

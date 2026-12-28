@@ -22,6 +22,7 @@
 #include "screen.h"
 #include "client.h"
 #include "framerender.h"
+#include "shelf.h"
 #include "paint.h"
 #include "obrender/theme.h"
 
@@ -74,6 +75,11 @@ void framerender_frame(ObFrame *self)
             px = mark = RrColorNew(ob_rr_inst, (c >> 16) & 0xff,
                                    (c >> 8) & 0xff, c & 0xff);
         }
+
+        /* maximized sideways, it has no line on its sides */
+        ob_backend->canvas_set_edge(self->window,
+                                    self->max_horz ? 0 : self->bwidth,
+                                    paint_argb(px));
 
         paint_fill(self->left, px);
         paint_fill(self->right, px);
@@ -288,6 +294,18 @@ void framerender_frame(ObFrame *self)
         c->surface.parentx = self->close_x;
         c->surface.parenty = ob_rr_theme->paddingy + 1;
 
+        /* and so do the icon and the buttons */
+        {
+            RrAppearance *const pictures[] = { m, n, i, d, s, c };
+            guint k;
+
+            for (k = 0; k < G_N_ELEMENTS(pictures); ++k) {
+                pictures[k]->behind = ob_rr_theme->window_opacity < 100 ?
+                    shelf_show_picture : NULL;
+                pictures[k]->ink = l->texture[0].data.text.color;
+            }
+        }
+
         framerender_label(self, l);
         framerender_max(self, m);
         framerender_icon(self, n);
@@ -337,6 +355,10 @@ static void framerender_label(ObFrame *self, RrAppearance *a)
     if (!self->label_on) return;
     /* set the texture's text! */
     a->texture[0].data.text.string = self->client->title;
+    /* a see-through title bar has anything behind: its letters get the shadow
+       and the outline of the shelf's */
+    a->texture[0].data.text.show =
+        ob_rr_theme->window_opacity < 100 ? shelf_show_text : NULL;
     paint_canvas(self->label, a, self->label_width,
                  ob_rr_theme->label_height);
 }

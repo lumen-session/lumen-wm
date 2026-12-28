@@ -1,0 +1,246 @@
+#!/usr/bin/python3 -I
+"""lumen-swaylock [OPTION...]: swaylock with the look of Lumen's settings: each monitor's wallpaper, blurred, and the
+colours and the font of the theme. The options are swaylock's, and it becomes swaylock, so it can take its name in PATH.
+Who has a configuration of swaylock's own keeps that look, unless --config says which.
+lumen-swaylock --pictures: only makes those pictures, and prints them as LUMEN_LOGIN_PICTURE takes them.
+
+Whatever goes wrong with the look, the screen is locked."""
+import configparser, hashlib, json, os, re, shutil, subprocess, sys
+
+
+class Said:
+    """stderr, but a full disk behind it raises nothing."""
+    def write(self, s):
+        try:
+            os.write(2, s.encode(errors="replace"))
+        except OSError:
+            pass
+        return len(s)
+
+    def flush(self):
+        pass
+
+
+sys.stderr = Said()
+HOME = os.path.expanduser("~")
+CONF = os.environ.get("XDG_CONFIG_HOME") or HOME + "/.config"
+STATE = os.environ.get("XDG_STATE_HOME") or HOME + "/.local/state"
+CACHE = (os.environ.get("XDG_CACHE_HOME") or HOME + "/.cache") + "/lumen/lock"
+PATIENCE = 2            # seconds for pictures that aren't made yet: the computer may be about to sleep
+VEIL = .5               # how much of the theme's background is over the wallpaper
+HALVINGS = 4            # of the wallpaper's size, and back: the blur
+BARE = "#303030"        # beside a wallpaper that doesn't fill the monitor
+DRAWN = "1"             # of what the pictures are: another one makes them anew
+PLAIN = {"bg": "#21252b", "fg": "#e7e9e8", "accent": "#f59e42", "border": "#3a3f47"}
+WRONG = "ff6b70"
+OURS = os.environ.get("LUMEN_LOCKSCREEN") or "@libexecdir@/lumen-wm/swaylock"     # the name is what others look for
+
+
+def look():
+    """The theme's colours."""
+    try:
+        sys.path.insert(0, "@datadir@/lumen-wm")
+        sys.path.append("/usr/share/lumen-wm")
+        import lumen_theme
+        return {**PLAIN, **lumen_theme.theme()}
+    except Exception as e:
+        print("lumen-swaylock: the theme:", e, file=sys.stderr)
+        return PLAIN
+
+
+def font():
+    """The menus', from rc.xml."""
+    import xml.etree.ElementTree as ET
+    for path in (CONF + "/lumen/rc.xml", CONF + "/openbox/rc.xml"):
+        try:
+            for e in ET.parse(path).getroot().iter():
+                if str(e.tag).split("}")[-1] == "font" and e.get("place") == "MenuItem":
+                    for n in e:
+                        if str(n.tag).split("}")[-1] == "name" and (n.text or "").strip():
+                            return n.text.strip()
+        except (OSError, ET.ParseError):
+            continue
+    return "sans-serif"
+
+
+def sizes():
+    """A monitor, as it says it is -> its size as Lumen remembers it, turned if it is."""
+    found = {}
+    f = configparser.RawConfigParser(strict=False)
+    try:
+        f.read(STATE + "/lumen/outputs", encoding="utf-8")
+    except (OSError, ValueError, configparser.Error):
+        return found
+    for s in f.sections():
+        for i in range(32):
+            try:
+                w, h = map(int, re.match(r"(\d+)x(\d+)@", f.get(s, "%d-mode" % i)).groups())
+                scale = float(f.get(s, "%d-scale" % i))
+                if f.getint(s, "%d-transform" % i) % 2:
+                    w, h = h, w
+                w, h = round(w / scale), round(h / scale)
+                if 0 < w <= 16384 and 0 < h <= 16384:
+                    found[f.get(s, "%d-monitor" % i).replace("\\\\", "\\")] = w, h
+            except (configparser.Error, ValueError, AttributeError, ZeroDivisionError, OverflowError):
+                continue
+    return found
+
+
+def wanted(bg):
+    """Connector -> (where its picture goes, the wallpaper, how it is shown, the size)."""
+    try:
+        with open(CONF + "/lumen/wallpaper-wayland.json", encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    size, found = sizes(), {}
+    for ident, e in record.items() if isinstance(record, dict) else ():
+        try:
+            name, picture, fit = e["name"], e["picture"], e.get("fit", 5)
+            s = os.stat(picture)
+        except (OSError, KeyError, TypeError, AttributeError, ValueError):
+            continue
+        if not re.fullmatch(r"[\w.-]+", name):
+            continue
+        w, h = size.get(ident, (1920, 1080))
+        key = repr((DRAWN, picture, s.st_mtime_ns, s.st_size, w, h, fit, bg, VEIL, HALVINGS))
+        found[name] = ("%s/%s.png" % (CACHE, hashlib.sha256(key.encode()).hexdigest()[:24]), picture, fit, w, h)
+    return found
+
+
+def draw(path, picture, fit, w, h, bg):
+    import gi
+    gi.require_version("GdkPixbuf", "2.0")
+    from gi.repository import GdkPixbuf
+    P, soft = GdkPixbuf.Pixbuf, GdkPixbuf.InterpType.BILINEAR
+    small = [(max(1, w >> i), max(1, h >> i)) for i in range(HALVINGS + 1)]
+
+    def flat(colour, size):
+        p = P.new(GdkPixbuf.Colorspace.RGB, False, 8, *size)
+        p.fill(int(colour[1:] + "ff", 16))
+        return p
+    # half as large from here on, as nothing sharp is left of it
+    W, H = small[1]
+    p = P.new_from_file(picture)
+    pw, ph = p.get_width(), p.get_height()
+    if fit == 4:
+        kx, ky = W / pw, H / ph
+    elif fit == 2:
+        kx = ky = W / w
+    else:           # tiles, blurred, are as good as one that fills it
+        kx = ky = (min if fit == 3 else max)(W / pw, H / ph)
+    out = flat(BARE, (W, H))
+    left, top = (W - pw * kx) / 2, (H - ph * ky) / 2
+    x, y = max(0, round(left)), max(0, round(top))
+    x2, y2 = min(W, round(left + pw * kx)), min(H, round(top + ph * ky))
+    p.composite(out, x, y, max(1, x2 - x), max(1, y2 - y), left, top, kx, ky, soft, 255)
+    for size in small[2:] + small[-2::-1]:
+        out = out.scale_simple(*size, soft)
+    flat(bg, (w, h)).composite(out, 0, 0, w, h, 0, 0, 1, 1, soft, round(VEIL * 255))
+    os.makedirs(CACHE, 0o700, exist_ok=True)
+    new = "%s.%d" % (path, os.getpid())
+    try:
+        out.savev(new, "png", ["compression"], ["1"])
+        os.replace(new, path)
+    finally:
+        if os.path.exists(new):
+            os.unlink(new)
+
+
+def make(want, bg):
+    for path, *how in want.values():
+        if not os.path.exists(path):
+            try:
+                draw(path, *how, bg)
+            except Exception as e:
+                print("lumen-swaylock: %s: %s" % (how[0], e), file=sys.stderr)
+    # the ones of wallpapers there were
+    keep = {os.path.basename(w[0]) for w in want.values()}
+    if os.path.isdir(CACHE):
+        for old in set(os.listdir(CACHE)) - keep:
+            if re.fullmatch(r"[0-9a-f]{24}\.png", old):
+                os.unlink(CACHE + "/" + old)
+
+
+def pictures():
+    """Connector -> its picture, made if there is time for it. Another process looks for the wallpapers, as a disk of the
+    network may never answer; then it isn't waited for even once killed."""
+    child = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), "--pictures"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        said = child.communicate(timeout=PATIENCE)[0]
+    except subprocess.TimeoutExpired:
+        child.kill()
+        return {}
+    found = (p.partition("=") for p in said.strip().split(":"))
+    return {name: path for name, _, path in found if path and os.path.exists(path)}
+
+
+def dressed():
+    """swaylock's options."""
+    c = {k: v.lstrip("#") for k, v in look().items() if k in PLAIN}
+    clear, inside = "00000000", c["bg"] + "cc"
+    options = ["--color", c["bg"], "--scaling", "fill", "--font", font(), "--font-size", "20",
+               "--indicator-idle-visible", "--indicator-radius", "90", "--indicator-thickness", "6",
+               "--line-uses-inside", "--separator-color", clear, "--key-hl-color", c["accent"],
+               "--bs-hl-color", WRONG, "--caps-lock-key-hl-color", c["accent"], "--caps-lock-bs-hl-color", WRONG]
+    for state, ring, text in (("", c["accent"] + "66", c["fg"]), ("-clear", c["border"], c["fg"]),
+                              ("-caps-lock", c["accent"], c["fg"]), ("-ver", c["accent"], c["fg"]),
+                              ("-wrong", WRONG, WRONG)):
+        options += ["--inside%s-color" % state, inside, "--ring%s-color" % state, ring,
+                    "--text%s-color" % state, text]
+    for name, path in pictures().items():
+        options += ["--image", name + ":" + path]
+    return options
+
+
+def ours():
+    """The swaylock with Lumen's clock and field (desktop/swaylock), if it is there and works; else None. It removes
+    LUMEN_LOCK_TRY as it ends: if that is still there it died, and it is the other one's turn."""
+    try:
+        subprocess.run([OURS, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=PATIENCE, check=True)
+        mark = os.environ["XDG_RUNTIME_DIR"] + "/lumen-lock-try"
+        if os.path.exists(mark):
+            os.unlink(mark)
+            return None
+        open(mark, "w").close()
+        os.environ["LUMEN_LOCK_TRY"] = mark
+        return OURS
+    except (OSError, KeyError, subprocess.SubprocessError):
+        return None
+
+
+def swaylock():
+    """The real one, if this has its name."""
+    me = os.path.realpath(__file__)
+    for d in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        path = shutil.which("swaylock", path=d) if d else None
+        if path and os.path.realpath(path) != me:
+            return path
+    sys.exit("lumen-swaylock: there is no swaylock")
+
+
+def main(args):
+    if args == ["--pictures"]:
+        bg = look()["bg"]
+        want = wanted(bg)
+        make(want, bg)
+        print(":".join("%s=%s" % (n, w[0]) for n, w in want.items() if os.path.exists(w[0])))
+        return
+    real, options = swaylock(), []
+    if "--config" in args or not any(os.path.exists(p) for p in (HOME + "/.swaylock/config", CONF + "/swaylock/config")):
+        try:
+            options = dressed()
+        except Exception as e:
+            print("lumen-swaylock: without its look:", e, file=sys.stderr)
+    for path in (ours() if options else None, real):
+        try:
+            if path:
+                os.execv(path, ["swaylock"] + args + options)
+        except OSError as e:
+            print("lumen-swaylock: %s: %s" % (path, e), file=sys.stderr)
+    sys.exit(1)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

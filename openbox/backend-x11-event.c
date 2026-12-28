@@ -414,7 +414,7 @@ static void handle_root(XEvent *e)
 #ifdef XRANDR
         XRRUpdateConfiguration(e);
 #endif
-        x11_events->outputs_changed();
+        x11_events->outputs_changed(NULL, 0);
         break;
     default:
         ;
@@ -535,6 +535,9 @@ static void event_process(const XEvent *ec, gpointer data)
     window = event_get_window(e);
     if (window != obt_root(ob_screen))
         client = x11_managed_of(window);
+    /* whoever else it was: the compositor's may be a managed one */
+    if (e->type == DestroyNotify)
+        x11_backdrop_destroyed(window);
 
     x11_events->begin(x11_event_time(e), e->xany.serial);
     event_hack_mods(e);

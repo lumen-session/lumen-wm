@@ -22,6 +22,7 @@
 #include "backend.h"
 
 #include <glib.h>
+#include <pango/pangocairo.h>
 
 /*! The colours of the shelf: its body, its text and its mark, as red, green
   and blue; the theme's, also when the shelf is off */
@@ -68,6 +69,8 @@ void shelf_notified(const gchar *app, const gchar *entry, const gchar *title);
 /*! Gives the shelf a chance to take an input event. Returns TRUE when it
   was over the shelf and must not be processed any further. */
 gboolean shelf_input(const ObInputEvent *e);
+/*! Closes its panel and lets go of a tile being dragged. */
+void shelf_cancel_input(void);
 
 struct _ObClient;
 
@@ -75,7 +78,23 @@ struct _ObClient;
   the last chance to see what it shows */
 void shelf_client_hiding(struct _ObClient *c);
 
+/*! There is another window, perhaps of an application that was starting */
+void shelf_client_shown(struct _ObClient *c);
+
+/*! The user ran a command, by a key or from a menu: when it is an application's
+  its tile hops until it has a window */
+void shelf_started(const gchar *command, GPid pid);
+
 /*! A child of the window manager ended, perhaps one the shelf started */
 void shelf_child_exited(GPid pid, gint status);
+
+/*! Shows a layout at cairo's point in its colour, over the shadow and the
+  outline that the configuration gives the shelf's texts */
+void shelf_show_text(cairo_t *cr, PangoLayout *l);
+
+/*! The same around a picture given alone on clear; an RrAppearance's behind */
+struct _RrColor;
+void shelf_show_picture(cairo_t *cr, cairo_surface_t *alone,
+                        const struct _RrColor *ink);
 
 #endif

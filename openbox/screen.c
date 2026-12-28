@@ -77,6 +77,10 @@ static ObPagerPopup **desktop_popup;
 static guint         desktop_popup_timer = 0;
 static gboolean      desktop_popup_perm;
 
+/*! Where windows go with their monitors (ObClient to Rect), while
+  screen_resize() runs */
+static GHashTable *going;
+
 /*! The number of microseconds that you need to be on a desktop before it will
   replace the remembered "last desktop" */
 #define REMEMBER_LAST_DESKTOP_TIME 750
@@ -127,7 +131,7 @@ void screen_startup(gboolean reconfig)
     }
 
     /* get the initial size */
-    screen_resize();
+    screen_resize(NULL, 0);
 
     /* what the window manager before us left */
     ob_backend->previous_state(&prev);
@@ -232,7 +236,43 @@ void screen_shutdown(gboolean reconfig)
     screen_desktop_names = NULL;
 }
 
-void screen_resize(void)
+/*! The windows on the monitors that moved, and where each is to be. */
+static void go_with_monitors(const ObOutputMove *moved, guint n)
+{
+    GList *it;
+    guint i;
+
+    going = g_hash_table_new_full(NULL, NULL, NULL, g_free);
+    for (it = client_list; it; it = g_list_next(it)) {
+        ObClient *c = it->data;
+        const Rect *on = screen_physical_area_monitor(client_monitor(c));
+
+        for (i = 0; i < n && !RECT_EQUAL(moved[i].from, *on); ++i);
+        if (i < n) {
+            const Rect *to = &moved[i].to;
+            const gint dx = to->x - on->x, dy = to->y - on->y;
+            Rect *r = g_new(Rect, 1);
+
+            RECT_SET(*r, c->area.x + dx, c->area.y + dy, c->area.width,
+                     c->area.height);
+            /* one that fills its monitor gets the size of it, if it isn't
+               taken for one of the next monitor */
+            if (c->fullscreen || c->max_horz)
+                r->width = MIN(r->width, to->width);
+            if (c->fullscreen || c->max_vert)
+                r->height = MIN(r->height, to->height);
+            g_hash_table_insert(going, c, r);
+
+            /* zero where there is nothing to go back to */
+            if (c->pre_max_area.width) c->pre_max_area.x += dx;
+            if (c->pre_max_area.height) c->pre_max_area.y += dy;
+            if (c->pre_fullscreen_area.width) c->pre_fullscreen_area.x += dx;
+            if (c->pre_fullscreen_area.height) c->pre_fullscreen_area.y += dy;
+        }
+    }
+}
+
+void screen_resize(const ObOutputMove *moved, guint n)
 {
     gint w, h;
     GList *it;
@@ -247,8 +287,11 @@ void screen_resize(void)
     if (ob_state() != OB_STATE_RUNNING)
         return;
 
+    if (n) go_with_monitors(moved, n);
     /* this calls screen_update_areas(), which we need ! */
     dock_configure();
+    if (going) g_hash_table_destroy(going);
+    going = NULL;
 
     for (it = client_list; it; it = g_list_next(it)) {
         client_move_onscreen(it->data, FALSE);
@@ -1220,8 +1263,13 @@ void screen_update_areas(void)
     ob_backend->publish_workareas(dims, screen_num_desktops);
 
     /* the area has changed, adjust all the windows if they need it */
-    for (it = onscreen; it; it = g_list_next(it))
-        client_reconfigure(it->data, FALSE);
+    for (it = onscreen; it; it = g_list_next(it)) {
+        const Rect *r = going ? g_hash_table_lookup(going, it->data) : NULL;
+
+        if (r) client_move_resize((ObClient*)it->data, r->x, r->y, r->width,
+                                  r->height);
+        else client_reconfigure(it->data, FALSE);
+    }
 
     g_list_free(onscreen);
     g_free(dims);

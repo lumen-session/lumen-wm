@@ -154,6 +154,8 @@ static void surface_changed(ObSurfaceId s, ObSurfaceInfoFields changed,
 
         /* Apply the changes to the window */
         client_setup_decor_and_functions(client, TRUE);
+        /* a glass theme goes by the type */
+        client_update_opacity(client);
     }
     if (changed & OB_SURFACE_INFO_HINTS)
         client_update_wmhints(client);
@@ -166,6 +168,7 @@ static void surface_changed(ObSurfaceId s, ObSurfaceInfoFields changed,
         /* type may have changed, so update the layer */
         client_calc_layer(client);
         client_setup_decor_and_functions(client, TRUE);
+        client_update_opacity(client);
     }
     if (changed & OB_SURFACE_INFO_TITLE)
         client_update_title(client);
@@ -706,6 +709,12 @@ static void replaced(void)
     ob_exit_replace();
 }
 
+static void lost(void)
+{
+    g_message("There is nothing to show the session on any more. Exiting.");
+    ob_exit(1);
+}
+
 static void keymap_changed(void)
 {
     ob_set_state(OB_STATE_RECONFIGURING);
@@ -742,8 +751,10 @@ const ObBackendEvents ob_backend_events = {
     .desktop_layout_changed = screen_update_layout,
     .running_requested = running_requested,
     .replaced = replaced,
+    .lost = lost,
     .keymap_changed = keymap_changed,
     .outputs_changed = screen_resize,
     .reserved_changed = screen_update_areas,
     .input = event_input,
+    .input_cancelled = event_cancel_input,
 };

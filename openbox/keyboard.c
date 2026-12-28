@@ -120,6 +120,13 @@ void keyboard_reset_chains(gint break_chroots)
     set_curpos(p);
 }
 
+void keyboard_cancel(void)
+{
+    if (chain_timer) g_source_remove(chain_timer);
+    keyboard_reset_chains(-1);
+    repeat_key = 0;
+}
+
 void keyboard_unbind_all(void)
 {
     tree_destroy(keyboard_firstnode);

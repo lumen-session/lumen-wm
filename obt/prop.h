@@ -105,6 +105,9 @@ typedef enum {
 
     /* Everything below here must go in net_supported on the root window */
 
+    /* Lumen's own, outside the list of what _NET_SUPPORTED announces */
+    OBT_PROP_LUMEN_GLASS,
+
     /* root window properties */
     OBT_PROP_NET_SUPPORTED,
     OBT_PROP_NET_CLIENT_LIST,

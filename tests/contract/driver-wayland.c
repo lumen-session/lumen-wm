@@ -36,7 +36,7 @@ struct ct_win {
     ct_rect want;
     int minw, minh;
     ct_win *parent;
-    bool undecorated;
+    bool undecorated, own_frame;
     int strut;
     ct_state initial[4];
     int n_initial;
@@ -588,10 +588,26 @@ void ct_window_set_undecorated(ct_win *w)
     w->undecorated = true;
 }
 
+void ct_window_set_own_frame(ct_win *w)
+{
+    w->own_frame = true;
+}
+
 void ct_window_set_strut(ct_win *w, int top)
 {
     w->strut = top;
     if (w->layer) zwlr_layer_surface_v1_set_exclusive_zone(w->layer, top);
+}
+
+void ct_window_set_bottom_strut(ct_win *w, int bottom)
+{
+    w->strut = bottom;
+    if (!w->layer) return;
+    zwlr_layer_surface_v1_set_anchor(w->layer,
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                                     ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+    zwlr_layer_surface_v1_set_exclusive_zone(w->layer, bottom);
 }
 
 void ct_window_set_initial_state(ct_win *w, ct_state s)
@@ -627,7 +643,8 @@ void ct_window_map(ct_win *w)
         if (decorations && !w->undecorated && !w->decoration) {
             w->decoration = zxdg_decoration_manager_v1_get_toplevel_decoration(
                 decorations, w->toplevel);
-            zxdg_toplevel_decoration_v1_set_mode(w->decoration,
+            zxdg_toplevel_decoration_v1_set_mode(w->decoration, w->own_frame ?
+                ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE :
                 ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
         }
         for (int i = 0; i < w->n_initial; ++i)
@@ -812,6 +829,17 @@ double ct_window_shown_opacity(ct_win *w)
 {
     (void)w;
     return -1;
+}
+
+int ct_window_marked_glass(ct_win *w)
+{
+    (void)w;
+    return -1;
+}
+
+void ct_reconfigure(void)
+{
+    /* only asked for by cases that need CT_CAP_OPACITY */
 }
 
 bool ct_window_clicked(ct_win *w)

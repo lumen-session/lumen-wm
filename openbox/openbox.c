@@ -19,6 +19,7 @@
 
 #include "debug.h"
 #include "openbox.h"
+#include "gtkstyle.h"
 #include "backend.h"
 #include "session.h"
 #include "dock.h"
@@ -116,8 +117,6 @@ gint main(gint argc, gchar **argv)
 
     ob_set_state(OB_STATE_STARTING);
 
-    ob_debug_startup();
-
     /* initialize the locale */
     if (!(ob_locale_msg = setlocale(LC_MESSAGES, "")))
         g_message("Couldn't set messages locale category from environment.");
@@ -133,6 +132,10 @@ gint main(gint argc, gchar **argv)
 
     /* parse the command line args, which can change the argv[0] */
     parse_args(&argc, argv);
+    /* the log is of the instance that runs, not of one that only talks to
+       it */
+    if (!remote_control)
+        ob_debug_startup();
     /* parse the environment variables */
     parse_env();
 
@@ -145,7 +148,9 @@ gint main(gint argc, gchar **argv)
     if (!backend_startup(NULL, (ob_replace_wm ? OB_STARTUP_REPLACE : 0) |
                                (xsync ? OB_STARTUP_SYNC : 0) |
                                (remote_control ? OB_STARTUP_REMOTE : 0)))
-        ob_exit_with_error(_("Failed to open the display from the DISPLAY environment variable."));
+        ob_exit_with_error(ob_backend == &ob_backend_x11 ?
+            _("Failed to open the display from the DISPLAY environment variable.") :
+            _("Failed to start as a Wayland compositor."));
 
     if (remote_control) {
         /* Send client message telling the OB process to:
@@ -264,6 +269,7 @@ gint main(gint argc, gchar **argv)
                     ob_exit_with_error(_("Unable to load a theme."));
 
                 ob_backend->publish_theme(ob_rr_theme->name);
+                gtkstyle_apply(ob_rr_theme->window_opacity < 100);
             }
 
             if (reconfigure) {
@@ -331,6 +337,8 @@ gint main(gint argc, gchar **argv)
                     /* the decor sizes may have changed, so the windows may
                        end up in new positions */
                     client_reconfigure(c, FALSE);
+                    /* the theme may make windows see-through, or no more */
+                    client_update_opacity(c);
                 }
             }
 
@@ -353,10 +361,12 @@ gint main(gint argc, gchar **argv)
             ob_set_state(reconfigure ?
                          OB_STATE_RECONFIGURING : OB_STATE_EXITING);
 
-            if (xmlprompt) {
-                prompt_unref(xmlprompt);
-                xmlprompt = NULL;
-            }
+            /* it is gone once somebody closed it */
+            if (prompt_alive(xmlprompt)) prompt_unref(xmlprompt);
+            xmlprompt = NULL;
+
+            /* while what it shows, and the windows, are still there */
+            actions_interactive_cancel_act();
 
             if (!reconfigure)
                 window_unmanage_all();
@@ -388,6 +398,8 @@ gint main(gint argc, gchar **argv)
 
     ob_backend->flush(TRUE);
 
+    /* a session without Lumen must not keep what was for its glass */
+    gtkstyle_apply(FALSE);
     RrThemeFree(ob_rr_theme);
     RrImageCacheUnref(ob_rr_icons);
     RrInstanceFree(ob_rr_inst);
@@ -492,6 +504,9 @@ static void signal_handler(gint signal, gpointer data)
             while ((pid = waitpid(-1, &status, WNOHANG)) > 0)
                 shelf_child_exited(pid, status);
         }
+        break;
+    case SIGPIPE:
+        /* the write says so too. not logged: that may be what wrote */
         break;
     case SIGTTIN:
     case SIGTTOU:

@@ -34,6 +34,66 @@
 #endif
 
 
+/* The pictures and masks of an appearance by themselves: drawn over black and
+   over white, what differs says how much of each pixel they leave through */
+static cairo_surface_t *draw_alone(RrAppearance *a, gint w, gint h,
+                                   const RrRect *area)
+{
+    cairo_surface_t *out =
+        cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+    RrPixel32 *black = g_new0(RrPixel32, w * h);
+    RrPixel32 *white = g_new(RrPixel32, w * h);
+    RrPixel32 *to;
+    gint i, k;
+
+    for (i = 0; i < w * h; ++i) white[i] = ~0u;
+    for (k = 0; k < 2; ++k) {
+        RrPixel32 *on = k ? white : black;
+
+        for (i = 0; i < a->textures; i++) {
+            RrTexture *t = &a->texture[i];
+            RrRect narea = *area;
+
+            if (t->type == RR_TEXTURE_IMAGE || t->type == RR_TEXTURE_RGBA) {
+                const gboolean image = t->type == RR_TEXTURE_IMAGE;
+                const gint tx = image ? t->data.image.tx : t->data.rgba.tx;
+                const gint ty = image ? t->data.image.ty : t->data.rgba.ty;
+                const gint tw =
+                    image ? t->data.image.twidth : t->data.rgba.twidth;
+                const gint th =
+                    image ? t->data.image.theight : t->data.rgba.theight;
+
+                narea.x += tx;
+                narea.width -= tx;
+                narea.y += ty;
+                narea.height -= ty;
+                if (tw) narea.width = MIN(narea.width, tw);
+                if (th) narea.height = MIN(narea.height, th);
+                if (image)
+                    RrImageDrawImage(on, &t->data.image, w, h, &narea);
+                else
+                    RrImageDrawRGBA(on, &t->data.rgba, w, h, &narea);
+            } else if (t->type == RR_TEXTURE_MASK)
+                RrPixmapMaskDraw(on, w, h, &t->data.mask, &narea);
+        }
+    }
+    cairo_surface_flush(out);
+    to = (RrPixel32*)cairo_image_surface_get_data(out);
+    for (i = 0; i < w * h; ++i) {
+        const gint through =
+            (gint)((white[i] >> RrDefaultGreenOffset) & 0xff) -
+            (gint)((black[i] >> RrDefaultGreenOffset) & 0xff);
+        const guint alpha = 255 - CLAMP(through, 0, 255);
+
+        to[i] = (black[i] & ~(0xffu << RrDefaultAlphaOffset)) |
+            (alpha << RrDefaultAlphaOffset);
+    }
+    cairo_surface_mark_dirty(out);
+    g_free(white);
+    g_free(black);
+    return out;
+}
+
 gboolean RrPaintImage(RrAppearance *a, gint w, gint h)
 {
     gint i, force_transfer = 0, stride;
@@ -94,7 +154,9 @@ gboolean RrPaintImage(RrAppearance *a, gint w, gint h)
                 narea.width = MIN(narea.width, img->twidth);
             if (img->theight)
                 narea.height = MIN(narea.height, img->theight);
-            RrImageDrawImage(a->surface.pixel_data, img, a->w, a->h, &narea);
+            if (!a->behind)
+                RrImageDrawImage(a->surface.pixel_data, img, a->w, a->h,
+                                 &narea);
             force_transfer = 1;
         }
         else if (a->texture[i].type == RR_TEXTURE_RGBA) {
@@ -107,7 +169,9 @@ gboolean RrPaintImage(RrAppearance *a, gint w, gint h)
                 narea.width = MIN(narea.width, rgb->twidth);
             if (rgb->theight)
                 narea.height = MIN(narea.height, rgb->theight);
-            RrImageDrawRGBA(a->surface.pixel_data, rgb, a->w, a->h, &narea);
+            if (!a->behind)
+                RrImageDrawRGBA(a->surface.pixel_data, rgb, a->w, a->h,
+                                &narea);
             force_transfer = 1;
         }
     }
@@ -153,6 +217,7 @@ gboolean RrPaintImage(RrAppearance *a, gint w, gint h)
             break;
         }
         case RR_TEXTURE_MASK:
+            if (a->behind) break;
             if (cr) cairo_surface_flush(a->image);
             RrPixmapMaskDraw(out, w, h, &a->texture[i].data.mask, &tarea);
             if (cr) cairo_surface_mark_dirty(a->image);
@@ -164,6 +229,16 @@ gboolean RrPaintImage(RrAppearance *a, gint w, gint h)
         case RR_TEXTURE_NUM_TYPES:
             g_assert_not_reached();
         }
+    }
+    if (a->behind) {
+        cairo_surface_t *alone = draw_alone(a, w, h, &tarea);
+
+        if (!cr) {
+            cairo_surface_mark_dirty(a->image);
+            cr = cairo_create(a->image);
+        }
+        a->behind(cr, alone, a->ink);
+        cairo_surface_destroy(alone);
     }
     if (cr) cairo_destroy(cr);
     cairo_surface_mark_dirty(a->image);
@@ -181,7 +256,9 @@ RrAppearance *RrAppearanceNew(const RrInstance *inst, gint numtex)
   out->surface.bevel_dark_adjust = 64;
   if (numtex) out->texture = g_new0(RrTexture, numtex);
 
-  return out;
+  out->behind = NULL;
+    out->ink = NULL;
+    return out;
 }
 
 void RrAppearanceRemoveTextures(RrAppearance *a)
@@ -286,6 +363,8 @@ RrAppearance *RrAppearanceCopy(RrAppearance *orig)
                              orig->textures * sizeof(RrTexture));
     copy->image = NULL;
     copy->w = copy->h = 0;
+    copy->behind = NULL;
+    copy->ink = NULL;
     return copy;
 }
 

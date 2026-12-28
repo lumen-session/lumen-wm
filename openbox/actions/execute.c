@@ -4,6 +4,7 @@
 #include "openbox/client.h"
 #include "openbox/prompt.h"
 #include "openbox/screen.h"
+#include "openbox/shelf.h"
 #include "openbox/openbox.h"
 #include "obt/paths.h"
 #include "gettext.h"
@@ -293,8 +294,10 @@ static gboolean run_func(ObActionsData *data, gpointer options)
                            G_SPAWN_SEARCH_PATH |
                            G_SPAWN_DO_NOT_REAP_CHILD,
                            NULL, NULL, &pid, &e);
-        if (ok)
+        if (ok) {
             ob_watch_child(pid);
+            shelf_started(cmd, pid);
+        }
         else {
             g_message("%s", e->message);
             g_error_free(e);

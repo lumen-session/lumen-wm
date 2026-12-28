@@ -59,6 +59,8 @@ void x11_sync_alarm(const XEvent *e);
 Visual *x11_visual(void);
 gint x11_depth(void);
 Colormap x11_colormap(void);
+/*! The running compositor's window, or None. */
+Window x11_compositor(void);
 /*! A pixmap (and its mask) as ARGB pixels, for icons in WM_HINTS. */
 gboolean x11_pixmap_argb(Pixmap pmap, Pixmap mask, gint *w, gint *h,
                          guint32 **data);
@@ -82,9 +84,20 @@ void x11_dialog_set_parent(ObCanvasId c, ObSurfaceId parent,
                            ObSurfaceId group, gboolean modal);
 void x11_canvas_fill(ObCanvasId c, guint32 argb);
 void x11_canvas_set_border(ObCanvasId c, gint width, guint32 argb);
+void x11_canvas_set_edge(ObCanvasId c, gint width, guint32 argb);
 void x11_canvas_set_outline(ObCanvasId c, const ObImage *mask);
 /*! The pixel for argb in the default visual. */
 gulong x11_pixel(guint32 argb);
+
+/* backend-x11-backdrop.c: the glass and shadow of a popup */
+/*! The window that goes right below popup, or None. */
+Window x11_backdrop_of(Window popup);
+gboolean x11_canvas_set_effects(ObCanvasId c, const Rect *body, gint radius);
+void x11_backdrop_move(Window popup, gint x, gint y);
+void x11_backdrop_show(Window popup, gboolean show);
+void x11_backdrop_free(Window popup);
+/*! A window is gone; when it was the compositor's, so are the backdrops. */
+void x11_backdrop_destroyed(Window w);
 
 /* backend-x11-event.c: reading the event queue */
 void x11_events_listen(void);

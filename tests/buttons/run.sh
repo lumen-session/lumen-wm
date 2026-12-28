@@ -11,7 +11,7 @@ export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 PREFIX=${1:-/usr/local}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 export DISPLAY=${DISP:-:95}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config XDG_DATA_DIRS=$PREFIX/share:/usr/share
 RC=$XDG_CONFIG_HOME/lumen/rc.xml

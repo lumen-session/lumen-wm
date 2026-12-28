@@ -68,8 +68,13 @@ void ct_window_set_app_id(ct_win *w, const char *app_id);
 /* Ask for no decorations from the window manager (Motif hints on X11, no
    xdg-decoration on Wayland). */
 void ct_window_set_undecorated(ct_win *w);
+/* The same, but said outright where it can be: xdg-decoration's client-side
+   mode on Wayland, as browsers with their tabs in the title bar do. */
+void ct_window_set_own_frame(ct_win *w);
 /* Reserve this many pixels at the top of the screen (a dock). */
 void ct_window_set_strut(ct_win *w, int top);
+/* The same at the bottom, in place of the top. */
+void ct_window_set_bottom_strut(ct_win *w, int bottom);
 /* Before mapping: ask to show up in this state, or on this desktop
    (CT_CAP_CLIENT_DESKTOP). */
 void ct_window_set_initial_state(ct_win *w, ct_state s);
@@ -176,6 +181,11 @@ void ct_window_set_opacity(ct_win *w, double opacity);
 /* How opaque the window manager shows it, frame and all, from 0 to 1; < 0
    when it leaves that to the compositor. */
 double ct_window_shown_opacity(ct_win *w);
+/* Whether the window manager marked its frame as glass, to be blurred behind
+   (_LUMEN_GLASS): 1 or 0, or -1 where there is no such mark. */
+int ct_window_marked_glass(ct_win *w);
+/* Ask the window manager to read its configuration and theme again. */
+void ct_reconfigure(void);
 /* Whether the client saw a click since it was made. */
 bool ct_window_clicked(ct_win *w);
 /* Whether the user's own keyboard types into the window (X11: the core

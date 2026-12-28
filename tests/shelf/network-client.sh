@@ -11,7 +11,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 CLIENT=${NET_CLIENT:-${BUILD:-$ROOT/build}/net-client}
 command -v dbus-daemon >/dev/null && python3 -c 'from gi.repository import Gio' 2>/dev/null ||
     { echo "1..0 # SKIP no dbus-daemon or python3-gi"; exit 0; }
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$WORK/bus
 unset DBUS_SESSION_BUS_ADDRESS DISPLAY

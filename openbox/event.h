@@ -66,6 +66,10 @@ void event_end_ignore_all_enters(gulong start);
     interactive grab. */
 void event_cancel_all_key_grabs(void);
 
+/*! Cancels whatever the user is doing (menus, panels, moving a window,
+  switching windows, key chains) and forgets the keys and buttons held. */
+void event_cancel_input(void);
+
 /* Halts any focus delay in progress, use this when the user is selecting a
    window for focus */
 void event_halt_focus_delay(void);

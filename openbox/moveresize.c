@@ -306,6 +306,10 @@ void moveresize_start(ObClient *c, gint x, gint y, guint b, ObMoveResize cnr)
 
 void moveresize_end(gboolean cancel)
 {
+    /* letting go of the pointer, or moving the window under it, can bring an
+       event right away, which must not end it again */
+    moveresize_in_progress = FALSE;
+
     ungrab_keyboard();
     ungrab_pointer();
 
@@ -357,7 +361,6 @@ void moveresize_end(gboolean cancel)
     /* dont edge warp after its ended */
     cancel_edge_warp();
 
-    moveresize_in_progress = FALSE;
     moveresize_client = NULL;
 }
 

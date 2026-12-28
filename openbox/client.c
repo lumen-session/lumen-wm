@@ -230,6 +230,7 @@ void client_manage(ObWindowId window, ObPrompt *prompt)
     self->window = window;
     self->prompt = prompt;
     self->managed = TRUE;
+    self->managed_at = g_get_monotonic_time();
 
     /* non-zero defaults */
     /* make sure it gets updated first time */
@@ -519,6 +520,7 @@ void client_manage(ObWindowId window, ObPrompt *prompt)
 
     /* update the list hints */
     client_set_list();
+    shelf_client_shown(self);
 
     /* free the ObAppSettings shallow copy */
     g_slice_free(ObAppSettings, settings);
@@ -1605,10 +1607,23 @@ void client_update_sync_request_counter(ObClient *self)
 void client_update_opacity(ObClient *self)
 {
     ObSurfaceInfo info = { 0 };
+    gboolean glass;
+
+    if (!self->frame) return;
 
     ob_backend->surface_info(self->window, OB_SURFACE_INFO_OPACITY, &info);
+    /* a glass theme's, unless the window asks for its own */
+    glass = !info.has_opacity && ob_rr_theme->window_opacity < 100 &&
+        (self->type == OB_CLIENT_TYPE_NORMAL ||
+         self->type == OB_CLIENT_TYPE_DIALOG) &&
+        !self->fullscreen;
+    if (glass) {
+        info.has_opacity = TRUE;
+        info.opacity = ob_rr_theme->window_opacity / 100.0 * 0xffffffffu;
+    }
     ob_backend->canvas_set_opacity(self->frame->window, info.has_opacity,
                                    info.opacity);
+    ob_backend->canvas_set_glass(self->frame->window, glass);
 }
 
 void client_update_normal_hints(ObClient *self)
@@ -2133,9 +2148,10 @@ void client_update_icons(ObClient *self)
                 (((icon[i] >> RrDefaultBlueOffset) & 0xff) << 0);
         ob_backend->publish_surface_icon(self->window, &def);
         g_free(def.argb);
-    } else if (self->frame)
-        /* don't draw the icon empty if we're just setting one now anyways,
-           we'll get the property change any second */
+    }
+    /* the default one too: it may have had another, and only on X11 does it
+       hear of the one set right now as a change */
+    if (self->frame)
         frame_adjust_icon(self->frame);
 
     grab_server(FALSE);
@@ -2877,8 +2893,9 @@ void client_try_configure(ObClient *self, gint *x, gint *y, gint *w, gint *h,
         }
     }
 
-    g_assert(*w > 0);
-    g_assert(*h > 0);
+    /* docks can leave less room than a maximized window's decorations take */
+    *w = MAX(*w, 1);
+    *h = MAX(*h, 1);
 }
 
 void client_configure(ObClient *self, gint x, gint y, gint w, gint h,
@@ -3098,6 +3115,9 @@ void client_fullscreen(ObClient *self, gboolean fs)
        and applying decorations, because windows which fill the screen are
        considered "fullscreen" and it affects their layer */
     client_calc_layer(self);
+
+    /* a fullscreen window is opaque, whatever the theme */
+    client_update_opacity(self);
 
     if (fs) {
         /* try focus us when we go into fullscreen mode */
@@ -3344,7 +3364,7 @@ void client_close(ObClient *self)
 
     /* if closing an internal obprompt, that is just cancelling it */
     if (self->prompt) {
-        prompt_cancel(self->prompt);
+        if (prompt_alive(self->prompt)) prompt_cancel(self->prompt);
         return;
     }
 

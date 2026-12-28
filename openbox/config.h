@@ -156,6 +156,19 @@ extern gchar   *config_shelf_color_accent;
 extern gchar   *config_shelf_font;
 /*! How opaque the islands are, in percent */
 extern gint     config_shelf_opacity;
+/*! The shelf's cards and the menus are as translucent as it is, with the
+  blur and the shadow of windows, where the backend has those */
+extern gboolean config_shelf_popup_effects;
+/*! What is behind the texts of the shelf, its cards and the menus */
+typedef struct {
+    gboolean on;
+    gchar *color;       /* "#rrggbb" */
+    gint distance;      /* of a shadow, to the right and down */
+    gint size;          /* how far it blurs, or how thick an outline is */
+    gint strength;      /* percent */
+} ObTextEffect;
+extern ObTextEffect config_shelf_text_shadow;
+extern ObTextEffect config_shelf_text_outline;
 /*! Mark the tiles of windows that ask for attention, and of applications that
   send notifications */
 extern gboolean config_shelf_attention;
@@ -208,6 +221,16 @@ typedef struct _ObShelfWeather {
     guint  interval;
 } ObShelfWeather;
 extern ObShelfWeather *config_shelf_weather;
+
+/*! The usage island of the shelf: how much of some limits is used. NULL
+  unless <usage><enabled> says so. */
+typedef struct _ObShelfUsage {
+    gchar *command;  /*!< prints when it was told, in seconds since 1970,
+                       then up to three lines "label|percent|when it starts
+                       again"; no output hides the island */
+    guint  interval;
+} ObShelfUsage;
+extern ObShelfUsage *config_shelf_usage;
 /*! What the status island's glyphs do when clicked. All are optional: a
   control without its section does nothing. */
 typedef struct _ObShelfNetwork {
@@ -308,6 +331,12 @@ extern guint config_keyboard_reset_keycode;
 extern guint config_keyboard_reset_state;
 /*! Reload the keyboard bindings when the mapping changes */
 extern gboolean config_keyboard_rebind_on_mapping_notify;
+/*! A key that, pressed and released alone, does as another does (0: none).
+  Only the Wayland backend looks; on X11 xcape does it */
+extern guint config_keyboard_tap_keycode;
+/*! The key it does as, and its modifiers */
+extern guint config_keyboard_tap_as_keycode;
+extern guint config_keyboard_tap_as_state;
 
 /*! Number of pixels a drag must go before being considered a drag */
 extern gint config_mouse_threshold;

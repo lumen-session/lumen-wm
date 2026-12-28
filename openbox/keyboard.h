@@ -44,5 +44,7 @@ gboolean keyboard_event(struct _ObClient *client, const ObInputEvent *e);
 /*! @param break_chroots how many chroots to break. -1 means to break them ALL!
  */
 void keyboard_reset_chains(gint break_chroots);
+/*! Leaves any key chain, and forgets the key held. */
+void keyboard_cancel(void);
 
 #endif

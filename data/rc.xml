@@ -195,6 +195,22 @@
        through while a compositor runs, and picom can blur it, see
        docs/configuration.md -->
   <opacity>100</opacity>
+  <!-- menus and the shelf's cards are as opaque as that too, with the blur and
+       the shadow set for windows (in picom.conf; on X11 while a compositor
+       runs, by its rules for the class lumen-backdrop) -->
+  <popupEffects>yes</popupEffects>
+  <!-- a shadow and an outline behind the texts, to read them on what is
+       see-through; Lumen's programs have them too. Not behind texts of nearly
+       the same colour. Sizes in pixels, the strength in percent -->
+  <textShadow>no</textShadow>
+  <textShadowColor>#000000</textShadowColor>
+  <textShadowDistance>1</textShadowDistance>
+  <textShadowBlur>3</textShadowBlur>
+  <textShadowStrength>80</textShadowStrength>
+  <textOutline>no</textOutline>
+  <textOutlineColor>#000000</textOutlineColor>
+  <textOutlineWidth>1</textOutlineWidth>
+  <textOutlineStrength>90</textOutlineStrength>
   <!-- a tile hops and keeps a mark when its window asks for attention, or its
        application sends a notification, until it is used -->
   <attention>yes</attention>
@@ -249,6 +265,11 @@
   <!--
   <kitty><enabled>yes</enabled></kitty>
   -->
+  <!-- how much of the Claude plan is used, told by Claude Code through
+       lumen-claude-usage, which the island sets up itself (see doc/shelf.md) -->
+  <!--
+  <usage><enabled>yes</enabled></usage>
+  -->
   <!-- optional islands between the dock and the clock. A command prints what
        they show (see doc/shelf.md); no output hides the island. With
        <previews>, the pointer on one opens a card with the rest: what the
@@ -290,6 +311,10 @@
 
 <keyboard>
   <chainQuitKey>C-g</chainQuitKey>
+
+  <!-- On Wayland, a key pressed and released alone does as another one, like
+       the Super key for the start menu (on X11, xcape does this):
+  <tap key="Super_L">C-A-space</tap> -->
 
   <!-- Keybindings for desktop switching -->
   <keybind key="C-A-Left">

@@ -1,0 +1,44 @@
+# The session of one user, locked, in place of a display manager:
+#
+#   systemctl disable lightdm (or the one there is)
+#   systemctl enable lumen-login@USER
+#
+# Its PAM service has to be in /etc/pam.d: build with --sysconfdir=/etc.
+#
+# If it fails again and again LightDM comes instead, if it is there. To start
+# the computer without it, add systemd.mask=lumen-login@USER.service and
+# systemd.wants=lightdm.service to the kernel's command line.
+[Unit]
+Description=Lumen, locked, for %i
+Documentation=https://github.com/lumen-session/lumen-wm
+After=systemd-user-sessions.service plymouth-quit-wait.service getty@tty7.service systemd-logind.service dbus.service lightdm.service
+Wants=dbus.socket systemd-logind.service
+Conflicts=getty@tty7.service lightdm.service
+OnFailure=lightdm.service
+StartLimitIntervalSec=90
+StartLimitBurst=4
+
+[Service]
+User=%i
+PAMName=lumen-login
+WorkingDirectory=~
+Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=lumen XDG_CURRENT_DESKTOP=Lumen XDG_SEAT=seat0 XDG_VTNR=7
+ExecStartPre=+-/usr/bin/chvt 7
+ExecStart=@bindir@/lumen-login @bindir@/openbox-session
+# whoever logs out finds it locked again
+Restart=always
+# or the first failure would bring LightDM already
+RestartMode=direct
+RestartSec=1
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty7
+UtmpMode=user
+
+[Install]
+WantedBy=graphical.target

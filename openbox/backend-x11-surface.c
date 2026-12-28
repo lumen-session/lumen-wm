@@ -453,9 +453,11 @@ void x11_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner)
 {
     Window w = (Window)c;
 
-    if (outer)
+    if (outer) {
         XMoveResizeWindow(obt_display, w, outer->x, outer->y,
                           outer->width, outer->height);
+        x11_backdrop_move(w, outer->x, outer->y);
+    }
     if (inner) {
         Decor *d = decor_frames ? g_hash_table_lookup(decor_frames, &w) : NULL;
         if (d)
@@ -465,6 +467,7 @@ void x11_canvas_place(ObCanvasId c, const Rect *outer, const Rect *inner)
 
 void x11_canvas_show(ObCanvasId c, gboolean show)
 {
+    x11_backdrop_show((Window)c, show);
     if (show)
         XMapWindow(obt_display, (Window)c);
     else
@@ -500,7 +503,7 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
 #ifdef ShapeInput
         { /* when some smart people added ShapeInput they forgot to update XShapeQueryExtents or
              add a new one for input shapes, so we get to do this instead, yay! */
-            int nrects, ordering;
+            int nrects = 0, ordering;
             Window root;
             gint x, y;
             guint w = 0, h = 0, bw, depth;
@@ -510,7 +513,8 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
                          &bw, &depth);
             input_rect = XShapeGetRectangles(obt_display, (Window)s,
                                              ShapeInput, &nrects, &ordering);
-            if (nrects == 1 && input_rect->width == w &&
+            /* no rectangles come of a window that is gone by now */
+            if (input_rect && nrects == 1 && input_rect->width == w &&
                                input_rect->height == h &&
                                /* openbox sets the border width of client windows to 0 */
                                input_rect->x == 0 && input_rect->y == 0) {
@@ -518,7 +522,7 @@ void x11_get_shape(ObSurfaceId s, ObSurfaceInfo *info)
             } else {
                 info->shaped_input = TRUE;
             }
-            XFree(input_rect);
+            if (input_rect) XFree(input_rect);
         }
 #endif
     }

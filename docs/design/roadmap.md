@@ -90,20 +90,27 @@ keeps that behaviour for now).
   it is X11 only, with no wlroots needed.
 - [x] `backend-wlroots` skeleton: outputs, the scene graph, the seat, keyboard bindings through xkbcommon,
   virtual keyboards and pointers (wtype, wlrctl).
-- [x] Windows through xdg-shell, with server-side decorations through xdg-decoration; a client without
-  xdg-decoration draws its own and gets no frame. xdg-activation brings a window forward.
+- [x] Windows through xdg-shell, with server-side decorations through xdg-decoration, or KDE's
+  protocol, which GTK 3 speaks; a client with neither draws its own and gets no frame. xdg-activation brings a window forward.
 - [x] Shelf, menus and popups as scene nodes; layer-shell for external panels, backgrounds and launchers, whose
   exclusive zones count as struts.
-- [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.17, so pagers wait for
+- [x] Taskbars through foreign-toplevel. ext-workspace has no server side in wlroots 0.18, so pagers wait for
   the move to a newer wlroots.
 - [x] XWayland for X11 applications, started when the first one connects.
+- [x] Monitors: position, rotation, mode, scale and on/off through `zwlr_output_manager_v1` (wlr-randr, kanshi),
+  remembered for each set of monitors.
+- [x] Pointer capture for games: relative-pointer and pointer-constraints, also for X11 games under XWayland.
+- [x] The screen lock through ext-session-lock (swaylock).
 - [x] `--reconfigure`, `--restart` (a reconfigure, since the compositor holds the clients) and `--exit`.
 - [x] A Wayland contract driver on wlroots' headless backend (`tests/contract/driver-wayland.c`, reading back
   through `lumen_state_v1`, a test-only protocol), with both drivers running in CI.
 - [x] Packaging and docs: a `wayland-sessions` entry, the README, this page and [backends.md](backends.md).
+- [x] Idleness: ext-idle-notify, idle inhibitors and output power, for lumen-power to blank, lock and turn the
+  monitors off.
 
-Left for later: ext-workspace and a newer wlroots, hiding the panels' layer under a fullscreen window, and the
-keyboard for X11 popups (override-redirect windows) under XWayland.
+Left for later: night light (no gamma control), the Displays page of Lumen Settings, which still calls xrandr
+and so can't set up monitors on Wayland, ext-workspace and a newer wlroots, hiding the panels' layer under a
+fullscreen window, and the keyboard for X11 popups (override-redirect windows) under XWayland.
 
 ## What the user sees, and when
 

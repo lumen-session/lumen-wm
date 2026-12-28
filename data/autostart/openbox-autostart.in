@@ -11,6 +11,14 @@ elif which xsetroot >/dev/null 2>/dev/null; then
 fi
 test -z $BG || $BG -solid "#303030"
 
+# What D-Bus and systemd start for the user, such as portals, finds Lumen by
+# these. On X11 the display manager's scripts tell them.
+if test "$LUMEN_BACKEND" = wayland &&
+   which dbus-update-activation-environment >/dev/null 2>/dev/null; then
+    dbus-update-activation-environment --systemd \
+        WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE
+fi
+
 GLOBALAUTOSTART="@rcdir@/autostart"
 AUTOSTART="${XDG_CONFIG_HOME:-"$HOME/.config"}/lumen/autostart"
 test -f $AUTOSTART || test -f $AUTOSTART.sh || \

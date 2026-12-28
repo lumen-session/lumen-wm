@@ -140,6 +140,11 @@ typedef enum {
     OB_STARTUP_REMOTE  = 1 << 2
 } ObStartupFlags;
 
+/*! Where a monitor was, and where it is now. */
+typedef struct _ObOutputMove {
+    Rect from, to;
+} ObOutputMove;
+
 /*! What the window manager before this one left, to carry on from it
   (X11: the root window's properties). */
 typedef struct _ObPreviousState {
@@ -402,7 +407,11 @@ typedef enum {
     OB_CANVAS_INVISIBLE      = 1 << 5,
     /*! it draws with transparency where the screen can show it (X11: a
       32-bit visual while a compositor runs); canvas_has_alpha() says */
-    OB_CANVAS_ALPHA          = 1 << 6
+    OB_CANVAS_ALPHA          = 1 << 6,
+    /*! a part of a frame under its client, from the client's corner, that
+      fills in for what the client doesn't cover yet: it never shows through
+      a translucent client (X11: no window shows through its child) */
+    OB_CANVAS_UNDER_CLIENT   = 1 << 7
 } ObCanvasFlags;
 
 #define OB_CANVAS_INPUT_BUTTONS (OB_CANVAS_INPUT_PRESS | \
@@ -591,7 +600,8 @@ struct _ObBackend {
                               gboolean take_focus);
     /*! Ask it to close; it may refuse or hang. */
     void (*surface_close)(ObSurfaceId s, guint32 time);
-    /*! Disconnect its client. */
+    /*! Disconnect its client. The core hears its surfaces are gone later,
+      never before this returns. */
     void (*surface_kill)(ObSurfaceId s);
     /*! Tell it every state it is in now. */
     void (*surface_set_states)(ObSurfaceId s, ObSurfaceStates states);
@@ -653,6 +663,10 @@ struct _ObBackend {
     /*! A line of width pixels around the outside of it (X11: the window
       border), or none for 0. */
     void (*canvas_set_border)(ObCanvasId c, gint width, guint32 argb);
+    /*! The line of width pixels a decoration draws along its four sides, 0
+      if it has none on some of them: where the compositor rounds its
+      corners, the line follows them. X11's finds it out by itself. */
+    void (*canvas_set_edge)(ObCanvasId c, gint width, guint32 argb);
     /*! Cut it to an outline: mask, in ObImage's layout, shows the canvas
       where its pixels' alpha is not 0; NULL makes it whole again (X11
       Shape). For a canvas without alpha, such as a menu with round
@@ -661,6 +675,12 @@ struct _ObBackend {
     /*! Where it takes input, relative to it; NULL for all of it, n = 0 for
       nowhere (click-through). */
     void (*canvas_set_input)(ObCanvasId c, const Rect *rects, guint n);
+    /*! Give it what windows have, as the user set it: a blur behind body
+      (relative to it, with corners of this radius) and a shadow around that.
+      TRUE if it does, and FALSE if what is behind would show as it is and a
+      shadow is for the core to draw. NULL takes them away. */
+    gboolean (*canvas_set_effects)(ObCanvasId c, const Rect *body,
+                                   gint radius);
     /*! Reserve an edge of the output, as a strut or a layer-shell
       exclusive zone. */
     void (*canvas_set_strut)(ObCanvasId c, const StrutPartial *strut);
@@ -675,6 +695,9 @@ struct _ObBackend {
       ObSurfaceInfo's opacity); set FALSE leaves that to the compositor.
       A decoration's id is the one restack takes for the frame. */
     void (*canvas_set_opacity)(ObCanvasId c, gboolean set, guint32 opacity);
+    /*! Say a decoration is glass, see-through for a theme: what is behind
+      it is to be blurred (X11: _LUMEN_GLASS, for the compositor). */
+    void (*canvas_set_glass)(ObCanvasId frame, gboolean glass);
 
     /*! How text should look on this screen (X11: the Xft resources). */
     void (*font_settings)(struct _RrFontSettings *fs);
@@ -887,6 +910,10 @@ struct _ObBackendEvents {
     void (*running_requested)(guint what);
     /*! Another window manager takes over the screen (X11: --replace). */
     void (*replaced)(void);
+    /*! What the backend shows things on is gone for good (Wayland: the
+      graphics card, the seat, or the compositor it is a window of): the core
+      exits with an error. Said until it does. */
+    void (*lost)(void);
     /*! The keyboard map changed; key bindings are looked up again. */
     void (*keymap_changed)(void);
     /*! desktop is DESKTOP_ALL for every desktop; it may be out of range. */
@@ -904,9 +931,14 @@ struct _ObBackendEvents {
     void (*focus_lost)(gboolean refocus);
     /*! A key, button, motion or crossing. */
     void (*input)(const ObInputEvent *e);
+    /*! The input goes elsewhere from now on (Wayland: the screen was
+      locked), and no release comes for what is held: whatever the user was
+      in the middle of is cancelled. */
+    void (*input_cancelled)(void);
     /*! Monitors came, went or changed; ask output_count() and
-      output_area() again. */
-    void (*outputs_changed)(void);
+      output_area() again. moved: the n of them that are now elsewhere, whose
+      windows go along (X11: none, as the server leaves them in place). */
+    void (*outputs_changed)(const ObOutputMove *moved, guint n);
     /*! What reserved_edges() says changed. */
     void (*reserved_changed)(void);
 };

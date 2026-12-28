@@ -311,6 +311,8 @@ static void unlight_buttons(ObFrame *f)
 
 /* the first mouse button pressed over a frame, while it is held */
 static guint frame_button = 0;
+/* and where on it */
+static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
 
 /* The pointer over a client's frame: the title bar buttons light up and
    press, and focus follows the mouse. */
@@ -320,7 +322,6 @@ static void event_handle_frame_pointer(ObClient *client,
     ObFrameContext con;
     gboolean *but;
     static gint px = -1, py = -1;
-    static ObFrameContext pcon = OB_FRAME_CONTEXT_NONE;
 
     switch (e->type) {
     case OB_INPUT_BUTTON_PRESS:
@@ -633,8 +634,10 @@ static gboolean event_handle_menu_input(const ObInputEvent *ev)
                     if (t == OB_MENU_ENTRY_TYPE_SUBMENU) {
                         /* make sure it is visible */
                         menu_frame_select(frame, frame->selected, TRUE);
-                        /* move focus to the child menu */
-                        menu_frame_select_next(frame->child);
+                        /* move focus to the child menu, which isn't there
+                           for a window that is gone */
+                        if (frame->child)
+                            menu_frame_select_next(frame->child);
                     }
                     else if (sym != XKB_KEY_Right) {
                         frame->press_doexec = TRUE;
@@ -709,7 +712,8 @@ static gboolean event_handle_menu_input(const ObInputEvent *ev)
                     if (num_found == 1) {
                         if (found->entry->type == OB_MENU_ENTRY_TYPE_SUBMENU) {
                             /* move focus to the child menu */
-                            menu_frame_select_next(frame->child);
+                            if (frame->child)
+                                menu_frame_select_next(frame->child);
                         }
                         else {
                             frame->press_doexec = TRUE;
@@ -896,7 +900,7 @@ void event_input(const ObInputEvent *e)
         {
             used = event_handle_user_input(client, e);
 
-            if (prompt && !used)
+            if (!used && prompt_alive(prompt))
                 used = event_handle_prompt(prompt, e);
 
             if (e->type == OB_INPUT_BUTTON_PRESS)
@@ -915,7 +919,7 @@ void event_input(const ObInputEvent *e)
 
         used = event_handle_user_input(client, e);
 
-        if (prompt && !used)
+        if (!used && prompt_alive(prompt))
             used = event_handle_prompt(prompt, e);
     }
 }
@@ -1061,6 +1065,21 @@ void event_cancel_all_key_grabs(void)
         ungrab_passive_key();
 
     ob_backend->flush(TRUE);
+}
+
+void event_cancel_input(void)
+{
+    actions_interactive_cancel_act();
+    menu_frame_hide_all();
+    if (moveresize_in_progress)
+        moveresize_end(TRUE);
+    shelf_cancel_input();
+    keyboard_cancel();
+    event_halt_focus_delay();
+    button = frame_button = 0;
+    pcon = OB_FRAME_CONTEXT_NONE;
+    while (ungrab_keyboard());
+    while (ungrab_pointer());
 }
 
 gboolean event_time_after(guint32 t1, guint32 t2)

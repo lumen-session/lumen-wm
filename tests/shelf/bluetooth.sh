@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 command -v dbus-daemon >/dev/null && python3 -c 'from gi.repository import Gio' 2>/dev/null ||
     { echo "1..0 # SKIP no dbus-daemon or python3-gi"; exit 0; }
 export DISPLAY=${DISP:-:93}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/run" "$WORK/bin"
 chmod 700 "$WORK/run"
@@ -83,6 +83,11 @@ GLYPH=30x40+$((GX - 15))+636
 PANEL=280x90+$((PX + 10))+$((BOTTOM - 100))
 is_open() { shot now; differ now closed "$PANEL" 2000; }
 is_closed() { ! is_open; }
+# the settings that start have a tile on the shelf, which moves what is on it;
+# it goes, as these never have a window
+DOCK=150x40+350+636
+starts() { shot now; differ now closed "$DOCK" 50; }
+rests() { ! starts; }
 top() { echo $((BOTTOM - 139 - 34 * $1)); }     # with that many devices (one row for none)
 row() { click $((PX + 100)) $(($(top "$1") + 50 + 34 * $2 + 17)); }  # of so many, the nth
 search() { click $((PX + 100)) $((BOTTOM - 61)); }
@@ -134,6 +139,8 @@ click "$GX" "$GY" 3; sleep 0.3; is_open; ok $? "the right button opens it too"
 click 100 100; until_ is_closed; ok $? "a click elsewhere closes it"
 click "$GX" "$GY"; sleep 0.3; settings; until_ grep -qsx bluetooth "$WORK/settings"; ok $? "the settings open"
 until_ is_closed; ok $? "and the panel goes"
+until_ starts; ok $? "they show on the shelf while they start"
+away; sleep 1; until_ rests; ok $? "and no more when they end"
 
 toggle; click $((PX + 270)) $(($(top 2) + 30)); until_ asked "Set /org/bluez/hci0 org.bluez.Adapter1 Powered False"; ok $? "the switch switches it off"
 sleep 0.8; click $((PX + 270)) $((BOTTOM - 105 + 30)); until_ asked "Set /org/bluez/hci0 org.bluez.Adapter1 Powered True"; ok $? "and on"

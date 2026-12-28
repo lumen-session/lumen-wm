@@ -7,7 +7,7 @@
 # PREFIX is where Lumen is installed (default /usr/local). Needs ImageMagick.
 set -u
 PREFIX=${1:-/usr/local}
-WORK=$(mktemp -d)
+WORK=$(mktemp -d) || exit 1
 trap 'rm -rf "$WORK"' EXIT
 export HOME=$WORK/home XDG_CACHE_HOME=$WORK/cache PATH=$WORK/bin:$PATH
 mkdir -p "$HOME" "$WORK/bin"

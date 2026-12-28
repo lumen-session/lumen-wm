@@ -311,7 +311,7 @@ void RrFontDraw(cairo_t *cr, RrTextureText *t, RrRect *area)
         g_assert_not_reached();
     }
 
-    if (t->shadow_offset_x || t->shadow_offset_y) {
+    if (!t->show && (t->shadow_offset_x || t->shadow_offset_y)) {
         cairo_set_source_rgba(cr, t->shadow_color->r / 255.0,
                               t->shadow_color->g / 255.0,
                               t->shadow_color->b / 255.0,
@@ -339,7 +339,14 @@ void RrFontDraw(cairo_t *cr, RrTextureText *t, RrRect *area)
         pango_attr_list_unref(attrlist);
     }
 
-    draw_layout(cr, t, x, y);
+    if (t->show) {
+        /* a line was centred by its baseline: the layout begins above it */
+        cairo_move_to(cr, x, t->flow ? y :
+                      y - pango_layout_get_baseline(t->font->layout) /
+                      PANGO_SCALE);
+        t->show(cr, t->font->layout);
+    } else
+        draw_layout(cr, t, x, y);
 
     if (t->shortcut) {
         t->font->shortcut_underline->start_index = 0;

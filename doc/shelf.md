@@ -128,6 +128,31 @@ running starts its command; on a running one it focuses its window (or
 minimises it when it has the focus). The running mark is drawn only while a
 window of the pin's class is open.
 
+### Applications that start
+
+An application that was started and has no window yet hops: its pin does, or
+else the tile of a window that it has open, or else a tile of its own with its
+icon, after the others (three of those at most). It ends when a new window of
+it shows, when its command fails, or after about ten seconds (half a minute for
+a pin). A click on a pin that hops doesn't start it again, unless its command
+ended three seconds ago or more. The shelf knows of:
+
+- a click on a pin, "New window" in a tile's menu and the settings that its
+  panels open;
+- the `Execute` action, of a key or of a menu, when its command is a pin's or
+  begins as the `Exec` of an installed desktop file does. Commands without a
+  window (rofi, lumen-shot...) are left out;
+- what other programs start, as the start menu and the file manager do: GIO
+  says so on the session bus (the signal `Launched` of
+  `org.gtk.gio.DesktopAppInfo`). Not in the first ten seconds of the session,
+  until the user starts something, nor the desktop files of an `autostart`
+  folder or those with `NoDisplay`.
+
+A new window is of the application when its class or name is the desktop file's
+`StartupWMClass` or its name, when it has the startup id, or when it is of the
+process that was started. The first tile looks pressed from the click until the
+`<launcher>` shows its window, a second and a half at most.
+
 ### Media and weather islands
 
 `<media>` and `<weather>` add two islands between the dock and the clock, each
@@ -166,6 +191,19 @@ Sun|67°|cloud
 
 Commands run asynchronously (a slow one never stalls the window manager) and
 only one run of each is in flight at a time.
+
+### Usage island
+
+`<usage><enabled>yes</enabled></usage>` adds an island with a ring for each limit of the Claude plan (5 hours and 7
+days), which closes as it is used, and the time until it starts again. The numbers are Claude Code's own, told by
+`lumen-claude-usage` as its status line. With the island on, the shelf runs `lumen-claude-usage --setup` when it reads
+its configuration, so each user's Claude Code is connected without doing anything: only if they have it
+(`$CLAUDE_CONFIG_DIR`, else `~/.claude`) and have no status line of their own, and nothing else in its `settings.json`
+changes. A `claude` run as root inside a user's desktop is root's, not the user's.
+
+They only change while Claude Code runs (their card says how old they are), and are there with a Pro, Max or Ultra plan. A
+`<command>` of your own, run every `<interval>` seconds (10), replaces the file: it prints when it was told, in seconds
+since 1970, then up to three lines `label|percent|when it starts again`. Test: `tests/shelf/usage.sh $PREFIX`.
 
 ### Kitty's island
 

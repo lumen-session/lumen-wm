@@ -61,8 +61,9 @@ void screen_startup(gboolean reconfig);
 /*! Free resources */
 void screen_shutdown(gboolean reconfig);
 
-/*! Figure out the new size of the screen and adjust stuff for it */
-void screen_resize(void);
+/*! Figure out the new size of the screen and adjust stuff for it; the
+  windows on the n monitors that moved go with them */
+void screen_resize(const ObOutputMove *moved, guint n);
 
 /*! Change the number of available desktops */
 void screen_set_num_desktops(guint num);

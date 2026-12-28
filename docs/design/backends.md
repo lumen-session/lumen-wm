@@ -63,11 +63,12 @@ Rules:
 | `surface_show` | map/unmap, WM_STATE | enable/disable the scene node |
 | `surface_focus` | XSetInputFocus, WM_TAKE_FOCUS | `wlr_seat_keyboard_notify_enter`, activated state |
 | `surface_close` | WM_DELETE_WINDOW | `xdg_toplevel.close` |
-| `surface_kill` | XKillClient | `wl_client_destroy` |
+| `surface_kill` | XKillClient | `wl_client_destroy`, once the core is done |
 | `surface_set_states` | `_NET_WM_STATE` | xdg_toplevel states (maximized, fullscreen, activated, tiled) |
 | `surface_ping` | `_NET_WM_PING` | `xdg_wm_base.ping` |
 | `restack` | XRestackWindows | `wlr_scene_node_place_below`, one node after the other |
 | `canvas_*` | an override-redirect or frame window, image put with XPutImage or cairo-xlib, Shape for input | a `wlr_scene_buffer`; panels and popups as layer-shell-like internal nodes |
+| `canvas_set_effects` | a `lumen-backdrop` window (instance `lumen-popup`) with the body's outline right below the popup, for the compositor to blur and shadow (`backend-x11-backdrop.c`) | blur and shadow nodes in the canvas's own tree |
 | `canvas_set_strut` | `_NET_WM_STRUT_PARTIAL` on the shelf window | the exclusive zone, which shrinks the usable area |
 | `bind_key` | XGrabKey on the root | nothing: the compositor sees every key first |
 | `grab_pointer` / `grab_keyboard` | XGrabPointer / XGrabKeyboard | route seat events to the core only |
@@ -85,11 +86,63 @@ Rules:
   XWayland, if at all.
 - **The shelf and menus** stay internal, drawn by the core into canvases, so they look the same everywhere.
   External panels (waybar and similar) work through layer-shell on Wayland.
-- **Decorations**: server side on both. On Wayland, `xdg-decoration` asks clients not to draw their own, and the
+- **Decorations**: server side on both. On Wayland, `xdg-decoration` and KDE's `server-decoration` (the one GTK
+  knows) ask clients not to draw their own, and the
   ones that insist go undecorated (`OB_BACKEND_CAP_DECOR_HINTS`).
 - **Sandboxed clients** (X11 has no counterpart): those a sandbox connects through `wp_security_context_v1` don't
-  see screencopy, virtual keyboard and pointer, layer-shell or foreign-toplevel (`privileged_globals` in
-  `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't separated from each other.
+  see screencopy, virtual keyboard and pointer, layer-shell, foreign-toplevel, output management, output power or the
+  screen lock (`privileged_globals` in `backend-wlr.c`). Other clients see everything. X clients on XWayland aren't
+  separated from each other.
+- **Monitors** are X11's to set up (xrandr). On Wayland the backend does it, asked by tools such as wlr-randr and
+  kanshi through `zwlr_output_manager_v1`, and remembers the layout of each set of monitors in
+  `$XDG_STATE_HOME/lumen/outputs` (`backend-wlr-outputs.c`). Gamma control isn't there yet, and Lumen
+  Settings' Displays page still calls xrandr.
+- **The screen lock** (Wayland only): swaylock and similar work through ext-session-lock (`backend-wlr-lock.c`).
+  An opaque cover sits above the whole scene and only lock surfaces get input until the lock's client unlocks. If
+  that client dies the session stays locked, and another one can take over. lumen-power
+  starts swaylock when the screen goes black and when logind asks, and again if it dies.
+- **Logging in without a display manager** (Wayland only): a display manager's screen and the session are two programs
+  that take the graphics card from each other, which shows as a black screen. `lumen-login@USER.service` starts the
+  session at boot instead, locked: `LUMEN_START_LOCKED` is the command that locks it, and Lumen shows only
+  `LUMEN_LOGIN_PICTURE` until that unlocks, starts it again if it dies, and ends with an error if it can't, after which
+  systemd falls back to LightDM. The password is asked for by swaylock, through `lumen-swaylock`, that gives it the
+  wallpaper, the colours and the font of the settings. `desktop/swaylock` builds one with a clock and a field in place
+  of the ring; only what it draws is changed, and if it dies the plain one takes its turn. Nothing enables the service.
+- **Nobody there**: X counts the idleness, blanks the screen and turns the monitors off itself (MIT-SCREEN-SAVER,
+  DPMS), told by lumen-power with `xset`. On Wayland the compositor only tells (`backend-wlr-idle.c`): a client asks
+  for the times with ext-idle-notify, and turns the monitors off with wlr-output-power-management; lumen-power has a
+  program for that, lumen-idle, and swayidle works too. Everything the input devices say counts, also on the locked
+  screen. A window with an idle inhibitor holds it back while some of it can be seen.
+- **From the login screen** (Wayland only): `LUMEN_LOGIN_PICTURE` is the login screen's picture, a PNG, or several with
+  colons between them, of which each monitor gets the one whose shape is the most like its own. The monitors come on
+  with it, in the mode they are remembered in, and it fades away once all have a wallpaper (a layer-shell background),
+  or after four seconds (`backend-wlr-welcome.c`). It is over all but the screen lock and takes no input. Set it where
+  the session starts; what Lumen starts doesn't see it. The display manager handing over the screen may still blank it
+  for a moment before that.
+- **Monitors that sleep** (`backend-wlr-outputs.c`) keep their place in the layout, and the windows theirs. Any input
+  turns all of them on, without the client that turned them off, and so does coming back from another console; a
+  client can turn on one. Nothing else does. Monitors plugged or unplugged meanwhile are looked at after that, as some seem unplugged while they are
+  off. What draws there still gets a frame callback each second, so that it doesn't hang.
+- **Pointer capture** is a pointer grab on X11. On Wayland games ask for relative motion and for the pointer to be
+  locked or confined (`backend-wlr-constraints.c`). It holds only while the client has the pointer and the keyboard:
+  a key binding, a menu or the screen lock ends it, and it comes back after.
+- **Other consoles**: X handles Ctrl+Alt+F1 to F12 itself. On Wayland `backend-wlr-input.c` does, before anything
+  else looks at the key, so they work in a menu, a game or on the locked screen (which stays locked). The keymap
+  decides (`XF86Switch_VT_1` to `12`): in layouts with AltGr, such as the Spanish one, only the left Alt counts. A
+  virtual keyboard can't switch, and in a nested Lumen the keys are the client's. While another console shows,
+  nothing is drawn and clients get no frame callbacks.
+- **Losing the screen**: when the backend, the session, the renderer or the last backend with outputs is gone,
+  Lumen exits with an error (`lost` in `ObBackendEvents`) instead of staying as a black screen, and the display
+  manager can offer to log in again. The reason is in `openbox.log`, where all of Lumen's messages go besides their
+  dialogs; what wlroots itself reports goes only there (its errors, or everything with `LUMEN_WLR_DEBUG=1`). The
+  log of the Lumen before is `openbox.log.old`.
+- **A busy graphics card**: NVIDIA's driver waits for it in a loop that takes most of a processor core. Lumen starts its
+  renderer with `__GL_YIELD=USLEEP`, so it sleeps instead, and takes the variable back before it starts any program. A
+  `__GL_YIELD` set outside stays as it is, for Lumen and for what it starts.
+- **The keyboard layout** is the X server's on X11. On Wayland it comes from the `XKB_DEFAULT_*` environment
+  variables or, without `XKB_DEFAULT_LAYOUT`, from `/etc/default/keyboard`.
+- **User services** (portals and what else D-Bus or systemd start) are told `WAYLAND_DISPLAY` by
+  `openbox-autostart`, in a session started with `LUMEN_BACKEND=wayland`.
 
 ## How to get there
 
@@ -186,10 +239,11 @@ Every step is its own small PR, and the contract tests stay green on X11 through
    (`startupnotify.c`) and Xrm for theme files (`obrender/theme.c`, no display needed). Themes are unchanged, and
    `tools/shelf-themes.sh` checks that they still read.
 5. **backend-wlroots** (`openbox/backend-wlr*.c`): a compositor on wlroots' scene graph with xdg-shell,
-   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel and XWayland (ext-workspace waits for a wlroots
-   newer than 0.17, which has no server side for it). The contract tests have a Wayland driver that runs on
-   wlroots' headless backend and reads back through `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered
-   only with `LUMEN_TEST_PROTOCOL` set), and both drivers run in CI.
+   xdg-decoration, xdg-activation, layer-shell, foreign-toplevel, output management, pointer capture, the screen
+   lock and XWayland (ext-workspace waits for a wlroots newer than 0.18, which has no server side for it). The
+   contract tests have a Wayland driver that runs on wlroots' headless backend and reads back through
+   `lumen_state_v1` (`protocols/lumen-state-v1.xml`, offered only with `LUMEN_TEST_PROTOCOL` set), and both
+   drivers run in CI.
 
 Step 3 is the long one. The order puts the steps with the least behaviour first, and leaves the event split,
 which carries the most behaviour, for after the smaller seams have shaped the interface.
@@ -210,4 +264,5 @@ which carries the most behaviour, for after the smaller seams have shaped the in
   otherwise X11 when `DISPLAY` is set and `WAYLAND_DISPLAY` isn't. That needs wlroots installed with it, so
   `-Dwayland=disabled` builds an X11-only binary for those who don't want it.
 - **wlroots version:** the API changes between releases. The backend targets one version, pinned in the build:
-  0.17, the one Ubuntu 24.04 (CI) ships; moving to a newer one (and ext-workspace with it) is a step of its own.
+  0.18, the one Debian 13 ships (Ubuntu 24.04 has 0.17, so a CI on it needs 0.18 from elsewhere); moving to a
+  newer one (and ext-workspace with it) is a step of its own.
