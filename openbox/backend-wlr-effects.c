@@ -1563,6 +1563,29 @@ void lw_glass_popup(struct wlr_scene_tree *tree, WlrGlass **glass, gint width,
     glass_put(tree, glass, &b, ISLAND_RADIUS);
 }
 
+static gboolean is_bubble(WlrSurface *s);
+static gboolean draws_own(WlrSurface *s);
+
+/*! Whether the glass of a glass theme's window has to take its shape from what
+  the client draws: it has no title bar, and draws a shadow or a body of its
+  own inside of its surface. */
+static gboolean shapes_itself(const WlrCanvas *c, WlrSurface *s)
+{
+    struct wlr_box b;
+
+    if (!s->tree || !lw_surface_visible_box(s, &b) ||
+        /* a title bar makes the frame taller by more than it is wider */
+        c->height + 2 * c->border_width - b.height >
+        c->width + 2 * c->border_width - b.width)
+        return FALSE;
+#ifdef USE_XWAYLAND
+    if (s->xw &&
+        (s->xw->decorations & WLR_XWAYLAND_SURFACE_DECORATIONS_NO_TITLE))
+        return TRUE;
+#endif
+    return draws_own(s) || is_bubble(s);
+}
+
 static void glass_client(WlrSurface *s)
 {
     /* what picom.conf blurs behind, by app id or class */
@@ -1576,11 +1599,14 @@ static void glass_client(WlrSurface *s)
     guint i;
 
     if (!s->tree) return;
-    if (has_glass() &&
-        !(s->states & OB_SURFACE_STATE_FULLSCREEN) &&
-        lw_surface_names(lw_surface_id(s), &title, &app) && app)
-        for (i = 0; i < G_N_ELEMENTS(apps) && !on; ++i)
-            on = !g_ascii_strcasecmp(app, apps[i]);
+    if (has_glass() && !(s->states & OB_SURFACE_STATE_FULLSCREEN)) {
+        if (s->frame && s->frame->glass_window)
+            /* or else the frame has it, all of it */
+            on = shapes_itself(s->frame, s);
+        else if (lw_surface_names(lw_surface_id(s), &title, &app) && app)
+            for (i = 0; i < G_N_ELEMENTS(apps) && !on; ++i)
+                on = !g_ascii_strcasecmp(app, apps[i]);
+    }
     on = on && lw_surface_visible_box(s, &b);
     if (!on) {
         glass_free(s->glass);
@@ -2291,6 +2317,12 @@ void lw_dress(WlrCanvas *c)
             shadow_put(c, shadow ? &all : NULL,
                        c->corners ? c->corners->radius : 0);
         dim_put(c, s);
+        /* a glass theme's window has glass behind all of it */
+        glass_put(c->tree, &c->glass,
+                  c->glass_window &&
+                  !(s->states & OB_SURFACE_STATE_FULLSCREEN) &&
+                  !shapes_itself(c, s) ? &all : NULL,
+                  c->corners ? c->corners->radius : 0);
         glass_client(s);
     } else {
         glass_put(c->tree, &c->glass, NULL, 0);
@@ -3099,18 +3131,21 @@ static gboolean animates(WlrCanvas *c)
         lw_canvas_layer(c->layer) == WLR_LAYER_WINDOWS && !lw_locked();
 }
 
-static void glass_of(Effect *e, WlrSurface *s)
+static void glass_of(Effect *e, const WlrCanvas *c, WlrSurface *s)
 {
-    e->glass = s->glass != NULL;
-    if (!e->glass) return;
-    wlr_scene_node_coords(&s->glass->node->node, &e->lens.x, &e->lens.y);
+    /* the frame's, or else the client's */
+    const WlrGlass *g = c->glass ? c->glass : s->glass;
+
+    e->glass = g != NULL;
+    if (!g) return;
+    wlr_scene_node_coords(&g->node->node, &e->lens.x, &e->lens.y);
     e->lens.x -= e->x;
     e->lens.y -= e->y;
-    e->lens.width = s->glass->width;
-    e->lens.height = s->glass->height;
-    e->lens_radius = s->glass->radius;
+    e->lens.width = g->width;
+    e->lens.height = g->height;
+    e->lens_radius = g->radius;
     e->whole = glass_whole(s);
-    memcpy(e->seed, s->glass->seed, sizeof(e->seed));
+    memcpy(e->seed, g->seed, sizeof(e->seed));
 }
 
 /*! Ends what a frame does, or did as it was hidden: how far it was from its
@@ -3141,7 +3176,7 @@ static void leave(WlrCanvas *c, EffectKind kind,
     Effect *e = effect_new(c, kind);
 
     e->start = start;
-    glass_of(e, c->owner);
+    glass_of(e, c, c->owner);
     e->canvas = NULL;
     e->gone = c;
     if (picture_take(e, c, force, output_scale(c->owner)))
@@ -3182,6 +3217,7 @@ void lw_dust_closing(WlrSurface *s)
         effect_free(e);
         return;
     }
+    glass_of(e, c, s);
     e->dust.size.width = e->width;
     e->dust.size.height = e->height;
     e->dust.seed = g_random_int();
@@ -3471,7 +3507,7 @@ void lw_size_changing(WlrCanvas *c)
     }
     e->was = e->texture;
     e->was_buffer = e->buffer;
-    glass_of(e, c->owner);
+    glass_of(e, c, c->owner);
     e->was_lens = e->lens;
     e->was_pic = e->pic;
     e->was_width = e->width;
@@ -3525,7 +3561,7 @@ static gboolean effect_step(Effect *e, struct wlr_scene_output *so,
         size.height = e->height;
         e->x = pos.x;
         e->y = pos.y;
-        glass_of(e, s);
+        glass_of(e, c, s);
         wlr_scene_node_place_above(&e->node->node, &c->tree->node);
         if (e->kind == SILK) {
             if (lw_cloth_update(&e->cloth, pos, size,

@@ -6,7 +6,12 @@
    not told it left the screen as it draws. With the theme and the picom.conf that run.sh writes: an
    opaque red window, the whole screen, and blue ones over it. "glass idle LOG"
    is for an opaque theme with round corners: a window nobody draws has to
-   leave the opacities alone, which LOG says (opacities.c). Prints TAP. */
+   leave the opacities alone, which LOG says (opacities.c). "glass blur" is
+   for the same theme with blur: one-pixel stripes behind are blurred by the
+   glass of the windows over them, title bar and all, but not by the margins
+   of one that draws its own shadow, which run.sh leaves undecorated; the blur
+   stays as one turns to dust. Prints
+   TAP. */
 
 #define _GNU_SOURCE
 #include <linux/input-event-codes.h>
@@ -238,6 +243,121 @@ static int idle(const char *log)
     return failed;
 }
 
+/*! How many of the n pixels that begin at x, y differ from the one to their
+  right by 20 or more, as stripes that are not blurred do. */
+static int sharp(int x, int y, int n)
+{
+    int i, count = 0;
+
+    for (i = 0; i < n; ++i) {
+        const uint32_t a = at(x + i, y), b = at(x + i + 1, y);
+
+        if (abs(R(a) - R(b)) >= 20 || abs(G(a) - G(b)) >= 20 ||
+            abs(B(a) - B(b)) >= 20)
+            ++count;
+    }
+    return count;
+}
+
+/*! Red and green columns, one pixel wide. */
+static void stripes(Win *w)
+{
+    uint32_t *p;
+    struct wl_buffer *b = shm_buffer(w->w, w->h, w->w * 4,
+                                     WL_SHM_FORMAT_XRGB8888, &p);
+    int i;
+
+    for (i = 0; i < w->w * w->h; ++i) p[i] = i % w->w % 2 ? 0x00ff00 : RED;
+    munmap(p, w->w * w->h * 4);
+    wl_surface_attach(w->surface, b, 0, 0);
+    wl_surface_damage(w->surface, 0, 0, w->w, w->h);
+    wl_surface_commit(w->surface);
+    wl_buffer_destroy(b);
+}
+
+#define MARGIN 30
+
+static int blur(void)
+{
+    enum { W = 260, H = 200, WIDE = W - 2 * MARGIN, HIGH = H - 2 * MARGIN };
+    Win back, a, own;
+    uint32_t *p;
+    struct wl_buffer *b;
+    int x, y, i, n, least;
+
+    win_open(&back, "stripes", RED);
+    xdg_toplevel_set_fullscreen(back.top, NULL);
+    run_for(600);
+    blue_open(&a, 100, 100);
+    /* it drew red as it lost the focus; from now on nothing tells it to */
+    stripes(&back);
+    x = client.x + client.w / 2 - 50;
+    y = client.y + client.h / 2;
+    run_for(600);
+    look();
+    n = sharp(x, y, 100);
+    printf("# %06x %06x, %d sharp of 100\n", at(x, y), at(x + 1, y), n);
+    ok(!n, "what is behind a glass window is blurred");
+    least = frame.w;
+    for (i = frame.y + 1; i < client.y - 1; ++i) {
+        n = sharp(frame.x + 4, i, frame.w - 9);
+        if (n < least) least = n;
+    }
+    printf("# %d sharp in the smoothest row of the title bar\n", least);
+    ok(client.y - frame.y > 4 && least < frame.w / 20, "in its title bar too");
+    n = sharp(frame.x + frame.w + 20, y, 100);
+    printf("# %d sharp of 100 beside it\n", n);
+    ok(n == 100, "and not beside it");
+
+    /* one with a margin of its own around it, clear as a shadow's end */
+    win_open(&own, "csd", BLUE);
+    lumen_state_v1_move_resize(state, own.surface, 450, 300, WIDE, HIGH);
+    run_for(600);
+    xdg_surface_set_window_geometry(own.xdg, MARGIN, MARGIN, WIDE, HIGH);
+    b = shm_buffer(W, H, W * 4, WL_SHM_FORMAT_ARGB8888, &p);
+    for (i = 0; i < W * H; ++i) {
+        const int px = i % W, py = i / W;
+
+        p[i] = px < MARGIN || py < MARGIN || px >= W - MARGIN ||
+            py >= H - MARGIN ? 0 : 0xff000000 | BLUE;
+    }
+    munmap(p, W * H * 4);
+    wl_surface_attach(own.surface, b, 0, 0);
+    wl_surface_damage(own.surface, 0, 0, W, H);
+    wl_surface_commit(own.surface);
+    run_for(400);
+    /* and again, as it was told of the focus */
+    stripes(&back);
+    run_for(600);
+    locate(&own);
+    x = client.x + client.w / 2 - 50;
+    y = client.y + client.h / 2;
+    look();
+    printf("# frame %d %d %d %d, client %d %d %d %d, %d sharp inside, "
+           "%d in the margin\n", frame.x, frame.y, frame.w, frame.h,
+           client.x, client.y, client.w, client.h, sharp(x, y, 100),
+           sharp(client.x + client.w + 5, y, 20));
+    ok(client.w == WIDE && !sharp(x, y, 100),
+       "one that draws its own shadow is glass too");
+    ok(sharp(client.x + client.w + 5, y, 20) == 20,
+       "but not the margin of its shadow");
+
+    /* it turns to dust from the left, so its right side is still whole */
+    locate(&a);
+    x = client.x + client.w - 40;
+    y = client.y + client.h / 2;
+    wl_surface_attach(a.surface, NULL, 0, 0);
+    wl_surface_commit(a.surface);
+    run_for(200);
+    look();
+    printf("# %06x %06x, %d sharp of 30\n", at(x, y), at(x + 1, y),
+           sharp(x, y, 30));
+    ok(B(at(x, y)) > 100 && !sharp(x, y, 30), "and as it turns to dust");
+
+    printf("1..%d\n", tests);
+    return failed;
+}
+
 static void popup_configure(void *d, struct xdg_surface *x, uint32_t serial)
 {
     uint32_t *p;
@@ -292,6 +412,7 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[1], "idle")) return idle(argv[2]);
     if (argc < 2) return 2;
     lumen_state_v1_add_listener(state, &state_listener, NULL);
+    if (!strcmp(argv[1], "blur")) return blur();
     /* client.h does not bind the subcompositor */
     registry = wl_display_get_registry(dpy);
     wl_registry_add_listener(registry, &sub_listener, &subcompositor);

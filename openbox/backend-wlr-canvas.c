@@ -909,7 +909,11 @@ void lw_canvas_set_opacity(ObCanvasId id, gboolean set, guint32 opacity)
 
 void lw_canvas_set_glass(ObCanvasId id, gboolean glass)
 {
-    canvas(id)->glass_window = glass;
+    WlrCanvas *c = canvas(id);
+
+    if (c->glass_window == glass) return;
+    c->glass_window = glass;
+    lw_dress(c);
 }
 
 /* dialogs */

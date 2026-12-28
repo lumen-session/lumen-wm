@@ -287,6 +287,17 @@ sed -f "$ROOT/tests/contract/configs/glass.sed" "$ROOT/data/rc.xml" |
 start_wm 1
 run_test glass "$WORK/home/.themes/ContractGlass/openbox-3/themerc"
 stop_wm
+# and with blur, which only OpenGL draws: what is behind them is blurred
+if [ "${WLR_RENDERER:-pixman}" = gles2 ]; then
+    printf 'blur-method = "dual_kawase";\nshadow = false;\nrules = (\n  { match = "window_type = '"'normal'"'"; animations = (\n    { triggers = [ "close" ]; dust = { duration = 1.6; start = 0; end = 1; }; } ); }\n);\n' \
+        >"$WORK/home/.config/picom/picom.conf"
+    sed -i 's|^<applications>|&<application title="csd"><decor>no</decor></application>|' "$CONFIG"
+    start_wm 1
+    run_test glass blur
+    stop_wm
+else
+    echo "# glass blur # SKIP without OpenGL nothing is blurred"
+fi
 # an opaque theme with round corners: it does not repaint for ever
 CONFIG=$ROOT/data/rc.xml
 printf 'corner-radius = 20;\nshadow = false;\n' >"$WORK/home/.config/picom/picom.conf"
