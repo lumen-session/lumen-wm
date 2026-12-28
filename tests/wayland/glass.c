@@ -1,0 +1,344 @@
+/* -*- indent-tabs-mode: nil; tab-width: 4; c-basic-offset: 4; -*-
+
+   A glass theme's window stays see-through: after it draws again, in its
+   subsurfaces and its title bar, after fullscreen and a new theme; its popups
+   stay opaque. With the theme and the picom.conf that run.sh writes: an
+   opaque red window, the whole screen, and blue ones over it. "glass idle LOG"
+   is for an opaque theme with round corners: a window nobody draws has to
+   leave the opacities alone, which LOG says (opacities.c). Prints TAP. */
+
+#define _GNU_SOURCE
+#include <signal.h>
+#include "client.h"
+
+#define RED 0xff0000
+#define BLUE 0x0000ff
+
+/* where Lumen says the last window asked about is */
+static struct wl_surface *asked;
+static bool mine;
+static struct { int x, y, w, h; } frame, client;
+
+static void s_rect(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
+                   int32_t w, int32_t h) {}
+static void s_desktops(void *d, struct lumen_state_v1 *s, uint32_t n,
+                       uint32_t c) {}
+static void s_number(void *d, struct lumen_state_v1 *s, uint32_t n) {}
+static void s_window(void *d, struct lumen_state_v1 *s, struct wl_surface *w,
+                     uint32_t st, int32_t desk, int32_t stack,
+                     const char *title)
+{
+    mine = w == asked;
+}
+static void s_frame(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
+                    int32_t w, int32_t h)
+{
+    if (mine) frame.x = x, frame.y = y, frame.w = w, frame.h = h;
+}
+static void s_client(void *d, struct lumen_state_v1 *s, int32_t x, int32_t y,
+                     int32_t w, int32_t h)
+{
+    if (mine) client.x = x, client.y = y, client.w = w, client.h = h;
+}
+static void s_done(void *d, struct lumen_state_v1 *s) {}
+static const struct lumen_state_v1_listener state_listener = {
+    .screen = s_rect, .workarea = s_rect, .desktops = s_desktops,
+    .focus = s_number, .popups = s_number, .window = s_window,
+    .frame = s_frame, .client = s_client, .done = s_done
+};
+
+static void locate(Win *w)
+{
+    asked = w->surface;
+    lumen_state_v1_refresh(state);
+    wl_display_roundtrip(dpy);
+}
+
+/* the picture of the screen */
+
+static Shot shot;
+static uint32_t shot_format;
+
+static void f_buffer(void *d, struct zwlr_screencopy_frame_v1 *f,
+                     uint32_t format, uint32_t w, uint32_t h, uint32_t stride)
+{
+    shot_format = format;
+    c_shot_buffer(d, f, format, w, h, stride);
+}
+static const struct zwlr_screencopy_frame_v1_listener f_listener = {
+    .buffer = f_buffer, .flags = c_shot_flags, .ready = c_shot_ready,
+    .failed = c_shot_failed
+};
+
+static void look(void)
+{
+    struct zwlr_screencopy_frame_v1 *f =
+        zwlr_screencopy_manager_v1_capture_output(screencopy, 0, output);
+
+    if (shot.buffer) {
+        munmap(shot.pixels, shot.stride * shot.h);
+        wl_buffer_destroy(shot.buffer);
+    }
+    memset(&shot, 0, sizeof(shot));
+    zwlr_screencopy_frame_v1_add_listener(f, &f_listener, &shot);
+    WAIT(shot.done);
+    zwlr_screencopy_frame_v1_destroy(f);
+    if (shot.done != 1) {
+        printf("Bail out! no picture of the screen\n");
+        exit(2);
+    }
+}
+
+/*! As 0xRRGGBB, of the picture taken last. */
+static uint32_t at(int x, int y)
+{
+    const uint8_t *p = (uint8_t*)shot.pixels + y * shot.stride +
+        x * (shot.stride / shot.w);
+    const bool bgr = shot_format == WL_SHM_FORMAT_XBGR8888 ||
+        shot_format == WL_SHM_FORMAT_ABGR8888 ||
+        shot_format == WL_SHM_FORMAT_BGR888;
+
+    if (x < 0 || y < 0 || x >= (int)shot.w || y >= (int)shot.h) return 0;
+    return bgr ? p[0] << 16 | p[1] << 8 | p[2] : p[2] << 16 | p[1] << 8 | p[0];
+}
+
+#define R(c) ((int)((c) >> 16 & 0xff))
+#define G(c) ((int)((c) >> 8 & 0xff))
+#define B(c) ((int)((c) & 0xff))
+
+static uint32_t pixel(int x, int y)
+{
+    run_for(300);
+    look();
+    return at(x, y);
+}
+
+static bool seen_through(uint32_t c)
+{
+    return R(c) > 40 && B(c) > 100;
+}
+
+/*! Whether somewhere in the title bar the red behind shows through its blue,
+  which run.sh gave the theme. */
+static bool title_seen_through(void)
+{
+    int x, y;
+
+    run_for(300);
+    look();
+    for (y = frame.y; y < client.y; ++y)
+        for (x = frame.x; x < frame.x + frame.w; ++x) {
+            const uint32_t c = at(x, y);
+
+            if (seen_through(c) && G(c) < 40) return true;
+        }
+    return false;
+}
+
+static void blue_open(Win *w, int x, int y)
+{
+    win_open(w, "glass", BLUE);
+    lumen_state_v1_move_resize(state, w->surface, x, y, 320, 240);
+    run_for(400);
+    locate(w);
+}
+
+/* how many opacities Lumen gave, and whether one was opacities.c's */
+static int said(const char *log, bool *solid)
+{
+    FILE *f = fopen(log, "r");
+    char line[512];
+    int n = 0;
+
+    if (!f) exit(2);
+    while (fgets(line, sizeof(line), f))
+        if (!strncmp(line, "opacity ", 8)) {
+            ++n;
+            if (solid && !strncmp(line + 8, "0.9999", 6)) *solid = true;
+        }
+    fclose(f);
+    return n;
+}
+
+static int idle(const char *log)
+{
+    Win a;
+    bool solid = false;
+    int before, after;
+
+    win_open(&a, "idle", BLUE);
+    run_for(1000);
+    before = said(log, &solid);
+    run_for(1000);
+    after = said(log, NULL);
+    printf("# %d opacities, %d a second later\n", before, after);
+    ok(solid, "its round corners ask for what is under it");
+    ok(after == before, "a window nobody draws produces no more frames");
+    printf("1..%d\n", tests);
+    return failed;
+}
+
+static void popup_configure(void *d, struct xdg_surface *x, uint32_t serial)
+{
+    uint32_t *p;
+    struct wl_buffer *b = shm_buffer(40, 40, 160, WL_SHM_FORMAT_XRGB8888, &p);
+    int i;
+
+    for (i = 0; i < 40 * 40; ++i) p[i] = BLUE;
+    munmap(p, 160 * 40);
+    xdg_surface_ack_configure(x, serial);
+    wl_surface_attach(d, b, 0, 0);
+    wl_surface_damage(d, 0, 0, 40, 40);
+    wl_surface_commit(d);
+    wl_buffer_destroy(b);
+}
+static const struct xdg_surface_listener popup_listener = { popup_configure };
+
+static void popup_place(void *d, struct xdg_popup *p, int32_t x, int32_t y,
+                        int32_t w, int32_t h) {}
+static void popup_done(void *d, struct xdg_popup *p) {}
+static const struct xdg_popup_listener popup_events = {
+    .configure = popup_place, .popup_done = popup_done
+};
+
+static void sub_global(void *d, struct wl_registry *r, uint32_t name,
+                       const char *i, uint32_t version)
+{
+    if (!strcmp(i, wl_subcompositor_interface.name))
+        *(struct wl_subcompositor**)d =
+            wl_registry_bind(r, name, &wl_subcompositor_interface, 1);
+}
+static const struct wl_registry_listener sub_listener = {
+    sub_global, c_global_remove
+};
+
+int main(int argc, char **argv)
+{
+    Win red, a, b;
+    struct wl_subcompositor *subcompositor = NULL;
+    struct wl_registry *registry;
+    struct wl_surface *sub_surface, *popup_surface;
+    struct wl_subsurface *sub;
+    struct xdg_positioner *pos;
+    struct xdg_surface *px;
+    struct xdg_popup *popup;
+    struct wl_buffer *sb;
+    uint32_t *p, c;
+    FILE *f;
+    int i, x, y, before;
+
+    setup();
+    if (argc > 2 && !strcmp(argv[1], "idle")) return idle(argv[2]);
+    if (argc < 2) return 2;
+    lumen_state_v1_add_listener(state, &state_listener, NULL);
+    /* client.h does not bind the subcompositor */
+    registry = wl_display_get_registry(dpy);
+    wl_registry_add_listener(registry, &sub_listener, &subcompositor);
+    wl_display_roundtrip(dpy);
+    if (!subcompositor) return 2;
+
+    win_open(&red, "red", RED);
+    xdg_toplevel_set_fullscreen(red.top, NULL);
+    run_for(600);
+    blue_open(&a, 100, 100);
+
+    /* right of the middle, clear of what is added below */
+    x = client.x + client.w / 2;
+    y = client.y + client.h / 2;
+    c = pixel(x, y);
+    printf("# %06x\n", c);
+    ok(seen_through(c), "a window of a glass theme is seen through");
+    ok(title_seen_through(), "and so is its title bar, with no new drawing");
+
+    for (i = 0; i < 3; ++i) {
+        win_paint(&a);
+        run_for(100);
+    }
+    c = pixel(x, y);
+    printf("# %06x\n", c);
+    ok(seen_through(c), "still after it draws three more times");
+
+    /* a subsurface below the window, over nothing but the red */
+    xdg_surface_set_window_geometry(a.xdg, 0, 0, a.w, a.h);
+    sub_surface = wl_compositor_create_surface(compositor);
+    sub = wl_subcompositor_get_subsurface(subcompositor, sub_surface,
+                                          a.surface);
+    wl_subsurface_set_position(sub, 20, a.h + 40);
+    wl_subsurface_set_desync(sub);
+    sb = shm_buffer(40, 40, 160, WL_SHM_FORMAT_XRGB8888, &p);
+    for (i = 0; i < 40 * 40; ++i) p[i] = BLUE;
+    wl_surface_attach(sub_surface, sb, 0, 0);
+    wl_surface_commit(sub_surface);
+    wl_surface_commit(a.surface);
+    run_for(400);
+    locate(&a);
+    wl_surface_damage(sub_surface, 0, 0, 40, 40);
+    wl_surface_commit(sub_surface);
+    c = pixel(client.x + 40, client.y + a.h + 60);
+    printf("# %06x\n", c);
+    ok(seen_through(c), "a subsurface of it too, after it commits");
+    wl_subsurface_destroy(sub);
+    wl_surface_destroy(sub_surface);
+
+    xdg_toplevel_set_fullscreen(a.top, NULL);
+    run_for(600);
+    c = pixel(x, y);
+    printf("# %06x\n", c);
+    ok(R(c) == 0 && B(c) > 100, "fullscreen, it is opaque");
+    xdg_toplevel_unset_fullscreen(a.top);
+    run_for(600);
+    locate(&a);
+    x = client.x + client.w / 2;
+    y = client.y + client.h / 2;
+    c = pixel(x, y);
+    printf("# %06x\n", c);
+    ok(seen_through(c), "and seen through again after");
+
+    popup_surface = wl_compositor_create_surface(compositor);
+    px = xdg_wm_base_get_xdg_surface(wm, popup_surface);
+    xdg_surface_add_listener(px, &popup_listener, popup_surface);
+    pos = xdg_wm_base_create_positioner(wm);
+    xdg_positioner_set_size(pos, 40, 40);
+    xdg_positioner_set_anchor_rect(pos, client.w + 40, 20, 1, 1);
+    xdg_positioner_set_anchor(pos, XDG_POSITIONER_ANCHOR_TOP_LEFT);
+    xdg_positioner_set_gravity(pos, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
+    popup = xdg_surface_get_popup(px, a.xdg, pos);
+    xdg_popup_add_listener(popup, &popup_events, NULL);
+    xdg_positioner_destroy(pos);
+    wl_surface_commit(popup_surface);
+    run_for(400);
+    c = pixel(client.x + client.w + 60, client.y + 40);
+    printf("# %06x\n", c);
+    ok(R(c) == 0 && B(c) > 100, "a popup of it is opaque");
+    xdg_popup_destroy(popup);
+    xdg_surface_destroy(px);
+    wl_surface_destroy(popup_surface);
+
+    /* one that draws only as it shows */
+    blue_open(&b, 450, 300);
+    ok(title_seen_through(), "the title bar of one that never draws again is "
+       "seen through");
+
+    before = R(pixel(x, y));
+    if (!(f = fopen(argv[1], "r+"))) return 2;
+    {
+        static char text[8192];
+        char *at_;
+
+        i = fread(text, 1, sizeof(text) - 1, f);
+        text[i] = '\0';
+        if (!(at_ = strstr(text, "window.opacity: 70"))) return 2;
+        memcpy(at_, "window.opacity: 60", 18);
+        rewind(f);
+        fwrite(text, 1, i, f);
+    }
+    fclose(f);
+    kill(atoi(getenv("LUMEN_PID")), SIGUSR2);
+    run_for(800);
+    c = pixel(x, y);
+    printf("# %06x\n", c);
+    ok(R(c) > before + 10, "an open window follows the theme's new opacity");
+
+    printf("1..%d\n", tests);
+    return failed;
+}

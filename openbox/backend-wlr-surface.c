@@ -337,6 +337,8 @@ static void surface_commit(struct wl_listener *l, void *data)
     }
     if (!s->managed || !x->surface->mapped) return;
     lw_dress_client(s);
+    /* the scene made it opaque again */
+    if (s->frame) lw_frame_apply_opacity(s->frame);
     lw_sizing_committed(s);
     if (s->frame) lw_canvas_client_sized(s->frame);
 

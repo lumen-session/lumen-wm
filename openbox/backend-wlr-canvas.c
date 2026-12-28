@@ -24,6 +24,11 @@
 #include <string.h>
 #include <drm_fourcc.h>
 #include <wlr/interfaces/wlr_buffer.h>
+#include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#ifdef USE_XWAYLAND
+#include <wlr/xwayland.h>
+#endif
 
 /* a picture the core drew, as a buffer the scene can show */
 
@@ -238,6 +243,94 @@ static void color_of(guint32 argb, float color[4])
     color[3] = a;
 }
 
+/*! What is shown in a canvas is as opaque as its frame: the nearest canvas
+  above it that was given an opacity, a dialog's being that of the frame it is
+  in. */
+static gfloat opacity_of(const WlrCanvas *c)
+{
+    while (c && !c->opacity_set)
+        c = c->parent ? c->parent :
+            c->dialog && c->dialog->frame != c ? c->dialog->frame : NULL;
+    return c ? c->opacity : 1.0f;
+}
+
+/*! Writes only what differs, as each write draws it again; and opaque leaves
+  SOLID alone, or round corners and this would take turns for ever. */
+static void buffer_opacity(struct wlr_scene_buffer *b, gfloat opacity)
+{
+    if (opacity >= 1 ? b->opacity == 1 || b->opacity == SOLID :
+        b->opacity == opacity)
+        return;
+    wlr_scene_buffer_set_opacity(b, opacity);
+}
+
+static void rect_color(const WlrCanvas *c, struct wlr_scene_rect *r,
+                       guint32 argb)
+{
+    const gfloat opacity = opacity_of(c);
+    float color[4];
+    gint i;
+
+    if (!r) return;
+    color_of(argb, color);
+    for (i = 0; i < 4; ++i) color[i] *= opacity;
+    if (color[3] == 1 && r->color[3] == SOLID) color[3] = SOLID;
+    wlr_scene_rect_set_color(r, color);
+}
+
+/*! The pictures and fills of a canvas and of those in it. */
+static void canvas_opacity(WlrCanvas *c)
+{
+    GSList *it;
+    gint i;
+
+    if (c->picture) buffer_opacity(c->picture, opacity_of(c));
+    rect_color(c, c->fill, c->fill_argb);
+    for (i = 0; i < 2; ++i) rect_color(c, c->beside[i], c->fill_argb);
+    for (i = 0; i < 4; ++i) rect_color(c, c->border[i], c->border_argb);
+    for (it = c->children; it; it = g_slist_next(it))
+        canvas_opacity(it->data);
+}
+
+/*! The buffers of a client's surface and of its subsurfaces; a popup, and
+  what is in it, has a root of its own. */
+static void surface_opacity(struct wlr_scene_node *n,
+                            const struct wlr_surface *main, gfloat opacity)
+{
+    if (n->type == WLR_SCENE_NODE_TREE) {
+        struct wlr_scene_node *child;
+
+        wl_list_for_each(child, &wlr_scene_tree_from_node(n)->children, link)
+            surface_opacity(child, main, opacity);
+    } else if (n->type == WLR_SCENE_NODE_BUFFER) {
+        struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(n);
+        struct wlr_scene_surface *s = wlr_scene_surface_try_from_buffer(b);
+
+        if (s && wlr_surface_get_root_surface(s->surface) == main)
+            buffer_opacity(b, opacity);
+    }
+}
+
+void lw_frame_apply_opacity(WlrCanvas *frame)
+{
+    WlrSurface *s = frame->owner;
+
+    canvas_opacity(frame);
+    if (!s || s->frame != frame) return;
+    if (s->dialog)
+        canvas_opacity(s->dialog);
+    else if (s->tree) {
+        struct wlr_surface *main = s->toplevel ? s->toplevel->base->surface :
+#ifdef USE_XWAYLAND
+            s->xw ? s->xw->surface :
+#endif
+            NULL;
+
+        if (main)
+            surface_opacity(&s->tree->node, main, opacity_of(frame));
+    }
+}
+
 /*! Leaves what fills in for a client only where the client isn't. */
 static void place_beside(WlrCanvas *c)
 {
@@ -305,7 +398,7 @@ static void place_border(WlrCanvas *c)
             /* below what it shows */
             wlr_scene_node_lower_to_bottom(&c->border[i]->node);
         }
-        wlr_scene_rect_set_color(c->border[i], color);
+        rect_color(c, c->border[i], c->border_argb);
     }
     /* top, bottom, left, right */
     wlr_scene_rect_set_size(c->border[0], w, b);
@@ -404,8 +497,8 @@ void lw_canvas_present(ObCanvasId id, const ObImage *img, const Rect *damage)
         wlr_scene_node_lower_to_bottom(&c->picture->node);
         if (c->fill)
             wlr_scene_node_lower_to_bottom(&c->fill->node);
-        if (c->opacity_set)
-            wlr_scene_buffer_set_opacity(c->picture, c->opacity);
+        /* a frame's is set before its parts are painted */
+        buffer_opacity(c->picture, opacity_of(c));
     } else if (damage) {
         pixman_region32_t region;
 
@@ -428,6 +521,7 @@ void lw_canvas_fill(ObCanvasId id, guint32 argb)
     if (c->picture)
         wlr_scene_node_set_enabled(&c->picture->node, FALSE);
     color_of(argb, color);
+    c->fill_argb = argb;
     if (c->flags & OB_CANVAS_UNDER_CLIENT) {
         gint i;
 
@@ -436,8 +530,8 @@ void lw_canvas_fill(ObCanvasId id, guint32 argb)
                 c->beside[i] = wlr_scene_rect_create(content(c), 0, 0, color);
                 c->beside[i]->node.data = c;
                 wlr_scene_node_lower_to_bottom(&c->beside[i]->node);
-            } else
-                wlr_scene_rect_set_color(c->beside[i], color);
+            }
+        for (i = 0; i < 2; ++i) rect_color(c, c->beside[i], argb);
         place_beside(c);
         return;
     }
@@ -446,8 +540,8 @@ void lw_canvas_fill(ObCanvasId id, guint32 argb)
                                         color);
         c->fill->node.data = c;
         wlr_scene_node_lower_to_bottom(&c->fill->node);
-    } else
-        wlr_scene_rect_set_color(c->fill, color);
+    }
+    rect_color(c, c->fill, argb);
     wlr_scene_node_set_enabled(&c->fill->node, TRUE);
 }
 
@@ -522,21 +616,13 @@ void lw_canvas_set_shape(ObCanvasId c, const Rect *inner, gboolean bounding,
     /* Wayland clients are rectangles that draw their own transparency */
 }
 
-static void set_buffer_opacity(struct wlr_scene_buffer *b, int x, int y,
-                               void *data)
-{
-    wlr_scene_buffer_set_opacity(b, *(gfloat*)data);
-}
-
 void lw_canvas_set_opacity(ObCanvasId id, gboolean set, guint32 opacity)
 {
     WlrCanvas *c = canvas(id);
 
     c->opacity_set = set;
     c->opacity = set ? (gdouble)opacity / 0xffffffffu : 1.0;
-    /* the decoration's pictures and the client inside it */
-    wlr_scene_node_for_each_buffer(&c->tree->node, set_buffer_opacity,
-                                   &c->opacity);
+    lw_frame_apply_opacity(c);
 }
 
 void lw_canvas_set_glass(ObCanvasId id, gboolean glass)

@@ -273,6 +273,31 @@ stop_wm
 CONFIG=$ROOT/data/rc.xml
 rm -r "$WORK/home/.config/picom/picom.conf" "$WORK/home/.themes"
 
+# a glass theme's windows stay see-through, whatever draws them again; its
+# title bar is blue, to tell that the red behind shows through it
+cp -R "$ROOT/tests/contract/themes" "$WORK/home/.themes"
+printf 'window.*.title.bg: flat solid\nwindow.*.title.bg.color: #0000ff\nwindow.*.label.bg: parentrelative\n' \
+    >>"$WORK/home/.themes/ContractGlass/openbox-3/themerc"
+mkdir -p "$WORK/home/.config/picom"
+printf 'blur-method = "none";\n' >"$WORK/home/.config/picom/picom.conf"
+CONFIG=$WORK/glass.xml
+sed -f "$ROOT/tests/contract/configs/glass.sed" "$ROOT/data/rc.xml" >"$CONFIG"
+start_wm 1
+run_test glass "$WORK/home/.themes/ContractGlass/openbox-3/themerc"
+stop_wm
+# an opaque theme with round corners: it does not repaint for ever
+CONFIG=$ROOT/data/rc.xml
+printf 'corner-radius = 20;\nshadow = false;\n' >"$WORK/home/.config/picom/picom.conf"
+if [ "${WLR_RENDERER:-pixman}" = gles2 ]; then
+    start_wm 1 LD_PRELOAD="$BUILD/opacities.so" \
+        ASAN_OPTIONS="${ASAN_OPTIONS:-}:verify_asan_link_order=0"
+    run_test glass idle "$WORK/wm.log"
+    stop_wm
+else
+    echo "# glass idle # SKIP without OpenGL nothing is rounded"
+fi
+rm -r "$WORK/home/.config/picom/picom.conf" "$WORK/home/.themes"
+
 # the shelf hears the pointer, solid and translucent
 for opacity in 100 65; do
     CONFIG=$WORK/shelf.xml

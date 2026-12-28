@@ -977,6 +977,12 @@ static void update_later(void)
             wl_display_get_event_loop(lw_display), update_idle, NULL);
 }
 
+/*! Nobody says when a subsurface commits, which makes it opaque again. */
+static void keep_opacity(WlrCanvas *c)
+{
+    if (c->opacity_set) lw_frame_apply_opacity(c);
+}
+
 static void output_frame(struct wl_listener *l, void *data)
 {
     WlrOutput *o = wl_container_of(l, o, frame);
@@ -988,6 +994,7 @@ static void output_frame(struct wl_listener *l, void *data)
        would draw as fast as they can: lw_outputs_back() goes on */
     if (!so || o->asleep || lw_session_away() || lw_sizing_holds()) return;
     lw_welcome_frame();
+    lw_canvas_each(keep_opacity);
     lw_effects_before(so);
     wlr_scene_output_commit(so, NULL);
     lw_effects_after(so);

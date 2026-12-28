@@ -79,8 +79,6 @@
 #define RIPPLE_EVERY 16
 #define RIPPLE_TURN "64.0"
 #define RIPPLE_AGAIN 4096
-/* as good as opaque, but what is under it is drawn too */
-#define SOLID 0.9999f
 /* the radius of the shelf's islands, the start menu and notifications */
 #define ISLAND_RADIUS 16
 /* RADIUS in kitty/widget.py */

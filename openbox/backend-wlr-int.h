@@ -39,6 +39,9 @@ struct wlr_output;
 struct wlr_xwayland_surface;
 struct wlr_compositor;
 
+/* as good as opaque, but what is under it is drawn too */
+#define SOLID 0.9999f
+
 typedef struct _WlrCanvas WlrCanvas;
 typedef struct _WlrSurface WlrSurface;
 typedef struct _WlrGlass WlrGlass;
@@ -86,6 +89,7 @@ struct _WlrCanvas {
     struct wlr_scene_rect *beside[2];
     struct wlr_scene_buffer *picture;   /* canvas_present */
     struct wlr_scene_rect *border[4];   /* canvas_set_border */
+    guint32 fill_argb;          /* of fill or beside, without the opacity */
     WlrGlass *glass;            /* blurs what is under it, or NULL */
     WlrShadow *shadow;
     WlrCorners *corners;
@@ -249,6 +253,10 @@ void lw_canvas_set_shape(ObCanvasId c, const Rect *inner, gboolean bounding,
                           gboolean input, const Rect *rects, guint n);
 void lw_canvas_set_opacity(ObCanvasId c, gboolean set, guint32 opacity);
 void lw_canvas_set_glass(ObCanvasId frame, gboolean glass);
+/*! Gives a frame's opacity to its client's surfaces, but not to their popups,
+  and to its decoration: wlroots takes it from a surface on every commit, and
+  what is painted later starts opaque. */
+void lw_frame_apply_opacity(WlrCanvas *frame);
 void lw_dialog_set_title(ObCanvasId c, const gchar *title);
 void lw_dialog_set_size(ObCanvasId c, gint width, gint height,
                          gboolean managed);

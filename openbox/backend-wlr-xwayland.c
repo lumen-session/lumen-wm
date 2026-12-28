@@ -702,6 +702,8 @@ static void xw_commit(struct wl_listener *l, void *data)
     WlrSurface *s = wl_container_of(l, s, commit);
 
     lw_dress_client(s);
+    /* the scene made it opaque again */
+    if (s->frame) lw_frame_apply_opacity(s->frame);
     lw_sizing_committed(s);
 }
 
