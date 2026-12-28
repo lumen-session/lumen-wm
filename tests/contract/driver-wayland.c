@@ -831,6 +831,17 @@ double ct_window_shown_opacity(ct_win *w)
     return -1;
 }
 
+int ct_window_marked_glass(ct_win *w)
+{
+    (void)w;
+    return -1;
+}
+
+void ct_reconfigure(void)
+{
+    /* only asked for by cases that need CT_CAP_OPACITY */
+}
+
 bool ct_window_clicked(ct_win *w)
 {
     ct_pump();

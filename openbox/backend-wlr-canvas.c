@@ -539,6 +539,11 @@ void lw_canvas_set_opacity(ObCanvasId id, gboolean set, guint32 opacity)
                                    &c->opacity);
 }
 
+void lw_canvas_set_glass(ObCanvasId id, gboolean glass)
+{
+    canvas(id)->glass_window = glass;
+}
+
 /* dialogs */
 
 void lw_dialog_set_title(ObCanvasId id, const gchar *title)

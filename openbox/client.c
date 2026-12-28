@@ -1605,10 +1605,23 @@ void client_update_sync_request_counter(ObClient *self)
 void client_update_opacity(ObClient *self)
 {
     ObSurfaceInfo info = { 0 };
+    gboolean glass;
+
+    if (!self->frame) return;
 
     ob_backend->surface_info(self->window, OB_SURFACE_INFO_OPACITY, &info);
+    /* a glass theme's, unless the window asks for its own */
+    glass = !info.has_opacity && ob_rr_theme->window_opacity < 100 &&
+        (self->type == OB_CLIENT_TYPE_NORMAL ||
+         self->type == OB_CLIENT_TYPE_DIALOG) &&
+        !self->fullscreen;
+    if (glass) {
+        info.has_opacity = TRUE;
+        info.opacity = ob_rr_theme->window_opacity / 100.0 * 0xffffffffu;
+    }
     ob_backend->canvas_set_opacity(self->frame->window, info.has_opacity,
                                    info.opacity);
+    ob_backend->canvas_set_glass(self->frame->window, glass);
 }
 
 void client_update_normal_hints(ObClient *self)
@@ -3100,6 +3113,9 @@ void client_fullscreen(ObClient *self, gboolean fs)
        and applying decorations, because windows which fill the screen are
        considered "fullscreen" and it affects their layer */
     client_calc_layer(self);
+
+    /* a fullscreen window is opaque, whatever the theme */
+    client_update_opacity(self);
 
     if (fs) {
         /* try focus us when we go into fullscreen mode */

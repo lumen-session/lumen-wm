@@ -50,7 +50,7 @@ enum {
     MOTIF_WM_HINTS, NET_RESTACK_WINDOW, NET_MOVERESIZE_WINDOW,
     NET_WM_MOVERESIZE, NET_WM_SYNC_REQUEST, NET_WM_SYNC_REQUEST_COUNTER,
     NET_WM_WINDOW_OPACITY, NET_SUPPORTED, NET_WM_STATE_MAX,
-    LUMEN_CLOSING,
+    LUMEN_CLOSING, LUMEN_GLASS, OB_CONTROL,
     NUM_ATOMS
 };
 
@@ -70,7 +70,7 @@ static char *atom_names[NUM_ATOMS] = {
     "_NET_MOVERESIZE_WINDOW", "_NET_WM_MOVERESIZE", "_NET_WM_SYNC_REQUEST",
     "_NET_WM_SYNC_REQUEST_COUNTER", "_NET_WM_WINDOW_OPACITY",
     "_NET_SUPPORTED", "_NET_WM_STATE",
-    "_LUMEN_CLOSING",
+    "_LUMEN_CLOSING", "_LUMEN_GLASS", "_OB_CONTROL",
 };
 
 static Atom atoms[NUM_ATOMS];
@@ -368,6 +368,16 @@ double ct_window_shown_opacity(ct_win *w)
         r = (double)(v[0] & 0xffffffffu) / 0xffffffffu;
     if (v) XFree(v);
     return r;
+}
+
+int ct_window_marked_glass(ct_win *w)
+{
+    return get_card(top_level(w->id), LUMEN_GLASS, 0) == 1;
+}
+
+void ct_reconfigure(void)
+{
+    send_root(root, OB_CONTROL, 1, 0, 0, 0); /* 1: reconfigure */
 }
 
 int ct_window_sync_requests(ct_win *w)

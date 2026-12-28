@@ -1,0 +1,3 @@
+# Contract test theme: see-through windows (cases with the "glass"
+# configuration). Everything else falls back to the defaults.
+window.opacity: 70

@@ -695,6 +695,9 @@ struct _ObBackend {
       ObSurfaceInfo's opacity); set FALSE leaves that to the compositor.
       A decoration's id is the one restack takes for the frame. */
     void (*canvas_set_opacity)(ObCanvasId c, gboolean set, guint32 opacity);
+    /*! Say a decoration is glass, see-through for a theme: what is behind
+      it is to be blurred (X11: _LUMEN_GLASS, for the compositor). */
+    void (*canvas_set_glass)(ObCanvasId frame, gboolean glass);
 
     /*! How text should look on this screen (X11: the Xft resources). */
     void (*font_settings)(struct _RrFontSettings *fs);

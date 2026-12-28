@@ -38,6 +38,9 @@ struct _RrTheme {
     RrFont *osd_font_unhilite;
 
     /* style settings - geometry */
+    /*! How opaque normal windows and dialogs are, in percent: under 100 the
+      theme is a glass one */
+    gint window_opacity;
     gint paddingx;
     gint paddingy;
     gint handle_height;

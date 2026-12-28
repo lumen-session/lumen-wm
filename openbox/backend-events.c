@@ -154,6 +154,8 @@ static void surface_changed(ObSurfaceId s, ObSurfaceInfoFields changed,
 
         /* Apply the changes to the window */
         client_setup_decor_and_functions(client, TRUE);
+        /* a glass theme goes by the type */
+        client_update_opacity(client);
     }
     if (changed & OB_SURFACE_INFO_HINTS)
         client_update_wmhints(client);
@@ -166,6 +168,7 @@ static void surface_changed(ObSurfaceId s, ObSurfaceInfoFields changed,
         /* type may have changed, so update the layer */
         client_calc_layer(client);
         client_setup_decor_and_functions(client, TRUE);
+        client_update_opacity(client);
     }
     if (changed & OB_SURFACE_INFO_TITLE)
         client_update_title(client);

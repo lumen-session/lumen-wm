@@ -1650,6 +1650,15 @@ static void x11_canvas_set_opacity(ObCanvasId c, gboolean set,
         OBT_PROP_ERASE((Window)c, NET_WM_WINDOW_OPACITY);
 }
 
+/* a rule of picom.conf blurs behind the frames that have it */
+static void x11_canvas_set_glass(ObCanvasId frame, gboolean glass)
+{
+    if (glass)
+        OBT_PROP_SET32((Window)frame, LUMEN_GLASS, CARDINAL, 1);
+    else
+        OBT_PROP_ERASE((Window)frame, LUMEN_GLASS);
+}
+
 static guint x11_modkey_mask(ObModkey key)
 {
     static const ObtModkeysKey keys[] = {
@@ -2127,6 +2136,7 @@ const ObBackend ob_backend_x11 = {
     .canvas_show = x11_canvas_show,
     .canvas_set_shape = x11_canvas_set_shape,
     .canvas_set_opacity = x11_canvas_set_opacity,
+    .canvas_set_glass = x11_canvas_set_glass,
 
     .font_settings = x11_font_settings,
     .screen_read = x11_screen_read,

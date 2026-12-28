@@ -224,6 +224,8 @@ typedef enum {
     OBT_PROP_OB_APP_GROUP_CLASS,
     OBT_PROP_OB_APP_TYPE,
 
+    OBT_PROP_LUMEN_GLASS,
+
     OBT_PROP_NUM_ATOMS
 } ObtPropAtom;
 

@@ -7,6 +7,8 @@
 #include "contract.h"
 
 #include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static const ct_rect SMALL = { 100, 100, 300, 200 };
@@ -762,6 +764,81 @@ static void opacity_follows_client(void)
     ct_window_destroy(w);
 }
 
+#define NEAR(w, v) (ct_window_shown_opacity(w) > (v) - .01 && \
+                    ct_window_shown_opacity(w) < (v) + .01)
+
+/* A glass theme makes windows see-through, but for one that asks for its own
+   and one that is fullscreen. */
+static void glass_theme_windows(void)
+{
+    CT_REQUIRE(CT_CAP_OPACITY);
+    ct_win *w = mapped(CT_WIN_NORMAL, "glass", SMALL);
+    ct_win *d = mapped(CT_WIN_DIALOG, "glass dialog", SMALL);
+    ct_win *dock = mapped(CT_WIN_DOCK, "glass dock", SMALL);
+
+    CT_EVENTUALLY(NEAR(w, .70) && ct_window_marked_glass(w) == 1);
+    CT_EVENTUALLY(NEAR(d, .70));
+    ct_settle();
+    CT_CHECK(ct_window_shown_opacity(dock) < 0);
+
+    ct_window_set_opacity(w, 0.5);
+    CT_EVENTUALLY(NEAR(w, .50) && ct_window_marked_glass(w) == 0);
+    ct_window_set_opacity(w, -1);
+    CT_EVENTUALLY(NEAR(w, .70));
+
+    ct_request_state(w, CT_STATE_FULLSCREEN, true);
+    CT_EVENTUALLY(ct_window_shown_opacity(w) < 0 &&
+                  ct_window_marked_glass(w) == 0);
+    ct_request_state(w, CT_STATE_FULLSCREEN, false);
+    CT_EVENTUALLY(NEAR(w, .70) && ct_window_marked_glass(w) == 1);
+    ct_window_destroy(dock);
+    ct_window_destroy(d);
+    ct_window_destroy(w);
+}
+
+static bool write_file(const char *path, const char *text, size_t len)
+{
+    FILE *f = fopen(path, "w");
+    if (!f) return false;
+    bool ok = fwrite(text, 1, len, f) == len;
+    return !fclose(f) && ok;
+}
+
+/* Windows already open follow the theme when it is read again. */
+static void glass_theme_reload(void)
+{
+    static const char more[] = "window.opacity: 60\n";
+    const char *themes = getenv("CT_THEMES");
+    char path[4096], old[4096];
+    size_t len;
+    FILE *f;
+
+    CT_REQUIRE(CT_CAP_OPACITY);
+    /* the runner's copy of the themes, never the user's own */
+    if (!themes) {
+        ct__skip("CT_THEMES");
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/ContractGlass/openbox-3/themerc",
+             themes);
+    f = fopen(path, "r");
+    CT_CHECK(f != NULL);
+    if (!f) return;
+    len = fread(old, 1, sizeof(old), f);
+    fclose(f);
+
+    ct_win *w = mapped(CT_WIN_NORMAL, "glass reload", SMALL);
+    CT_EVENTUALLY(NEAR(w, .70));
+    CT_CHECK(write_file(path, more, sizeof(more) - 1));
+    ct_reconfigure();
+    CT_EVENTUALLY(NEAR(w, .60) && ct_window_marked_glass(w) == 1);
+
+    CT_CHECK(write_file(path, old, len));
+    ct_reconfigure();
+    CT_EVENTUALLY(NEAR(w, .70));
+    ct_window_destroy(w);
+}
+
 /* A keyboard move goes a step for each arrow key, and Return ends it. */
 static void keyboard_move_steps(void)
 {
@@ -1158,5 +1235,7 @@ const ct_case ct_cases[] = {
     { "opacity_follows_client", opacity_follows_client },
     { "follow_mouse_focuses", follow_mouse_focuses, "follow-mouse" },
     { "focus_cycle_colors", focus_cycle_colors, "cycle-colors" },
+    { "glass_theme_windows", glass_theme_windows, "glass" },
+    { "glass_theme_reload", glass_theme_reload, "glass" },
     { NULL, NULL }
 };

@@ -34,6 +34,8 @@ export XKB_DEFAULT_LAYOUT=us
 mkdir -p "$WORK/home"
 # themes the configurations pick (configs/*.sed)
 cp -R "$HERE/themes" "$WORK/home/.themes"
+# for the cases that change a theme while it is in use
+export CT_THEMES=$WORK/home/.themes
 start_wm() {
     rm -f "$XDG_RUNTIME_DIR"/wayland-*
     HOME=$WORK/home XDG_CONFIG_HOME=$WORK/home/.config \

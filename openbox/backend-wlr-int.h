@@ -107,6 +107,7 @@ struct _WlrCanvas {
     ObCursor cursor;
     gboolean opacity_set;
     gfloat opacity;
+    gboolean glass_window; /* a glass theme's: blur what is behind */
     /* OB_CANVAS_DIALOG: the client it is, to the core, and what it says
        about itself */
     WlrSurface *dialog;
@@ -247,6 +248,7 @@ void lw_canvas_set_strut(ObCanvasId c, const StrutPartial *strut);
 void lw_canvas_set_shape(ObCanvasId c, const Rect *inner, gboolean bounding,
                           gboolean input, const Rect *rects, guint n);
 void lw_canvas_set_opacity(ObCanvasId c, gboolean set, guint32 opacity);
+void lw_canvas_set_glass(ObCanvasId frame, gboolean glass);
 void lw_dialog_set_title(ObCanvasId c, const gchar *title);
 void lw_dialog_set_size(ObCanvasId c, gint width, gint height,
                          gboolean managed);

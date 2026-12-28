@@ -335,6 +335,8 @@ gint main(gint argc, gchar **argv)
                     /* the decor sizes may have changed, so the windows may
                        end up in new positions */
                     client_reconfigure(c, FALSE);
+                    /* the theme may make windows see-through, or no more */
+                    client_update_opacity(c);
                 }
             }
 

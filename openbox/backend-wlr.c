@@ -802,6 +802,7 @@ const ObBackend ob_backend_wlr = {
     .reserved_edges = lw_reserved_edges,
     .canvas_set_shape = lw_canvas_set_shape,
     .canvas_set_opacity = lw_canvas_set_opacity,
+    .canvas_set_glass = lw_canvas_set_glass,
     .font_settings = lw_font_settings,
     .screen_read = lw_screen_read,
     .surface_thumbnail = lw_surface_thumbnail,
